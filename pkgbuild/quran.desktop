@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Quran
+Name[ar]=القرآن الكريم
+Name[da]=Koranen
+Comment=Fullscreen keyboard-driven Madinah mushaf reader
+Comment[ar]=قارئ مصحف المدينة المنورة بملء الشاشة عبر لوحة المفاتيح
+Comment[da]=Fuldskærms tastaturstyret Madinah-mushaf-læser
+Exec=quran
+Icon=quran
+Terminal=false
+Categories=Education;Literature;Utility;
+StartupWMClass=quran

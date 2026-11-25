@@ -1,0 +1,19 @@
+<RCC>
+    <qresource prefix="/">
+        <file>Main.qml</file>
+        <file>MadinaText.qml</file>
+        <file>MushafBook.qml</file>
+        <file>MushafLeaf.qml</file>
+        <file>MushafLine.qml</file>
+        <file>CommandPalette.qml</file>
+        <file>SurahDrawer.qml</file>
+        <file>BookmarksSheet.qml</file>
+        <file>ShortcutsModal.qml</file>
+        <file>i18n/en.json</file>
+        <file>i18n/ar.json</file>
+        <file>i18n/da.json</file>
+        <file>fonts/madina.otf</file>
+        <file>fonts/Amiri-Regular.ttf</file>
+        <file>data/mushaf.json</file>
+    </qresource>
+</RCC>

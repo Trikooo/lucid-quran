@@ -1,0 +1,50 @@
+# Quran
+
+![Quran fullscreen Madinah mushaf](screenshot.png)
+
+A fullscreen, keyboard-driven native C++17 and Qt 6 Quick reader for the **604-page, 15-line Madinah mushaf** in **DigitalKhatt New Madina** (Uthman Taha calligraphy), with a 3D physical page-turn animation, zero chrome, and zero page decorations.
+
+## Highlights
+
+- **Pure fullscreen mushaf:** Opens directly in fullscreen with zero toolbars or decorative clutter — just the surah name, the juz', the 15 calligraphic lines, and the page number.
+- **3D page-turn animation:** GPU-accelerated physical leaf flip hinged at the center spine with directional paper lighting and cast shadows in both two-page spread and single-page modes.
+- **DigitalKhatt New Madina calligraphy:** Authentic Uthman Taha Madinah script with contextual ligatures, proper Uthmanic marks, and native calligraphic ayah medallions.
+- **Vim-inspired keyboard UX:** Numeric page jumps (`42g`), `gg`/`G`, jump history (`Ctrl+O`/`Ctrl+I`), instant omni-search (`/`), slide-in 114-surah drawer (`s`), page/verse ribbons (`m`), Khatmah progress (`b`), and three paper palettes (`t`: Mushaf Paper, Night Ink, Warm Sepia).
+- **Omarchy native:** Follows your Omarchy accent, Hyprland corner rounding, and system language (English, Arabic RTL, Danish) live.
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Space`, `←`, `H`, `PgDn` | Next page / spread (3D flip) |
+| `Shift+Space`, `→`, `L`, `PgUp` | Previous page / spread (reverse 3D flip) |
+| `]` / `[` | Next or previous surah |
+| `}` / `{` | Next or previous juz' |
+| `gg` / `G` | First or last page |
+| `<N>g` (e.g. `42g`) | Jump directly to page `N` |
+| `Ctrl+O` / `Ctrl+I` | Jump back / forward in reading history |
+| `/` or `Ctrl+K` | Omni-search (page, `2:255`, surah, `j3`, Arabic text) |
+| `S` | Slide-in 114-surah index |
+| `B` | Bookmarks & Khatmah progress |
+| `J` / `K` or `↓` / `↑` | Focus next or previous verse |
+| `M` | Toggle bookmark ribbon on focused verse or current page |
+| `Y` | Copy focused verse or current page (clean Unicode) |
+| `T` | Cycle paper palette (Mushaf Paper / Night Ink / Warm Sepia) |
+| `V` | Toggle two-page spread / single fullscreen page |
+| `I` | Briefly show reading status pill |
+| `F` / `F11` | Toggle fullscreen |
+| `?` | Keyboard shortcuts reference |
+| `Esc` | Close overlay or clear verse focus |
+| `Q` | Quit |
+
+## Build, Test & Install
+
+```sh
+./bin/build    # builds build/quran via qmake6 + make
+./bin/test     # runs the Qt Test suite offscreen
+./bin/install  # builds and installs the Arch package via makepkg -fsi
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

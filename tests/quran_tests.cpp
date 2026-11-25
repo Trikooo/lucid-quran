@@ -1,0 +1,297 @@
+#include <QDir>
+#include <QFile>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "backend.h"
+#include "theme.h"
+#include "translator.h"
+
+class QuranTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void dataIntegrity();
+    void spreadAndSingleNavigation();
+    void surahAndJuzNavigation();
+    void jumpHistory();
+    void omniSearch();
+    void surahFilter();
+    void pageAndVerseBookmarksPersist();
+    void selectionNavigation();
+    void themeAndPaperPalettes();
+    void themeFollowsHyprlandRounding();
+    void translatorFollowsLanguage();
+
+private:
+    static void writeFile(const QString &path, const QByteArray &contents)
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(contents), contents.size());
+    }
+};
+
+void QuranTests::dataIntegrity()
+{
+    QTemporaryDir state;
+    Backend backend(":/data/mushaf.json", state.path());
+    QCOMPARE(backend.error(), QString());
+    QCOMPARE(backend.totalPages(), 604);
+    QCOMPARE(backend.surahs().size(), 114);
+
+    int headings = 0, basmalas = 0;
+    QSet<QString> verseKeys;
+    for (int p = 1; p <= 604; ++p) {
+        const QVariantMap page = backend.pageData(p);
+        QCOMPARE(page.value("number").toInt(), p);
+        const QVariantList lines = page.value("lines").toList();
+        QCOMPARE(lines.size(), 15);
+        for (const QVariant &lv : lines) {
+            const QVariantMap line = lv.toMap();
+            const QString kind = line.value("kind").toString();
+            if (kind == "heading") ++headings;
+            else if (kind == "basmala") ++basmalas;
+            else if (kind == "text") {
+                for (const QVariant &wv : line.value("words").toList())
+                    verseKeys.insert(wv.toMap().value("key").toString());
+            }
+        }
+    }
+    QCOMPARE(headings, 114);
+    QCOMPARE(basmalas, 112);
+    QCOMPARE(verseKeys.size(), 6236);
+}
+
+void QuranTests::spreadAndSingleNavigation()
+{
+    QTemporaryDir state;
+    Backend backend(":/data/mushaf.json", state.path());
+    QSignalSpy turnedSpy(&backend, &Backend::turned);
+
+    QCOMPARE(backend.page(), 1);
+    QCOMPARE(backend.spread().value("pageLabel").toString(), QString("1–2"));
+    QVERIFY(!backend.previousTurn());
+
+    QVERIFY(backend.nextTurn());
+    QCOMPARE(backend.page(), 3);
+    QCOMPARE(turnedSpy.count(), 1);
+    QCOMPARE(turnedSpy.last().at(2).toInt(), 1);
+
+    QVERIFY(backend.previousTurn());
+    QCOMPARE(backend.page(), 1);
+    QCOMPARE(turnedSpy.last().at(2).toInt(), -1);
+
+    // Single-page mode turns 1 page at a time.
+    backend.toggleViewMode();
+    QVERIFY(backend.singlePage());
+    QCOMPARE(backend.spread().value("pageLabel").toString(), QString("1"));
+    QVERIFY(backend.nextTurn());
+    QCOMPARE(backend.page(), 2);
+    QVERIFY(backend.nextTurn());
+    QCOMPARE(backend.page(), 3);
+    QVERIFY(backend.previousTurn());
+    QCOMPARE(backend.page(), 2);
+}
+
+void QuranTests::surahAndJuzNavigation()
+{
+    QTemporaryDir state;
+    Backend backend(":/data/mushaf.json", state.path());
+
+    QVERIFY(backend.goToSurah(18));
+    QCOMPARE(backend.page(), 293);
+
+    QVERIFY(backend.nextSurah());
+    QCOMPARE(backend.page(), 305); // Surah 19 (Maryam)
+
+    QVERIFY(backend.previousSurah());
+    QCOMPARE(backend.page(), 293); // Back to Surah 18 (Al-Kahf)
+
+    QVERIFY(backend.goToJuz(3));
+    QCOMPARE(backend.page(), 42);
+    QVERIFY(backend.nextJuz());
+    QCOMPARE(backend.page(), 62); // Juz 4 starts on page 62
+    QVERIFY(backend.previousJuz());
+    QCOMPARE(backend.page(), 42); // Back to Juz 3
+}
+
+void QuranTests::jumpHistory()
+{
+    QTemporaryDir state;
+    Backend backend(":/data/mushaf.json", state.path());
+
+    QVERIFY(!backend.canJumpBack());
+    QVERIFY(backend.goToPage(42));
+    QVERIFY(backend.goToSurah(18));
+    QCOMPARE(backend.page(), 293);
+    QVERIFY(backend.canJumpBack());
+
+    QVERIFY(backend.jumpBack());
+    QCOMPARE(backend.page(), 42);
+    QVERIFY(backend.canJumpForward());
+
+    QVERIFY(backend.jumpBack());
+    QCOMPARE(backend.page(), 1);
+    QVERIFY(!backend.canJumpBack());
+
+    QVERIFY(backend.jumpForward());
+    QCOMPARE(backend.page(), 42);
+    QVERIFY(backend.jumpForward());
+    QCOMPARE(backend.page(), 293);
+    QVERIFY(!backend.canJumpForward());
+}
+
+void QuranTests::omniSearch()
+{
+    QTemporaryDir state;
+    Backend backend(":/data/mushaf.json", state.path());
+
+    // Bare number jumps to page first, plus surah/juz if in range.
+    const QVariantList bare = backend.search("18");
+    QVERIFY(bare.size() >= 3);
+    QCOMPARE(bare.at(0).toMap().value("kind").toString(), QString("page"));
+    QCOMPARE(bare.at(0).toMap().value("page").toInt(), 18);
+    QCOMPARE(bare.at(1).toMap().value("kind").toString(), QString("surah"));
+    QCOMPARE(bare.at(2).toMap().value("kind").toString(), QString("juz"));
+
+    // Shorthand jumps.
+    QCOMPARE(backend.search("j3").first().toMap().value("page").toInt(), 42);
+    QCOMPARE(backend.search("juz 30").first().toMap().value("kind").toString(), QString("juz"));
+    QCOMPARE(backend.search("p42").first().toMap().value("page").toInt(), 42);
+    QCOMPARE(backend.search("s18").first().toMap().value("page").toInt(), 293);
+
+    // Verse reference & Arabic diacritic-insensitive search.
+    const QVariantList ref = backend.search("2:255");
+    QCOMPARE(ref.size(), 1);
+    QCOMPARE(ref.first().toMap().value("page").toInt(), 42);
+
+    const QVariantList ar = backend.search("الرحمن الرحيم");
+    QVERIFY(!ar.isEmpty());
+    QCOMPARE(ar.first().toMap().value("key").toString(), QString("1:1"));
+
+    const QVariantList scoped = backend.search("الله s:2 p:42");
+    QVERIFY(!scoped.isEmpty());
+    for (const QVariant &v : scoped)
+        QCOMPARE(v.toMap().value("page").toInt(), 42);
+}
+
+void QuranTests::surahFilter()
+{
+    QTemporaryDir state;
+    Backend backend(":/data/mushaf.json", state.path());
+
+    QCOMPARE(backend.filterSurahs("").size(), 114);
+    const QVariantList kahf = backend.filterSurahs("kahf");
+    QVERIFY(!kahf.isEmpty());
+    QCOMPARE(kahf.first().toMap().value("number").toInt(), 18);
+
+    const QVariantList arabic = backend.filterSurahs("يوسف");
+    QVERIFY(!arabic.isEmpty());
+    QCOMPARE(arabic.first().toMap().value("number").toInt(), 12);
+
+    const QVariantList byNum = backend.filterSurahs("114");
+    QCOMPARE(byNum.size(), 1);
+    QCOMPARE(byNum.first().toMap().value("number").toInt(), 114);
+}
+
+void QuranTests::pageAndVerseBookmarksPersist()
+{
+    QTemporaryDir state;
+    {
+        Backend backend(":/data/mushaf.json", state.path());
+        backend.goToPage(42);
+        backend.setSinglePage(true);
+        backend.savePaperMode(Theme::Night);
+        QVERIFY(backend.togglePageBookmark(42));
+        QVERIFY(backend.toggleBookmark("2:255"));
+        QVERIFY(backend.isPageBookmarked(42));
+        QVERIFY(backend.isBookmarked("2:255"));
+        QCOMPARE(backend.bookmarks().size(), 2);
+    }
+
+    {
+        Backend backend(":/data/mushaf.json", state.path());
+        QCOMPARE(backend.page(), 42);
+        QVERIFY(backend.singlePage());
+        QCOMPARE(backend.savedPaperMode(), int(Theme::Night));
+        QVERIFY(backend.isPageBookmarked(42));
+        QVERIFY(backend.isBookmarked("2:255"));
+        QCOMPARE(backend.bookmarks().size(), 2);
+    }
+}
+
+void QuranTests::selectionNavigation()
+{
+    QTemporaryDir state;
+    Backend backend(":/data/mushaf.json", state.path());
+
+    QVERIFY(backend.goToVerse("2:255"));
+    QCOMPARE(backend.page(), 42);
+    QCOMPARE(backend.selectedKey(), QString("2:255"));
+
+    backend.selectNextVerse();
+    QCOMPARE(backend.selectedKey(), QString("2:256"));
+    backend.selectPreviousVerse();
+    QCOMPARE(backend.selectedKey(), QString("2:255"));
+    backend.clearSelection();
+    QCOMPARE(backend.selectedKey(), QString());
+}
+
+void QuranTests::themeAndPaperPalettes()
+{
+    QTemporaryDir dir;
+    Theme theme(dir.path());
+    QCOMPARE(theme.accent(), QString("#d4a853"));
+    QCOMPARE(theme.paperMode(), int(Theme::Cream));
+    theme.cyclePaperMode();
+    QCOMPARE(theme.paperMode(), int(Theme::Night));
+    theme.cyclePaperMode();
+    QCOMPARE(theme.paperMode(), int(Theme::Sepia));
+    theme.cyclePaperMode();
+    QCOMPARE(theme.paperMode(), int(Theme::Cream));
+
+    QVERIFY(QDir(dir.path()).mkpath("theme"));
+    writeFile(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\nbackground = \"#101218\"\n");
+    Theme custom(dir.path());
+    QCOMPARE(custom.accent(), QString("#112233"));
+    QCOMPARE(custom.accentForeground(), QString("white"));
+}
+
+void QuranTests::themeFollowsHyprlandRounding()
+{
+    QTemporaryDir dir;
+    const QString response = dir.filePath("response.json");
+    const QString command = dir.filePath("hyprctl");
+    writeFile(command, "#!/bin/sh\ncat '" + response.toUtf8() + "'\n");
+    QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    writeFile(response, "{\"int\":0}");
+
+    Theme theme(dir.path(), nullptr, command);
+    QCOMPARE(theme.radius(), 0);
+    writeFile(response, "{\"int\":8}");
+    QTRY_COMPARE(theme.radius(), 8);
+}
+
+void QuranTests::translatorFollowsLanguage()
+{
+    QTemporaryDir dir;
+    Translator en(dir.path() + "/language", ":/i18n");
+    QCOMPARE(en.language(), QString("en"));
+    QCOMPARE(en.translate("Main", "%n verses", nullptr, 1), QString("%n verse"));
+
+    writeFile(dir.path() + "/language", "ar\n");
+    Translator ar(dir.path() + "/language", ":/i18n");
+    QCOMPARE(ar.language(), QString("ar"));
+    QCOMPARE(ar.translate("Main", "Surahs"), QString("السور"));
+    QCOMPARE(ar.translate("Main", "%n verses", nullptr, 2), QString("آيتان"));
+
+    writeFile(dir.path() + "/language", "da\n");
+    Translator da(dir.path() + "/language", ":/i18n");
+    QCOMPARE(da.language(), QString("da"));
+    QCOMPARE(da.translate("Main", "Surahs"), QString("Suraer"));
+}
+
+QTEST_MAIN(QuranTests)
+#include "quran_tests.moc"

@@ -1,0 +1,6 @@
+{
+  "%n verses": { "one": "%n verse", "other": "%n verses" },
+  "%n matches": { "one": "%n match", "other": "%n matches" },
+  "%n saved": { "one": "%n saved", "other": "%n saved" },
+  "%n surahs": { "one": "%n surah", "other": "%n surahs" }
+}
