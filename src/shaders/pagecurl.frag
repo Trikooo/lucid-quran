@@ -1,0 +1,209 @@
+#version 450
+
+layout(location = 0) in vec2 vBookPos;
+layout(location = 0) out vec4 fragColor;
+
+layout(std140, binding = 0) uniform buf {
+    mat4 qt_Matrix;
+    vec4 uBookLeaf;   // (leafX0, leafW, leafH, R)
+    vec4 uFold;       // (M.x, M.y, N.x, N.y)
+    vec4 uParams;     // (bell, dir, isDark, opacity)
+    vec4 uShadowCol;  // (shR, shG, shB, 0)
+    vec4 uHiCol;      // (hiR, hiG, hiB, 0)
+} ubuf;
+
+layout(binding = 1) uniform sampler2D uFrontTex;
+layout(binding = 2) uniform sampler2D uBackTex;
+
+const float PI = 3.14159265359;
+const float HALF_PI = 1.57079632679;
+
+float sdLeaf(vec2 q, float leafX0, float leafW, float leafH) {
+    vec2 halfSz = vec2(leafW * 0.5, leafH * 0.5);
+    vec2 center = vec2(leafX0 + halfSz.x, halfSz.y);
+    vec2 d = abs(q - center) - halfSz;
+    return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0);
+}
+
+vec2 leafUV(vec2 q, float leafX0, float leafW, float leafH) {
+    return clamp(vec2((q.x - leafX0) / leafW, q.y / leafH), vec2(0.001), vec2(0.999));
+}
+
+// Premultiplied src-over compositing helper.
+vec4 overPremul(vec4 src, vec4 dst) {
+    return src + dst * (1.0 - src.a);
+}
+
+void main() {
+    float leafX0 = ubuf.uBookLeaf.x;
+    float leafW  = ubuf.uBookLeaf.y;
+    float leafH  = ubuf.uBookLeaf.z;
+    float R      = max(1.5, ubuf.uBookLeaf.w);
+
+    vec2 M       = ubuf.uFold.xy;
+    vec2 N       = ubuf.uFold.zw;
+    float bell   = ubuf.uParams.x;
+    float isDark = ubuf.uParams.z;
+    float opac   = ubuf.uParams.w;
+
+    vec3 shCol   = ubuf.uShadowCol.rgb;
+    vec3 hiCol   = ubuf.uHiCol.rgb;
+
+    vec2 P = vBookPos;
+    float d = dot(P - M, N);
+
+    // Overhead directional reading lamp in (N, Z) curl cross-section frame.
+    vec2 lightDir = normalize(vec2(-0.34, 0.94));
+    vec2 halfVec  = normalize(lightDir + vec2(0.0, 1.0));
+
+    // Accumulate premultiplied layers bottom-to-top over the static base spread.
+    vec4 outCol = vec4(0.0);
+
+    // -------------------- LAYER 1: UNDER-ROLL CAST SHADOW (d < -R) --------------------
+    // Two-lobe physical area-light kernel (tight contact umbra + wide diffuse Gaussian penumbra),
+    // smoothly rounded around the leaf corners using exact silhouette SDF!
+    if (d < -R * 0.4) {
+        float distOut = max(0.0, -d - R);
+        vec2 qSil = P - N * (d + R * HALF_PI);
+        float sdSil = sdLeaf(qSil, leafX0, leafW, leafH);
+        float blurEdge = max(8.0, R * 0.48);
+        float alongMask = smoothstep(blurEdge, -blurEdge * 0.25, sdSil);
+
+        float umbra    = exp(-distOut / max(2.5, R * 0.22)) * 0.62;
+        float penumbra = exp(-distOut / max(8.0, R * 1.15)) * 0.38;
+        float rollStr  = (isDark > 0.5 ? 0.66 : 0.36) * smoothstep(0.0, 0.16, bell);
+        float rollShA  = clamp((umbra + penumbra) * alongMask * rollStr, 0.0, 0.85);
+        outCol = vec4(shCol * rollShA, rollShA);
+    }
+
+    // -------------------- LAYER 2: FRONT TURNING SHEET (flat + lower cylinder) --------------------
+    if (d >= -R - 1.0) {
+        vec2 qFront;
+        float frontAO = 0.0;
+        float cylCov = 1.0;
+
+        if (d >= 0.0) {
+            qFront = P;
+            // Subtle crease AO fading smoothly just before the fold line.
+            frontAO = exp(-d / max(4.0, R * 0.45)) * 0.06 * bell;
+        } else {
+            float uCyl = clamp(-d / R, 0.0, 1.0);
+            float alpha = asin(uCyl);
+            qFront = P - N * (d + R * alpha);
+            cylCov = smoothstep(R + 0.75, R - 0.75, -d);
+            // Smooth concave interior shadow curving under the overhanging paper roll.
+            frontAO = (0.06 + 0.26 * pow(uCyl, 1.25)) * bell;
+        }
+
+        float sdF = sdLeaf(qFront, leafX0, leafW, leafH);
+        float covF = smoothstep(0.65, -0.65, sdF) * cylCov;
+        if (covF > 0.001) {
+            vec3 fTex = texture(uFrontTex, leafUV(qFront, leafX0, leafW, leafH)).rgb;
+            vec3 fLit = mix(fTex, shCol, frontAO);
+            outCol = overPremul(vec4(fLit * covF, covF), outCol);
+        }
+    }
+
+    // -------------------- LAYER 3: ANALYTIC SDF FLAP CAST SHADOW (d >= -R) --------------------
+    // Continuous distance-hardening penumbra cast by the elevated curled flap onto
+    // the front leaf & opposite page beneath — ZERO polygons, ZERO jaggies!
+    {
+        // Estimate elevation of the curling sheet above P for light-ray projection.
+        float zEst;
+        if (d <= 0.0) {
+            float uCyl = clamp(-d / R, 0.0, 1.0);
+            zEst = R * (1.0 + sqrt(max(0.0, 1.0 - uCyl * uCyl)));
+        } else {
+            zEst = 2.0 * R * exp(-d / max(1.0, leafW * 0.34));
+        }
+        float zNorm = clamp(zEst / max(1.0, 2.0 * R), 0.0, 1.0);
+
+        // Project shadow slightly along light direction proportional to elevation zEst.
+        vec2 shOffset = (N * 0.26 + vec2(0.0, 0.11)) * zEst * (0.45 + 0.55 * bell);
+        vec2 pSh = P - shOffset;
+        float dSh = dot(pSh - M, N);
+
+        float sdSh;
+        if (dSh >= 0.0) {
+            vec2 qSh = pSh - N * (2.0 * dSh + PI * R);
+            sdSh = sdLeaf(qSh, leafX0, leafW, leafH);
+        } else {
+            float uSh = clamp(-dSh / R, 0.0, 1.0);
+            float aSh = asin(uSh);
+            vec2 qSh = pSh - N * (dSh + R * (PI - aSh));
+            float beyondRoll = max(0.0, -dSh - R);
+            sdSh = sdLeaf(qSh, leafX0, leafW, leafH) + beyondRoll;
+        }
+
+        // Contact hardening: sharp when close (zNorm small), wide buttery Gaussian blur when high!
+        float blurFlap = mix(6.0, max(22.0, R * 0.85), pow(zNorm, 0.72));
+        float shT = clamp((sdSh + blurFlap * 0.30) / max(1.0, blurFlap * 1.65), 0.0, 1.0);
+        float shCurve = 1.0 - shT * shT * (3.0 - 2.0 * shT);
+        float flapStr = (isDark > 0.5 ? 0.44 : 0.24) * smoothstep(0.0, 0.15, bell);
+        float flapShA = shCurve * shCurve * (0.28 + 0.72 * zNorm) * flapStr;
+        if (flapShA > 0.002) {
+            outCol = overPremul(vec4(shCol * flapShA, flapShA), outCol);
+        }
+    }
+
+    // -------------------- LAYER 4: CURLED BACK SHEET (upper cylinder + flipped flap) --------------------
+    if (d >= -R - 1.0) {
+        vec2 qBack;
+        float nN = 0.0;
+        float nZ = 1.0;
+        float cylCov = 1.0;
+        float valleyDecay = 1.0;
+
+        if (d >= 0.0) {
+            qBack = P - N * (2.0 * d + PI * R);
+            valleyDecay = exp(-d / max(6.0, R * 0.95));
+        } else {
+            float uCyl = clamp(-d / R, 0.0, 1.0);
+            float alpha = asin(uCyl);
+            qBack = P - N * (d + R * (PI - alpha));
+            nN = -uCyl;
+            nZ = sqrt(max(0.0, 1.0 - uCyl * uCyl));
+            cylCov = smoothstep(R + 0.70, R - 0.70, -d);
+            valleyDecay = exp(-uCyl * 2.1);
+        }
+
+        float sdB = sdLeaf(qBack, leafX0, leafW, leafH);
+        float covB = smoothstep(0.65, -0.65, sdB) * cylCov;
+        if (covB > 0.001) {
+            vec2 uvF = leafUV(qBack, leafX0, leafW, leafH);
+            vec2 uvB = vec2(1.0 - uvF.x, uvF.y);
+
+            vec3 bTex = texture(uBackTex, uvB).rgb;
+            vec3 fBleed = texture(uFrontTex, uvF).rgb;
+            // Real thin Mushaf paper translucency: subtle 5% ink bleed-through from opposite side!
+            vec3 paperCol = mix(bTex, fBleed, (isDark > 0.5 ? 0.025 : 0.055) * bell);
+
+            // C1-continuous per-pixel PBR paper shading across cylinder & landing flap!
+            float ndotl = max(0.0, nN * lightDir.x + nZ * lightDir.y);
+            float spec  = pow(max(0.0, nN * halfVec.x + nZ * halfVec.y), 13.0);
+            float fresnel = pow(1.0 - nZ, 2.8) * smoothstep(0.0, 0.28, nZ);
+
+            // Soft horizon roll-off at grazing outer silhouette (nZ -> 0) + inner valley AO at d=0.
+            float flatFade = (d >= 0.0) ? valleyDecay : 1.0;
+            float lipDark  = (1.0 - smoothstep(0.0, 0.34, nZ)) * (isDark > 0.5 ? 0.34 : 0.22);
+            float diffDark = (1.0 - ndotl) * (isDark > 0.5 ? 0.26 : 0.14) * flatFade;
+            float valleyAO = valleyDecay * (isDark > 0.5 ? 0.20 : 0.12);
+
+            float shadeAmt = clamp((lipDark + diffDark + valleyAO) * bell, 0.0, 0.52);
+            vec3 litCol = mix(paperCol, shCol, shadeAmt);
+
+            // Velvety cellulose microfacet specular highlight + grazing Fresnel paper sheen!
+            float hiAmt = (spec * (isDark > 0.5 ? 0.12 : 0.30) * flatFade
+                         + fresnel * (isDark > 0.5 ? 0.06 : 0.13)) * bell;
+            litCol = mix(litCol, hiCol, clamp(hiAmt, 0.0, 0.38));
+
+            // Delicate 1.2px warm paper-thickness edge catch-light along the physical cut border!
+            float rimCatch = smoothstep(1.3, 0.0, abs(sdB)) * (isDark > 0.5 ? 0.12 : 0.26) * bell;
+            litCol = mix(litCol, hiCol, rimCatch);
+
+            outCol = overPremul(vec4(litCol * covB, covB), outCol);
+        }
+    }
+
+    fragColor = outCol * opac;
+}

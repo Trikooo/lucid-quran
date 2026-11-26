@@ -4,7 +4,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QQuickWindow>
-#include <QSGClipNode>
 #include <QSGGeometry>
 #include <QSGGeometryNode>
 #include <QSGRendererInterface>
@@ -16,6 +15,7 @@
 #include <cmath>
 
 #include "backend.h"
+#include "pagecurlmaterial.h"
 #include "theme.h"
 
 namespace {
@@ -28,7 +28,6 @@ inline int cacheKey(int pageNum, const QString &spineSide) {
     return pageNum * 4 + tag;
 }
 
-// Color helper for QSGGeometry::ColoredPoint2D (premultiplied RGBA).
 inline void setColoredVertex(QSGGeometry::ColoredPoint2D &v, float x, float y,
                              int r, int g, int b, float alpha) {
     const float a = qBound(0.0f, alpha, 1.0f);
@@ -81,7 +80,6 @@ void appendHGradRect(QVector<QSGGeometry::ColoredPoint2D> &verts,
                       rightC.red(), rightC.green(), rightC.blue(), float(rightC.alphaF()));
 }
 
-// Updates a persistent colored QSGGeometryNode in-place with zero buffer churn.
 void updateColoredNode(QSGGeometryNode *node, const QVector<QSGGeometry::ColoredPoint2D> &verts) {
     QSGGeometry *geom = node->geometry();
     const int n = verts.size();
@@ -100,9 +98,6 @@ void updateColoredNode(QSGGeometryNode *node, const QVector<QSGGeometry::Colored
     node->markDirty(QSGNode::DirtyGeometry);
 }
 
-// Updates a persistent textured QSGGeometryNode in-place with 4x anisotropic mipmapped filtering.
-// Always binds a valid non-null texture (dummyTex when cleared) so QSGOpaqueTextureMaterial
-// never dereferences a null or evicted QSGTexture*.
 void updateTexturedNode(QSGGeometryNode *node,
                         const QVector<QSGGeometry::TexturedPoint2D> &verts,
                         QSGTexture *tex,
@@ -130,6 +125,62 @@ void updateTexturedNode(QSGGeometryNode *node,
     else if (geom->vertexCount() != n)
         geom->setVertexCount(n);
     memcpy(geom->vertexData(), verts.constData(), size_t(n) * sizeof(QSGGeometry::TexturedPoint2D));
+    node->markDirty(QSGNode::DirtyGeometry);
+}
+
+void buildFlatRectVerts(QVector<QSGGeometry::TexturedPoint2D> &dst, const QRectF &r) {
+    dst.clear();
+    QSGGeometry::TexturedPoint2D v00, v10, v01, v11;
+    v00.set(float(r.left()), float(r.top()), 0.0f, 0.0f);
+    v10.set(float(r.right()), float(r.top()), 1.0f, 0.0f);
+    v01.set(float(r.left()), float(r.bottom()), 0.0f, 1.0f);
+    v11.set(float(r.right()), float(r.bottom()), 1.0f, 1.0f);
+    dst.append(v00); dst.append(v10); dst.append(v11);
+    dst.append(v00); dst.append(v11); dst.append(v01);
+}
+
+// Builds a single 2-triangle quad covering bookInnerRect with texCoords = local book coordinates [0..W]x[0..H].
+void updateCurlQuadNode(QSGGeometryNode *node,
+                        const QRectF &bookRect,
+                        const CurlUniforms &u,
+                        QSGTexture *frontTex,
+                        QSGTexture *backTex,
+                        QSGTexture *fallbackTex,
+                        bool active) {
+    auto *mat = static_cast<PageCurlMaterial *>(node->material());
+    mat->frontTexture = frontTex ? frontTex : fallbackTex;
+    mat->backTexture = backTex ? backTex : fallbackTex;
+    mat->uniforms = u;
+    node->markDirty(QSGNode::DirtyMaterial);
+
+    QSGGeometry *geom = node->geometry();
+    if (!active || !frontTex || !backTex) {
+        if (geom->vertexCount() != 0) {
+            geom->setVertexCount(0);
+            node->markDirty(QSGNode::DirtyGeometry);
+        }
+        return;
+    }
+
+    if (geom->vertexCount() < 6)
+        geom->allocate(6);
+    else if (geom->vertexCount() != 6)
+        geom->setVertexCount(6);
+
+    auto *v = geom->vertexDataAsTexturedPoint2D();
+    const float x0 = float(bookRect.left());
+    const float y0 = float(bookRect.top());
+    const float x1 = float(bookRect.right());
+    const float y1 = float(bookRect.bottom());
+    const float bw = float(bookRect.width());
+    const float bh = float(bookRect.height());
+
+    v[0].set(x0, y0, 0.0f, 0.0f);
+    v[1].set(x1, y0, bw,   0.0f);
+    v[2].set(x1, y1, bw,   bh);
+    v[3].set(x0, y0, 0.0f, 0.0f);
+    v[4].set(x1, y1, bw,   bh);
+    v[5].set(x0, y1, 0.0f, bh);
     node->markDirty(QSGNode::DirtyGeometry);
 }
 
@@ -164,39 +215,75 @@ QSGGeometryNode *createPersistentTexturedNode() {
     return node;
 }
 
-struct GridPt {
-    QPointF pos;
-    float u = 0;
-    float v = 0;
-    qreal s = 0;
-    qreal zNorm = 0;
-    bool isBack = false;
-    float shadeAlpha = 0.0f;
-    int shadeR = 0;
-    int shadeG = 0;
-    int shadeB = 0;
-};
+QSGGeometryNode *createPersistentCurlNode(QSGTexture *fallback) {
+    auto *node = new QSGGeometryNode();
+    auto *geom = new QSGGeometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 0);
+    geom->setDrawingMode(QSGGeometry::DrawTriangles);
+    geom->setVertexDataPattern(QSGGeometry::DynamicPattern);
+    node->setGeometry(geom);
+    node->setFlag(QSGNode::OwnsGeometry);
+    auto *mat = new PageCurlMaterial();
+    mat->frontTexture = fallback;
+    mat->backTexture = fallback;
+    node->setMaterial(mat);
+    node->setFlag(QSGNode::OwnsMaterial);
+    return node;
+}
 
-// Persistent GPU Scene Graph root node: owns mipmapped GPU textures AND reusable
-// geometry node pools so page flips execute with ZERO per-frame node allocations!
+void rasterizeColoredTriangles(QImage &dst, qreal dpr,
+                               const QVector<QSGGeometry::ColoredPoint2D> &verts) {
+    const int W = dst.width();
+    const int H = dst.height();
+    const float scale = float(dpr);
+    for (int i = 0; i + 2 < verts.size(); i += 3) {
+        const auto &v0 = verts[i], &v1 = verts[i + 1], &v2 = verts[i + 2];
+        const float x0 = v0.x * scale, y0 = v0.y * scale;
+        const float x1 = v1.x * scale, y1 = v1.y * scale;
+        const float x2 = v2.x * scale, y2 = v2.y * scale;
+        const float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+        if (std::fabs(area) < 1e-4f)
+            continue;
+        const float invArea = 1.0f / area;
+        const int minX = qMax(0, int(std::floor(std::min({x0, x1, x2}))));
+        const int maxX = qMin(W - 1, int(std::ceil(std::max({x0, x1, x2}))));
+        const int minY = qMax(0, int(std::floor(std::min({y0, y1, y2}))));
+        const int maxY = qMin(H - 1, int(std::ceil(std::max({y0, y1, y2}))));
+        for (int py = minY; py <= maxY; ++py) {
+            auto *row = reinterpret_cast<QRgb *>(dst.scanLine(py));
+            const float fy = float(py) + 0.5f;
+            for (int px = minX; px <= maxX; ++px) {
+                const float fx = float(px) + 0.5f;
+                const float w0 = ((x1 - fx) * (y2 - fy) - (y1 - fy) * (x2 - fx)) * invArea;
+                if (w0 < -1e-4f) continue;
+                const float w1 = ((x2 - fx) * (y0 - fy) - (y2 - fy) * (x0 - fx)) * invArea;
+                if (w1 < -1e-4f) continue;
+                const float w2 = 1.0f - w0 - w1;
+                if (w2 < -1e-4f) continue;
+                const int sr = int(w0 * v0.r + w1 * v1.r + w2 * v2.r + 0.5f);
+                const int sg = int(w0 * v0.g + w1 * v1.g + w2 * v2.g + 0.5f);
+                const int sb = int(w0 * v0.b + w1 * v1.b + w2 * v2.b + 0.5f);
+                const int sa = int(w0 * v0.a + w1 * v1.a + w2 * v2.a + 0.5f);
+                if (sa <= 0) continue;
+                if (sa >= 255) {
+                    row[px] = qRgba(qMin(255, sr), qMin(255, sg), qMin(255, sb), 255);
+                } else {
+                    const QRgb d = row[px];
+                    const int invA = 255 - sa;
+                    row[px] = qRgba(qMin(255, sr + ((qRed(d) * invA) >> 8)),
+                                    qMin(255, sg + ((qGreen(d) * invA) >> 8)),
+                                    qMin(255, sb + ((qBlue(d) * invA) >> 8)), 255);
+                }
+            }
+        }
+    }
+}
+
 class BookSceneNode : public QSGNode {
 public:
     struct TexEntry {
         QSGTexture *texture = nullptr;
         quint64 revision = 0;
         quint64 lastFrame = 0;
-    };
-
-    struct CurlSlot {
-        QSGClipNode *underShadowClip = nullptr;
-        QSGGeometryNode *underShadowNode = nullptr;
-        QSGGeometryNode *frontNode = nullptr;
-        QSGGeometryNode *frontShadeNode = nullptr;
-        QSGClipNode *flapShadowClip = nullptr;
-        QSGGeometryNode *flapShadowNode = nullptr;
-        QSGGeometryNode *backNode = nullptr;
-        QSGGeometryNode *backShadeNode = nullptr;
-        QSGGeometryNode *edgeRimNode = nullptr;
     };
 
     ~BookSceneNode() override {
@@ -249,36 +336,10 @@ public:
         spineNode = createPersistentColoredNode(QSGGeometry::StaticPattern);
         appendChildNode(spineNode);
 
+        // One single 2-triangle GPU fragment-shader quad per active curl!
         for (int i = 0; i < kMaxCurls; ++i) {
-            CurlSlot &s = curlSlots[i];
-            s.underShadowClip = new QSGClipNode();
-            s.underShadowClip->setIsRectangular(true);
-            s.underShadowNode = createPersistentColoredNode(QSGGeometry::DynamicPattern);
-            s.underShadowClip->appendChildNode(s.underShadowNode);
-            appendChildNode(s.underShadowClip);
-
-            s.frontNode = createPersistentTexturedNode();
-            if (fallback) static_cast<QSGTextureMaterial *>(s.frontNode->material())->setTexture(fallback);
-            appendChildNode(s.frontNode);
-
-            s.frontShadeNode = createPersistentColoredNode(QSGGeometry::DynamicPattern);
-            appendChildNode(s.frontShadeNode);
-
-            s.flapShadowClip = new QSGClipNode();
-            s.flapShadowClip->setIsRectangular(true);
-            s.flapShadowNode = createPersistentColoredNode(QSGGeometry::DynamicPattern);
-            s.flapShadowClip->appendChildNode(s.flapShadowNode);
-            appendChildNode(s.flapShadowClip);
-
-            s.backNode = createPersistentTexturedNode();
-            if (fallback) static_cast<QSGTextureMaterial *>(s.backNode->material())->setTexture(fallback);
-            appendChildNode(s.backNode);
-
-            s.backShadeNode = createPersistentColoredNode(QSGGeometry::DynamicPattern);
-            appendChildNode(s.backShadeNode);
-
-            s.edgeRimNode = createPersistentColoredNode(QSGGeometry::DynamicPattern);
-            appendChildNode(s.edgeRimNode);
+            curlNodes[i] = createPersistentCurlNode(fallback);
+            appendChildNode(curlNodes[i]);
         }
 
         gpuTreeBuilt = true;
@@ -293,6 +354,8 @@ public:
             delete c;
         }
         frameNode = spineNode = baseLeftNode = baseRightNode = nullptr;
+        for (int i = 0; i < kMaxCurls; ++i)
+            curlNodes[i] = nullptr;
         swOutputNode = new QSGSimpleTextureNode();
         swOutputNode->setFiltering(QSGTexture::Linear);
         appendChildNode(swOutputNode);
@@ -308,7 +371,6 @@ public:
         return softwareFrameTex;
     }
 
-    // Never evicts inside textureFor() — guarantees zero use-after-free mid-frame!
     QSGTexture *textureFor(QQuickWindow *win, int key, const QImage &img, quint64 rev, quint64 curFrame) {
         if (img.isNull())
             return nullptr;
@@ -318,7 +380,6 @@ public:
             return it.value().texture;
         }
         if (it != textures.end()) {
-            // Defer deletion of replaced texture until end-of-frame gc if needed; safe if not bound.
             retiredTextures.append({it.value().texture, curFrame});
             it.value().texture = nullptr;
         }
@@ -334,8 +395,6 @@ public:
         return tex;
     }
 
-    // Safe post-frame garbage collection: ONLY frees textures not referenced by ANY
-    // material for at least 3 frames, preventing any dangling QSGTexture* pointer!
     void gcUnusedTextures(quint64 curFrame) {
         for (int i = retiredTextures.size() - 1; i >= 0; --i) {
             if (curFrame > retiredTextures[i].second + 2) {
@@ -343,9 +402,9 @@ public:
                 retiredTextures.removeAt(i);
             }
         }
-        if (textures.size() <= 36)
+        if (textures.size() <= 48)
             return;
-        for (auto it = textures.begin(); it != textures.end() && textures.size() > 28; ) {
+        for (auto it = textures.begin(); it != textures.end() && textures.size() > 38; ) {
             if (curFrame > it.value().lastFrame + 2) {
                 delete it.value().texture;
                 it = textures.erase(it);
@@ -368,165 +427,13 @@ public:
     QSGGeometryNode *baseLeftNode = nullptr;
     QSGGeometryNode *baseRightNode = nullptr;
     QSGGeometryNode *spineNode = nullptr;
-    CurlSlot curlSlots[kMaxCurls];
+    QSGGeometryNode *curlNodes[kMaxCurls] = {};
     QSGSimpleTextureNode *swOutputNode = nullptr;
 
-    // Reusable scratch vertex buffers (zero heap churn per animation frame!).
     QVector<QSGGeometry::ColoredPoint2D> frameVerts;
     QVector<QSGGeometry::ColoredPoint2D> spineVerts;
     QVector<QSGGeometry::TexturedPoint2D> flatVerts;
-    QVector<GridPt> grid;
-    QVector<QSGGeometry::ColoredPoint2D> underShadowVerts;
-    QVector<QSGGeometry::TexturedPoint2D> frontVerts;
-    QVector<QSGGeometry::ColoredPoint2D> frontShadeVerts;
-    QVector<QSGGeometry::ColoredPoint2D> flapShadowVerts;
-    QVector<QSGGeometry::TexturedPoint2D> backVerts;
-    QVector<QSGGeometry::ColoredPoint2D> backShadeVerts;
-    QVector<QSGGeometry::ColoredPoint2D> edgeRimVerts;
 };
-
-// Exact software scanline triangle rasterizers used ONLY when Qt Quick runs on
-// QSGRendererInterface::Software (headless --screenshot or software fallback).
-void rasterizeColoredTriangles(QImage &dst, qreal dpr,
-                               const QVector<QSGGeometry::ColoredPoint2D> &verts,
-                               const QRectF &clipLogical = QRectF()) {
-    const int W = dst.width();
-    const int H = dst.height();
-    const int clipMinX = clipLogical.isValid() ? qBound(0, int(std::floor(clipLogical.left() * dpr)), W - 1) : 0;
-    const int clipMaxX = clipLogical.isValid() ? qBound(0, int(std::ceil(clipLogical.right() * dpr)) - 1, W - 1) : W - 1;
-    const int clipMinY = clipLogical.isValid() ? qBound(0, int(std::floor(clipLogical.top() * dpr)), H - 1) : 0;
-    const int clipMaxY = clipLogical.isValid() ? qBound(0, int(std::ceil(clipLogical.bottom() * dpr)) - 1, H - 1) : H - 1;
-
-    const float scale = float(dpr);
-    for (int i = 0; i + 2 < verts.size(); i += 3) {
-        const auto &v0 = verts[i];
-        const auto &v1 = verts[i + 1];
-        const auto &v2 = verts[i + 2];
-        const float x0 = v0.x * scale, y0 = v0.y * scale;
-        const float x1 = v1.x * scale, y1 = v1.y * scale;
-        const float x2 = v2.x * scale, y2 = v2.y * scale;
-
-        const float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
-        if (std::fabs(area) < 1e-4f)
-            continue;
-        const float invArea = 1.0f / area;
-
-        const int minX = qMax(clipMinX, int(std::floor(std::min({x0, x1, x2}))));
-        const int maxX = qMin(clipMaxX, int(std::ceil(std::max({x0, x1, x2}))));
-        const int minY = qMax(clipMinY, int(std::floor(std::min({y0, y1, y2}))));
-        const int maxY = qMin(clipMaxY, int(std::ceil(std::max({y0, y1, y2}))));
-
-        for (int py = minY; py <= maxY; ++py) {
-            auto *row = reinterpret_cast<QRgb *>(dst.scanLine(py));
-            const float fy = float(py) + 0.5f;
-            for (int px = minX; px <= maxX; ++px) {
-                const float fx = float(px) + 0.5f;
-                const float w0 = ((x1 - fx) * (y2 - fy) - (y1 - fy) * (x2 - fx)) * invArea;
-                if (w0 < -1e-4f) continue;
-                const float w1 = ((x2 - fx) * (y0 - fy) - (y2 - fy) * (x0 - fx)) * invArea;
-                if (w1 < -1e-4f) continue;
-                const float w2 = 1.0f - w0 - w1;
-                if (w2 < -1e-4f) continue;
-
-                const int sr = int(w0 * v0.r + w1 * v1.r + w2 * v2.r + 0.5f);
-                const int sg = int(w0 * v0.g + w1 * v1.g + w2 * v2.g + 0.5f);
-                const int sb = int(w0 * v0.b + w1 * v1.b + w2 * v2.b + 0.5f);
-                const int sa = int(w0 * v0.a + w1 * v1.a + w2 * v2.a + 0.5f);
-                if (sa <= 0)
-                    continue;
-                if (sa >= 255) {
-                    row[px] = qRgba(qMin(255, sr), qMin(255, sg), qMin(255, sb), 255);
-                } else {
-                    const QRgb d = row[px];
-                    const int invA = 255 - sa;
-                    const int dr = qMin(255, sr + ((qRed(d) * invA) >> 8));
-                    const int dg = qMin(255, sg + ((qGreen(d) * invA) >> 8));
-                    const int db = qMin(255, sb + ((qBlue(d) * invA) >> 8));
-                    row[px] = qRgba(dr, dg, db, 255);
-                }
-            }
-        }
-    }
-}
-
-void rasterizeTexturedTriangles(QImage &dst, qreal dpr,
-                                const QVector<QSGGeometry::TexturedPoint2D> &verts,
-                                const QImage &src) {
-    if (src.isNull() || src.width() < 2 || src.height() < 2)
-        return;
-    const int W = dst.width();
-    const int H = dst.height();
-    const int sw = src.width();
-    const int sh = src.height();
-    const float swMax = float(sw - 1);
-    const float shMax = float(sh - 1);
-    const float scale = float(dpr);
-
-    for (int i = 0; i + 2 < verts.size(); i += 3) {
-        const auto &v0 = verts[i];
-        const auto &v1 = verts[i + 1];
-        const auto &v2 = verts[i + 2];
-        const float x0 = v0.x * scale, y0 = v0.y * scale;
-        const float x1 = v1.x * scale, y1 = v1.y * scale;
-        const float x2 = v2.x * scale, y2 = v2.y * scale;
-
-        const float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
-        if (std::fabs(area) < 1e-4f)
-            continue;
-        const float invArea = 1.0f / area;
-
-        const int minX = qMax(0, int(std::floor(std::min({x0, x1, x2}))));
-        const int maxX = qMin(W - 1, int(std::ceil(std::max({x0, x1, x2}))));
-        const int minY = qMax(0, int(std::floor(std::min({y0, y1, y2}))));
-        const int maxY = qMin(H - 1, int(std::ceil(std::max({y0, y1, y2}))));
-
-        for (int py = minY; py <= maxY; ++py) {
-            auto *row = reinterpret_cast<QRgb *>(dst.scanLine(py));
-            const float fy = float(py) + 0.5f;
-            for (int px = minX; px <= maxX; ++px) {
-                const float fx = float(px) + 0.5f;
-                const float w0 = ((x1 - fx) * (y2 - fy) - (y1 - fy) * (x2 - fx)) * invArea;
-                if (w0 < -1e-4f) continue;
-                const float w1 = ((x2 - fx) * (y0 - fy) - (y2 - fy) * (x0 - fx)) * invArea;
-                if (w1 < -1e-4f) continue;
-                const float w2 = 1.0f - w0 - w1;
-                if (w2 < -1e-4f) continue;
-
-                const float u = qBound(0.0f, w0 * v0.tx + w1 * v1.tx + w2 * v2.tx, 1.0f) * swMax;
-                const float v = qBound(0.0f, w0 * v0.ty + w1 * v1.ty + w2 * v2.ty, 1.0f) * shMax;
-                const int ix0 = int(u);
-                const int iy0 = int(v);
-                const int ix1 = qMin(sw - 1, ix0 + 1);
-                const int iy1 = qMin(sh - 1, iy0 + 1);
-                const float fu = u - float(ix0);
-                const float fv = v - float(iy0);
-
-                const auto *sr0 = reinterpret_cast<const QRgb *>(src.constScanLine(iy0));
-                const auto *sr1 = reinterpret_cast<const QRgb *>(src.constScanLine(iy1));
-                const QRgb c00 = sr0[ix0], c10 = sr0[ix1], c01 = sr1[ix0], c11 = sr1[ix1];
-                const float a00 = (1.0f - fu) * (1.0f - fv);
-                const float a10 = fu * (1.0f - fv);
-                const float a01 = (1.0f - fu) * fv;
-                const float a11 = fu * fv;
-                const int r = int(a00 * qRed(c00) + a10 * qRed(c10) + a01 * qRed(c01) + a11 * qRed(c11) + 0.5f);
-                const int g = int(a00 * qGreen(c00) + a10 * qGreen(c10) + a01 * qGreen(c01) + a11 * qGreen(c11) + 0.5f);
-                const int b = int(a00 * qBlue(c00) + a10 * qBlue(c10) + a01 * qBlue(c01) + a11 * qBlue(c11) + 0.5f);
-                row[px] = qRgba(r, g, b, 255);
-            }
-        }
-    }
-}
-
-void buildFlatRectVerts(QVector<QSGGeometry::TexturedPoint2D> &dst, const QRectF &r) {
-    dst.clear();
-    QSGGeometry::TexturedPoint2D v00, v10, v01, v11;
-    v00.set(float(r.left()), float(r.top()), 0.0f, 0.0f);
-    v10.set(float(r.right()), float(r.top()), 1.0f, 0.0f);
-    v01.set(float(r.left()), float(r.bottom()), 0.0f, 1.0f);
-    v11.set(float(r.right()), float(r.bottom()), 1.0f, 1.0f);
-    dst.append(v00); dst.append(v10); dst.append(v11);
-    dst.append(v00); dst.append(v11); dst.append(v01);
-}
 
 } // namespace
 
@@ -534,22 +441,67 @@ BookCurlItem::BookCurlItem(QQuickItem *parent) : QQuickItem(parent) {
     setFlag(ItemHasContents, true);
     setAcceptedMouseButtons(Qt::LeftButton);
     m_frameClock.start();
-    m_animTimer.setTimerType(Qt::PreciseTimer);
-    m_animTimer.setInterval(8); // 120Hz GUI-thread animation driver (zero render-thread races!)
-    connect(&m_animTimer, &QTimer::timeout, this, &BookCurlItem::onAnimationTick);
+
+    // Fallback animation ticker used only when no QQuickWindow VSync signal is pumping (e.g. offscreen tests).
+    m_fallbackTimer.setTimerType(Qt::PreciseTimer);
+    m_fallbackTimer.setInterval(16);
+    connect(&m_fallbackTimer, &QTimer::timeout, this, &BookCurlItem::onVsyncTick);
+
     m_prewarmTimer.setSingleShot(true);
-    m_prewarmTimer.setInterval(20);
+    m_prewarmTimer.setInterval(16);
     connect(&m_prewarmTimer, &QTimer::timeout, this, &BookCurlItem::prewarmAdjacent);
 }
 
-BookCurlItem::~BookCurlItem() = default;
+BookCurlItem::~BookCurlItem() {
+    stopAnimLoop();
+}
 
 void BookCurlItem::itemChange(ItemChange change, const ItemChangeData &value) {
     QQuickItem::itemChange(change, value);
-    if (change == ItemSceneChange && value.window) {
-        prepareVisiblePages();
-        update();
+    if (change == ItemSceneChange) {
+        if (m_vsyncConn)
+            disconnect(m_vsyncConn);
+        if (value.window) {
+            if (m_animActive)
+                startAnimLoop();
+            prepareVisiblePages();
+            update();
+        }
     }
+}
+
+void BookCurlItem::startAnimLoop() {
+    m_animActive = true;
+    m_lastTickNs = m_frameClock.nsecsElapsed();
+    if (QQuickWindow *win = window()) {
+        if (!m_vsyncConn) {
+            // Hardware VSync lock on the GUI thread: frameSwapped fires exactly once per
+            // compositor VSync swap (60/120/144Hz) with zero timer-vsync beat jitter!
+            m_vsyncConn = connect(win, &QQuickWindow::frameSwapped,
+                                  this, &BookCurlItem::onVsyncTick,
+                                  static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+        }
+        const bool isSoftware = win->rendererInterface()
+            && win->rendererInterface()->graphicsApi() == QSGRendererInterface::Software;
+        if (isSoftware) {
+            if (!m_fallbackTimer.isActive())
+                m_fallbackTimer.start();
+        } else {
+            m_fallbackTimer.stop();
+        }
+    } else if (!m_fallbackTimer.isActive()) {
+        m_fallbackTimer.start();
+    }
+    update();
+}
+
+void BookCurlItem::stopAnimLoop() {
+    m_animActive = false;
+    if (m_vsyncConn) {
+        disconnect(m_vsyncConn);
+        m_vsyncConn = {};
+    }
+    m_fallbackTimer.stop();
 }
 
 QObject *BookCurlItem::backendObject() const { return m_backend; }
@@ -659,11 +611,11 @@ void BookCurlItem::invalidateCache() {
     m_prewarmQueue.clear();
     m_frameDirty = true;
     m_revisionCounter++;
-    m_prewarmTimer.start(35);
+    m_prewarmTimer.start(30);
 }
 
 void BookCurlItem::trimCache() {
-    while (m_cache.size() > 24) {
+    while (m_cache.size() > 48) {
         int oldestKey = -1;
         quint64 oldestTick = UINT64_MAX;
         for (auto it = m_cache.constBegin(); it != m_cache.constEnd(); ++it) {
@@ -681,7 +633,6 @@ void BookCurlItem::trimCache() {
 const BookCurlItem::CachedPage &BookCurlItem::ensurePage(int pageNum, const QString &spineSide) {
     const BookMetrics m = computeMetrics();
     const QSize logicalSize(qMax(16, qRound(m.leafW)), qMax(16, qRound(m.leafH)));
-    // Supersample at >= 1.5x on 1x displays so mipmapped curved Arabic script has zero pixelation!
     const qreal winDpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
     const qreal dpr = qBound(1.5, winDpr, 2.5);
 
@@ -712,40 +663,6 @@ const BookCurlItem::CachedPage &BookCurlItem::ensurePage(int pageNum, const QStr
     auto inserted = m_cache.insert(key, std::move(entry));
     trimCache();
     return inserted.value();
-}
-
-void BookCurlItem::prewarmAdjacent() {
-    if (!m_backend || width() <= 20 || height() <= 20)
-        return;
-    // Never steal CPU from an active animation frame!
-    if (!m_curls.isEmpty() || m_dragging) {
-        m_prewarmTimer.start(60);
-        return;
-    }
-
-    if (m_prewarmQueue.isEmpty()) {
-        const bool single = m_backend->singlePage();
-        const int base = single ? m_displayPage : m_backend->spreadStartFor(m_displayPage);
-        QList<int> candidates;
-        if (single)
-            candidates << base + 1 << base - 1 << base + 2 << base + 3 << base - 2;
-        else
-            candidates << base + 2 << base + 3 << base - 2 << base - 1 << base + 4 << base + 5;
-        for (int p : candidates) {
-            if (p >= 1 && p <= m_backend->totalPages()) {
-                const QString sp = spineSideForPage(p);
-                if (!m_cache.contains(cacheKey(p, sp)))
-                    m_prewarmQueue.append(p);
-            }
-        }
-    }
-
-    if (!m_prewarmQueue.isEmpty()) {
-        const int p = m_prewarmQueue.takeFirst();
-        ensurePage(p, spineSideForPage(p));
-        if (!m_prewarmQueue.isEmpty())
-            m_prewarmTimer.start(18); // Staggered 1-page-per-tick warming keeps UI butter smooth!
-    }
 }
 
 void BookCurlItem::prepareVisiblePages() {
@@ -784,6 +701,43 @@ void BookCurlItem::prepareVisiblePages() {
     }
 }
 
+void BookCurlItem::prewarmAdjacent() {
+    if (!m_backend || width() <= 20 || height() <= 20)
+        return;
+    if (!m_curls.isEmpty() || m_dragging) {
+        m_prewarmTimer.start(60);
+        return;
+    }
+
+    if (m_prewarmQueue.isEmpty()) {
+        const bool single = m_backend->singlePage();
+        const int base = single ? m_displayPage : m_backend->spreadStartFor(m_displayPage);
+        QList<int> candidates;
+        if (single) {
+            candidates << base + 1 << base - 1 << base + 2 << base + 3 << base + 4 << base + 5 << base - 2 << base - 3;
+        } else {
+            // Proactively warm 5 spreads ahead + 2 spreads behind so rapid keyboard flipping has ZERO render stalls!
+            candidates << base + 2 << base + 3 << base - 2 << base - 1
+                       << base + 4 << base + 5 << base + 6 << base + 7
+                       << base + 8 << base + 9 << base - 4 << base - 3;
+        }
+        for (int p : candidates) {
+            if (p >= 1 && p <= m_backend->totalPages()) {
+                const QString sp = spineSideForPage(p);
+                if (!m_cache.contains(cacheKey(p, sp)))
+                    m_prewarmQueue.append(p);
+            }
+        }
+    }
+
+    if (!m_prewarmQueue.isEmpty()) {
+        const int p = m_prewarmQueue.takeFirst();
+        ensurePage(p, spineSideForPage(p));
+        if (!m_prewarmQueue.isEmpty())
+            m_prewarmTimer.start(14);
+    }
+}
+
 void BookCurlItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) {
     QQuickItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.size() != oldGeometry.size()) {
@@ -807,7 +761,9 @@ void BookCurlItem::onBackendStateChanged() {
     update();
 }
 
-void BookCurlItem::onAnimationTick() {
+void BookCurlItem::onVsyncTick() {
+    if (!m_animActive)
+        return;
     advanceAnimations();
     prepareVisiblePages();
     update();
@@ -826,7 +782,6 @@ QPointF BookCurlItem::constrainFinger(const QPointF &grab, const QPointF &raw,
     else
         f.setX(qBound(0.0, f.x(), m.leafW * 2.0 - 2.0));
 
-    // Spine hinge circle constraints keep the bound sheet firmly attached to the book spine.
     const QPointF topSpine(spineX, 0.0);
     const QPointF botSpine(spineX, m.leafH);
 
@@ -848,14 +803,15 @@ QPointF BookCurlItem::constrainFinger(const QPointF &grab, const QPointF &raw,
     return f;
 }
 
-QPointF BookCurlItem::keyboardFingerAt(const ActiveCurl &c, qreal t, const BookMetrics &m) const {
-    // Crisp, responsive paper-flick curve: immediate smooth lift-off, swift arc
-    // across the spine, and whisper-soft deceleration into the resting page.
-    const qreal u = qBound(0.0, t, 1.0);
-    const qreal e = (u < 0.09)
-        ? (u / 0.09) * (u / 0.09) * 0.13
-        : 0.13 + 0.87 * (1.0 - std::pow(1.0 - (u - 0.09) / 0.91, 2.35));
-    const qreal arcLift = std::sin(e * kPi) * m.leafH * 0.105;
+QPointF BookCurlItem::keyboardFingerAt(const ActiveCurl &c, qreal phase, const BookMetrics &m) const {
+    // Silky C2 Apple Books arc: smooth lift-off, crisp mid-spine sweep, feather-soft landing.
+    const qreal u = qBound(0.0, phase, 1.0);
+    // Quintic-blended ease-out-dominant S-curve (zero jerk at start & finish, responsive mid-sweep!)
+    const qreal sCurve = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
+    const qreal easeOut = 1.0 - std::pow(1.0 - u, 2.3);
+    const qreal e = 0.42 * sCurve + 0.58 * easeOut;
+
+    const qreal arcLift = std::sin(e * kPi) * m.leafH * 0.115;
     QPointF raw(c.startFinger.x() + (c.targetFinger.x() - c.startFinger.x()) * e,
                 c.startFinger.y() + (c.targetFinger.y() - c.startFinger.y()) * e - arcLift);
     return constrainFinger(c.grabLocal, raw, c.dir, m);
@@ -874,8 +830,7 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
     const bool wasFlipping = flipping();
     const int newDir = direction >= 0 ? 1 : -1;
 
-    // If the user reverses direction mid-flight (or jumps non-adjacently), cleanly
-    // settle in-flight curls first so opposite-direction sheets never collide or glitch!
+    // Cleanly settle opposite-direction curls on rapid direction reversals so sheets never collide.
     if (!m_curls.isEmpty() && m_curls.first().dir != newDir) {
         while (!m_curls.isEmpty()) {
             finalizeCurl(m_curls.first());
@@ -883,9 +838,12 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
         }
     }
 
-    // Rapid same-direction flips accelerate older sheets and peel the new leaf right behind!
-    for (ActiveCurl &existing : m_curls) {
-        existing.durationMs = qMin(existing.durationMs, 155.0);
+    // ZERO-TELEPORT continuous velocity ramp: NEVER mutate durationMs retroactively!
+    // Instead smoothly raise targetSpeed on existing sheets so they glide gracefully faster
+    // out of the way while the new sheet peels right behind them!
+    for (int i = 0; i < m_curls.size(); ++i) {
+        ActiveCurl &ex = m_curls[i];
+        ex.targetSpeed = qMax(ex.targetSpeed, (i == 0 && m_curls.size() >= 2) ? 6.2 : 5.0);
     }
     while (m_curls.size() >= kMaxCurls) {
         finalizeCurl(m_curls.first());
@@ -896,9 +854,14 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
     curl.dir = newDir;
     curl.single = single;
     curl.interactive = false;
+    curl.useSpring = false;
     curl.commitOnFinish = true;
     curl.backendCommitted = true;
-    curl.durationMs = m_curls.isEmpty() ? 295.0 : 175.0;
+    curl.phase = 0.0;
+    // Crisp ~305ms single flip; brisk cascading ~215ms on rapid multi-sheet turns!
+    const bool rapid = !m_curls.isEmpty();
+    curl.speed = rapid ? 3.4 : 2.5;
+    curl.targetSpeed = rapid ? 4.6 : 3.35;
 
     if (single) {
         curl.frontPage = (curl.dir > 0) ? fromPage : toPage;
@@ -915,6 +878,7 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
         if (oldStart == newStart) {
             m_displayPage = toPage;
             m_frameDirty = true;
+            prepareVisiblePages();
             update();
             return;
         }
@@ -943,19 +907,11 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
         curl.fingerLocal = curl.startFinger;
     }
 
-    if (curl.frontPage > 0) ensurePage(curl.frontPage, spineSideForPage(curl.frontPage));
-    if (curl.backPage > 0) ensurePage(curl.backPage, spineSideForPage(curl.backPage));
-    if (curl.underPage > 0) ensurePage(curl.underPage, spineSideForPage(curl.underPage));
-    if (curl.oppositePage > 0) ensurePage(curl.oppositePage, spineSideForPage(curl.oppositePage));
-
     m_curls.append(curl);
     prepareVisiblePages();
-    m_lastTickNs = m_frameClock.nsecsElapsed();
-    if (!m_animTimer.isActive())
-        m_animTimer.start();
+    startAnimLoop();
     if (!wasFlipping)
         emit flippingChanged();
-    update();
 }
 
 void BookCurlItem::previewCurl(qreal progress, qreal grabYRatio) {
@@ -963,7 +919,7 @@ void BookCurlItem::previewCurl(qreal progress, qreal grabYRatio) {
         return;
     const BookMetrics m = computeMetrics();
     const bool single = m_backend->singlePage();
-    m_animTimer.stop();
+    stopAnimLoop();
     m_curls.clear();
     m_dragging = false;
     m_previewFrozen = true;
@@ -972,7 +928,8 @@ void BookCurlItem::previewCurl(qreal progress, qreal grabYRatio) {
     curl.dir = 1;
     curl.single = single;
     curl.interactive = false;
-    curl.progress = qBound(0.0, progress, 1.0);
+    curl.phase = qBound(0.0, progress, 1.0);
+    curl.progress = curl.phase;
 
     const qreal gy = qBound(0.08, grabYRatio, 0.92) * m.leafH;
     if (single) {
@@ -995,7 +952,7 @@ void BookCurlItem::previewCurl(qreal progress, qreal grabYRatio) {
         curl.startFinger = QPointF(4.0, gy);
         curl.targetFinger = QPointF(m.leafW * 2.0, gy);
     }
-    curl.fingerLocal = keyboardFingerAt(curl, curl.progress, m);
+    curl.fingerLocal = keyboardFingerAt(curl, curl.phase, m);
     m_curls.append(curl);
     prepareVisiblePages();
     emit flippingChanged();
@@ -1015,21 +972,22 @@ void BookCurlItem::finalizeCurl(const ActiveCurl &c) {
         m_frameDirty = true;
     }
     m_prewarmQueue.clear();
-    m_prewarmTimer.start(25);
+    m_prewarmTimer.start(20);
 }
 
 void BookCurlItem::advanceAnimations() {
     if (m_previewFrozen || m_curls.isEmpty()) {
-        m_animTimer.stop();
+        stopAnimLoop();
         return;
     }
 
     const qint64 nowNs = m_frameClock.nsecsElapsed();
-    qreal dtMs = (m_lastTickNs > 0) ? qreal(nowNs - m_lastTickNs) / 1e6 : 8.0;
-    dtMs = qBound(1.0, dtMs, 36.0);
+    qreal dtSec = (m_lastTickNs > 0) ? qreal(nowNs - m_lastTickNs) / 1e9 : (1.0 / 120.0);
+    dtSec = qBound(0.001, dtSec, 0.033);
     m_lastTickNs = nowNs;
 
     const BookMetrics m = computeMetrics();
+    const qreal span = (m_backend && m_backend->singlePage()) ? m.leafW : m.leafW * 2.0;
     bool anyAnimating = false;
 
     for (int i = 0; i < m_curls.size(); ) {
@@ -1038,12 +996,39 @@ void BookCurlItem::advanceAnimations() {
             ++i;
             continue;
         }
-        c.elapsedMs += dtMs;
-        const qreal t = qBound(0.0, c.elapsedMs / qMax(1.0, c.durationMs), 1.0);
-        c.progress = t;
-        c.fingerLocal = keyboardFingerAt(c, t, m);
 
-        if (t >= 1.0) {
+        bool finished = false;
+        if (c.useSpring) {
+            // Critically damped 2D spring inheriting exact interactive mouse release velocity!
+            constexpr qreal omega = 13.5; // crisp ~260ms settle, zero overshoot
+            const QPointF disp = c.fingerLocal - c.targetFinger;
+            const qreal decay = std::exp(-omega * dtSec);
+            const QPointF nextDisp = (disp + (c.springVel + disp * omega) * dtSec) * decay;
+            const QPointF nextVel = (c.springVel - (c.springVel + disp * omega) * (omega * dtSec)) * decay;
+
+            c.fingerLocal = constrainFinger(c.grabLocal, c.targetFinger + nextDisp, c.dir, m);
+            c.springVel = nextVel;
+            c.progress = (c.dir > 0)
+                ? qBound(0.0, c.fingerLocal.x() / qMax(1.0, span), 1.0)
+                : qBound(0.0, (span - c.fingerLocal.x()) / qMax(1.0, span), 1.0);
+
+            if (std::hypot(nextDisp.x(), nextDisp.y()) < 2.2
+                && std::hypot(nextVel.x(), nextVel.y()) < 28.0) {
+                finished = true;
+            }
+        } else {
+            // Smooth continuous velocity ramp (zero teleport when rapid flips stack!).
+            c.speed += (c.targetSpeed - c.speed) * (1.0 - std::exp(-dtSec * 14.0));
+            c.phase = qMin(1.0, c.phase + c.speed * dtSec);
+            c.fingerLocal = keyboardFingerAt(c, c.phase, m);
+            c.progress = (c.dir > 0)
+                ? qBound(0.0, c.fingerLocal.x() / qMax(1.0, span), 1.0)
+                : qBound(0.0, (span - c.fingerLocal.x()) / qMax(1.0, span), 1.0);
+            if (c.phase >= 1.0)
+                finished = true;
+        }
+
+        if (finished) {
             const ActiveCurl done = c;
             m_curls.removeAt(i);
             finalizeCurl(done);
@@ -1054,7 +1039,7 @@ void BookCurlItem::advanceAnimations() {
     }
 
     if (!anyAnimating)
-        m_animTimer.stop();
+        stopAnimLoop();
 
     if (m_curls.isEmpty() && !m_dragging)
         emit flippingChanged();
@@ -1069,7 +1054,7 @@ void BookCurlItem::mousePressEvent(QMouseEvent *event) {
     m_pressPos = pos;
     m_lastMovePos = pos;
     m_lastMoveMs = m_frameClock.elapsed();
-    m_dragVelX = 0.0;
+    m_dragVel = QPointF(0.0, 0.0);
     m_movedEnoughToCurl = false;
     m_dragging = true;
     event->accept();
@@ -1082,9 +1067,9 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
     const BookMetrics m = computeMetrics();
     const QPointF pos = event->position();
     const qint64 nowMs = m_frameClock.elapsed();
-    const qreal dt = qMax(1.0, qreal(nowMs - m_lastMoveMs));
-    const qreal instVx = (pos.x() - m_lastMovePos.x()) / (dt / 1000.0);
-    m_dragVelX = m_dragVelX * 0.55 + instVx * 0.45;
+    const qreal dtSec = qMax(0.002, qreal(nowMs - m_lastMoveMs) / 1000.0);
+    const QPointF instVel = (pos - m_lastMovePos) / dtSec;
+    m_dragVel = m_dragVel * 0.55 + instVel * 0.45;
     m_lastMovePos = pos;
     m_lastMoveMs = nowMs;
 
@@ -1117,6 +1102,7 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
             return;
         }
 
+        stopAnimLoop();
         while (!m_curls.isEmpty()) {
             finalizeCurl(m_curls.first());
             m_curls.removeFirst();
@@ -1214,25 +1200,23 @@ void BookCurlItem::mouseReleaseEvent(QMouseEvent *event) {
     if (!m_curls.isEmpty() && m_curls.last().interactive) {
         ActiveCurl &c = m_curls.last();
         c.interactive = false;
-        const bool flickForward = (c.dir > 0 && m_dragVelX > 280.0) || (c.dir < 0 && m_dragVelX < -280.0);
-        const bool flickBack = (c.dir > 0 && m_dragVelX < -280.0) || (c.dir < 0 && m_dragVelX > 280.0);
+        c.useSpring = true;
+        // Clamp inherited velocity smoothly so extreme flings feel physical, never explosive.
+        c.springVel = QPointF(qBound(-2600.0, m_dragVel.x(), 2600.0),
+                              qBound(-1600.0, m_dragVel.y(), 1600.0));
+
+        const bool flickForward = (c.dir > 0 && m_dragVel.x() > 260.0) || (c.dir < 0 && m_dragVel.x() < -260.0);
+        const bool flickBack = (c.dir > 0 && m_dragVel.x() < -260.0) || (c.dir < 0 && m_dragVel.x() > 260.0);
         c.commitOnFinish = !flickBack && (c.progress > 0.28 || flickForward);
 
-        c.startFinger = c.fingerLocal;
         if (c.commitOnFinish) {
             const qreal targetX = (c.dir > 0) ? (c.single ? m.leafW * 1.96 : m.leafW * 2.0) : 0.0;
             c.targetFinger = QPointF(targetX, c.grabLocal.y());
-            c.durationMs = qBound(135.0, (1.0 - c.progress) * 310.0, 290.0);
         } else {
             const qreal returnX = (c.dir > 0) ? 2.0 : (c.single ? 2.0 : m.leafW * 2.0 - 2.0);
             c.targetFinger = QPointF(returnX, c.grabLocal.y());
-            c.durationMs = qBound(125.0, c.progress * 260.0, 240.0);
         }
-        c.elapsedMs = 0.0;
-        m_lastTickNs = m_frameClock.nsecsElapsed();
-        if (!m_animTimer.isActive())
-            m_animTimer.start();
-        update();
+        startAnimLoop();
     }
 }
 
@@ -1278,20 +1262,17 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         fallbackTex = root->ensureDummyTexture(win);
     }
 
-    // Read-only lookup into the GUI-thread-populated page image cache (zero QFont/QPainter on render thread!).
     auto findCached = [&](int pageNum, const QString &spine) -> const CachedPage * {
         auto it = m_cache.constFind(cacheKey(pageNum, spine));
         return (it != m_cache.constEnd()) ? &it.value() : nullptr;
     };
 
-    // Warm paper-bounce umbra color (avoids muddy artificial pure-black shadows!).
-    const int shR = pal.dark ? 4 : 42;
-    const int shG = pal.dark ? 6 : 28;
-    const int shB = pal.dark ? 12 : 14;
-    // Luminous warm cellulose paper highlight / Fresnel sheen color.
+    const int shR = pal.dark ? 3 : 42;
+    const int shG = pal.dark ? 5 : 28;
+    const int shB = pal.dark ? 10 : 14;
     const int hiR = pal.dark ? 185 : 255;
-    const int hiG = pal.dark ? 198 : 250;
-    const int hiB = pal.dark ? 224 : 238;
+    const int hiG = pal.dark ? 198 : 251;
+    const int hiB = pal.dark ? 224 : 241;
 
     // -------------------- 1. PHYSICAL BOOK COVER & STACKED OUTER EDGES --------------------
     if (softwareMode || m_frameDirty || root->frameNode->geometry()->vertexCount() == 0) {
@@ -1307,7 +1288,7 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         const QRectF paperBlockRect(m.coverRimX, m.coverRimY, w - m.coverRimX * 2, h - m.coverRimY * 2);
         appendSolidRect(fv, paperBlockRect, pal.paperEdge);
 
-        // Left stacked page-block edges (dynamic thickness proportional to remaining pages).
+        // Left stacked page-block edges.
         {
             const QRectF leftStack(m.coverRimX, m.coverRimY, m.leftStackW, m.leafH);
             const QColor outerTone = pal.dark ? QColor("#0d0f15") : QColor("#cbbba0");
@@ -1365,7 +1346,6 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         else
             updateColoredNode(root->frameNode, fv);
 
-        // Center hairline crease at the spine.
         auto &sv = root->spineVerts;
         sv.clear();
         if (!single) {
@@ -1428,8 +1408,7 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
     if (softwareMode && !single)
         rasterizeColoredTriangles(swFrame, dpr, root->spineVerts);
 
-    // -------------------- 3. PBR CYLINDRICAL PAGE-CURL MESHES --------------------
-    // Draw from newest (back) to oldest (front) into persistent GPU node pool!
+    // -------------------- 3. PER-PIXEL GPU FRAGMENT-SHADER CURL QUADS --------------------
     int slotIdx = 0;
     for (int ci = m_curls.size() - 1; ci >= 0 && slotIdx < kMaxCurls; --ci) {
         const ActiveCurl &c = m_curls[ci];
@@ -1438,11 +1417,9 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         if (dist < 1.0)
             continue;
 
-        const QPointF N(V.x() / dist, V.y() / dist); // Unit curl direction vector
-        const QPointF T(-N.y(), N.x());              // Tangent along the fold line
-
+        const QPointF N(V.x() / dist, V.y() / dist);
         const qreal bell = std::sin(qBound(0.0, c.progress, 1.0) * kPi);
-        qreal R = qMax(1.8, m.leafW * (0.040 + 0.096 * bell));
+        qreal R = qMax(2.0, m.leafW * (0.042 + 0.095 * bell));
         qreal piR = kPi * R;
 
         QPointF M = c.grabLocal + N * (0.5 * (dist + piR * qMin(1.0, dist / qMax(1.0, piR))));
@@ -1454,8 +1431,7 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
                                      QPointF::dotProduct(M - botSpine, N));
         if (sSpineMax > 0.0) {
             M -= N * sSpineMax;
-            R = qMax(1.5, R * qBound(0.25, 1.0 - sSpineMax / qMax(1.0, piR), 1.0));
-            piR = kPi * R;
+            R = qMax(1.8, R * qBound(0.28, 1.0 - sSpineMax / qMax(1.0, piR), 1.0));
         }
 
         const QString frontSpine = c.single ? QStringLiteral("right")
@@ -1467,321 +1443,48 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         const CachedPage *backCP = findCached(c.backPage, backSpine);
         if (!frontCP || !backCP)
             continue;
-        QSGTexture *frontTex = softwareMode ? nullptr
-            : root->textureFor(win, cacheKey(c.frontPage, frontSpine), frontCP->image, frontCP->revision, curFrame);
-        QSGTexture *backTex = softwareMode ? nullptr
-            : root->textureFor(win, cacheKey(c.backPage, backSpine), backCP->image, backCP->revision, curFrame);
-        if (!softwareMode && (!frontTex || !backTex))
-            continue;
 
+        CurlUniforms u;
         const qreal leafOriginX = (!c.single && c.dir < 0) ? m.leafW : 0.0;
-        const QPointF bookOrig = m.innerRect.topLeft();
-        const QPointF bookCenter(m.innerRect.width() * 0.5, m.innerRect.height() * 0.5);
-
-        // ---- 3a. 7-stop Contact-Hardening Umbra + Gaussian Penumbra Under-Page Shadow ----
-        auto &underShadow = root->underShadowVerts;
-        underShadow.clear();
-        {
-            const qreal halfLen = std::hypot(m.innerRect.width(), m.innerRect.height());
-            const QPointF pA = M - T * halfLen;
-            const QPointF pB = M + T * halfLen;
-
-            // Tight dark umbra tucked right under the outer roll silhouette (s ≈ R),
-            // transitioning smoothly through a wide soft penumbra out to 2.75R!
-            const float peakAlpha = float((pal.dark ? 0.68 : 0.40) * qBound(0.22, bell * 1.30, 1.0));
-            const qreal stops[7] = {
-                R * 0.45, R * 0.88, R * 1.02, R * 1.24, R * 1.62, R * 2.15, R * 2.75
-            };
-            const float alphas[7] = {
-                peakAlpha * 0.55f, peakAlpha * 0.96f, peakAlpha,
-                peakAlpha * 0.56f, peakAlpha * 0.24f, peakAlpha * 0.07f, 0.0f
-            };
-
-            for (int si = 0; si < 6; ++si) {
-                const QPointF q00 = bookOrig + pA - N * stops[si];
-                const QPointF q10 = bookOrig + pA - N * stops[si + 1];
-                const QPointF q01 = bookOrig + pB - N * stops[si];
-                const QPointF q11 = bookOrig + pB - N * stops[si + 1];
-                appendColoredQuad(underShadow, q00, q10, q01, q11,
-                                  shR, shG, shB, alphas[si],
-                                  shR, shG, shB, alphas[si + 1],
-                                  shR, shG, shB, alphas[si],
-                                  shR, shG, shB, alphas[si + 1]);
-            }
-        }
-
-        // ---- 3b. Evaluate 60x18 PBR Cylindrical Page-Curl Mesh (reusing scratch memory!) ----
-        constexpr int NX = 60;
-        constexpr int NY = 18;
-        auto &grid = root->grid;
-        grid.resize((NX + 1) * (NY + 1));
-
-        // Overhead reading lamp direction in curl-frame (s-axis, z-axis):
-        // slightly angled along -N so the outer rolling crest catches luminous satin paper sheen!
-        constexpr qreal Lx = -0.34;
-        constexpr qreal Lz = 0.94;
-        // Blinn-Phong half-vector H = normalize(L + V) with V = (0, 1).
-        const qreal hxRaw = Lx;
-        const qreal hzRaw = Lz + 1.0;
-        const qreal hInv = 1.0 / std::hypot(hxRaw, hzRaw);
-        const qreal Hx = hxRaw * hInv;
-        const qreal Hz = hzRaw * hInv;
-
-        for (int iy = 0; iy <= NY; ++iy) {
-            const qreal v = qreal(iy) / NY;
-            for (int ix = 0; ix <= NX; ++ix) {
-                const qreal u = qreal(ix) / NX;
-                const QPointF P(leafOriginX + u * m.leafW, v * m.leafH);
-                const qreal s = QPointF::dotProduct(M - P, N);
-
-                GridPt &gp = grid[iy * (NX + 1) + ix];
-                gp.u = float(u);
-                gp.v = float(v);
-                gp.s = s;
-
-                QPointF Q = P;
-                qreal zLift = 0.0;
-                if (s <= 0.0) {
-                    Q = P;
-                    gp.isBack = false;
-                    // Subtle ambient occlusion feathering just before the page begins to curl.
-                    const qreal preAo = std::exp(s / qMax(1.0, R * 0.45));
-                    gp.shadeR = shR; gp.shadeG = shG; gp.shadeB = shB;
-                    gp.shadeAlpha = float(0.055 * preAo * bell);
-                } else if (s <= piR) {
-                    const qreal ang = s / R;
-                    const QPointF P0 = P + N * s;
-                    Q = P0 - N * (R * std::sin(ang));
-                    zLift = R * (1.0 - std::cos(ang));
-
-                    if (ang <= kPi * 0.5) {
-                        gp.isBack = false;
-                        // Front surface normal tilts away from viewer as paper curves up into roll.
-                        const qreal nx = -std::sin(ang);
-                        const qreal nz = std::cos(ang);
-                        const qreal ndotl = qMax(0.0, nx * Lx + nz * Lz);
-                        const qreal shade = (1.0 - ndotl) * 0.24 + 0.06 * std::sin(ang * 2.0);
-                        gp.shadeR = shR; gp.shadeG = shG; gp.shadeB = shB;
-                        gp.shadeAlpha = float(shade * bell);
-                    } else {
-                        gp.isBack = true;
-                        // Back surface normal sweeps from grazing (-1, 0) at ang=pi/2 up to (0, 1) at ang=pi!
-                        const qreal nx = -std::sin(ang);
-                        const qreal nz = -std::cos(ang);
-                        const qreal ndotl = qMax(0.0, nx * Lx + nz * Lz);
-                        const qreal ndoth = qMax(0.0, nx * Hx + nz * Hz);
-
-                        // Microfacet satin cellulose sheen + Fresnel grazing rim reflection!
-                        const qreal spec = std::pow(ndoth, 11.0);
-                        const qreal fresnel = std::pow(1.0 - qBound(0.0, nz, 1.0), 2.6) * std::sin(ang);
-                        const qreal highlight = spec * (pal.dark ? 0.14 : 0.34) + fresnel * (pal.dark ? 0.07 : 0.14);
-
-                        // Crease Ambient Occlusion (tight fold edges block ambient light).
-                        const qreal lipAo = std::exp(-std::pow((ang - kPi * 0.50) / 0.11, 2.0)) * 0.30;
-                        const qreal exitAo = std::exp(-std::pow((ang - kPi) / 0.26, 2.0)) * 0.22;
-                        const qreal diffDark = (1.0 - ndotl) * 0.16;
-                        const qreal totalDark = lipAo + exitAo + diffDark;
-
-                        if (highlight > totalDark * 0.92) {
-                            gp.shadeR = hiR; gp.shadeG = hiG; gp.shadeB = hiB;
-                            gp.shadeAlpha = float(qMin(0.42, (highlight - totalDark * 0.45)) * bell);
-                        } else {
-                            gp.shadeR = shR; gp.shadeG = shG; gp.shadeB = shB;
-                            gp.shadeAlpha = float(qMin(0.45, totalDark - highlight * 0.35) * bell);
-                        }
-                    }
-                } else {
-                    const QPointF P0 = P + N * s;
-                    Q = P0 + N * (s - piR);
-                    const qreal past = s - piR;
-                    zLift = 2.0 * R * std::exp(-past / qMax(1.0, m.leafW * 0.30));
-                    gp.isBack = true;
-                    // Smooth ambient occlusion fading out as the flipped page lays flat.
-                    const qreal exitAo = std::exp(-past / qMax(1.0, R * 1.55));
-                    gp.shadeR = shR; gp.shadeG = shG; gp.shadeB = shB;
-                    gp.shadeAlpha = float(0.19 * exitAo * bell);
-                }
-
-                gp.zNorm = qBound(0.0, zLift / qMax(1.0, 2.0 * R), 1.0);
-                const QPointF persp = (Q - bookCenter) * (zLift / 3800.0);
-                gp.pos = bookOrig + Q + persp;
-            }
-        }
-
-        auto &frontVerts = root->frontVerts;
-        auto &frontShadeVerts = root->frontShadeVerts;
-        auto &flapShadowVerts = root->flapShadowVerts;
-        auto &backVerts = root->backVerts;
-        auto &backShadeVerts = root->backShadeVerts;
-        auto &edgeRimVerts = root->edgeRimVerts;
-
-        frontVerts.clear();
-        frontShadeVerts.clear();
-        flapShadowVerts.clear();
-        backVerts.clear();
-        backShadeVerts.clear();
-        edgeRimVerts.clear();
-
-        // Two-layer umbra + wide penumbra offset vectors along directional light!
-        const QPointF penumbraShift = N * (R * 0.44 * bell) + QPointF(0, R * 0.16 * bell);
-        const QPointF umbraShift = N * (R * 0.19 * bell) + QPointF(0, R * 0.06 * bell);
-
-        auto pushTexQuad = [](QVector<QSGGeometry::TexturedPoint2D> &dst,
-                              const GridPt &a, const GridPt &b, const GridPt &cPt, const GridPt &d,
-                              bool mirrorU) {
-            auto mk = [&](const GridPt &g) {
-                QSGGeometry::TexturedPoint2D tv;
-                tv.set(float(g.pos.x()), float(g.pos.y()), mirrorU ? (1.0f - g.u) : g.u, g.v);
-                return tv;
-            };
-            const auto va = mk(a), vb = mk(b), vc = mk(cPt), vd = mk(d);
-            dst.append(va); dst.append(vb); dst.append(vd);
-            dst.append(va); dst.append(vd); dst.append(vc);
-        };
-
-        const float umbraPeak = float((pal.dark ? 0.30 : 0.18) * bell);
-        const float penumbraPeak = float((pal.dark ? 0.18 : 0.105) * bell);
-
-        for (int iy = 0; iy < NY; ++iy) {
-            for (int ix = 0; ix < NX; ++ix) {
-                const GridPt &a = grid[iy * (NX + 1) + ix];
-                const GridPt &b = grid[iy * (NX + 1) + ix + 1];
-                const GridPt &cPt = grid[(iy + 1) * (NX + 1) + ix];
-                const GridPt &d = grid[(iy + 1) * (NX + 1) + ix + 1];
-
-                const int backCount = int(a.isBack) + int(b.isBack) + int(cPt.isBack) + int(d.isBack);
-
-                if (backCount <= 2) {
-                    pushTexQuad(frontVerts, a, b, cPt, d, false);
-                    if (a.shadeAlpha > 0.005f || b.shadeAlpha > 0.005f
-                        || cPt.shadeAlpha > 0.005f || d.shadeAlpha > 0.005f) {
-                        appendColoredQuad(frontShadeVerts, a.pos, b.pos, cPt.pos, d.pos,
-                                          a.shadeR, a.shadeG, a.shadeB, a.shadeAlpha,
-                                          b.shadeR, b.shadeG, b.shadeB, b.shadeAlpha,
-                                          cPt.shadeR, cPt.shadeG, cPt.shadeB, cPt.shadeAlpha,
-                                          d.shadeR, d.shadeG, d.shadeB, d.shadeAlpha);
-                    }
-                }
-
-                if (backCount >= 2) {
-                    // Wide soft penumbra layer (grows softer & offset further as page rises higher).
-                    const float pa = penumbraPeak * float(std::sqrt(a.zNorm));
-                    const float pb = penumbraPeak * float(std::sqrt(b.zNorm));
-                    const float pc = penumbraPeak * float(std::sqrt(cPt.zNorm));
-                    const float pd = penumbraPeak * float(std::sqrt(d.zNorm));
-                    if (pa > 0.006f || pb > 0.006f || pc > 0.006f || pd > 0.006f) {
-                        appendColoredQuad(flapShadowVerts,
-                                          a.pos + penumbraShift * a.zNorm,
-                                          b.pos + penumbraShift * b.zNorm,
-                                          cPt.pos + penumbraShift * cPt.zNorm,
-                                          d.pos + penumbraShift * d.zNorm,
-                                          shR, shG, shB, pa, shR, shG, shB, pb,
-                                          shR, shG, shB, pc, shR, shG, shB, pd);
-                    }
-                    // Tighter warm contact-hardening umbra core beneath the curled flap.
-                    const float ua = umbraPeak * float(a.zNorm);
-                    const float ub = umbraPeak * float(b.zNorm);
-                    const float uc = umbraPeak * float(cPt.zNorm);
-                    const float ud = umbraPeak * float(d.zNorm);
-                    if (ua > 0.006f || ub > 0.006f || uc > 0.006f || ud > 0.006f) {
-                        appendColoredQuad(flapShadowVerts,
-                                          a.pos + umbraShift * a.zNorm,
-                                          b.pos + umbraShift * b.zNorm,
-                                          cPt.pos + umbraShift * cPt.zNorm,
-                                          d.pos + umbraShift * d.zNorm,
-                                          shR, shG, shB, ua, shR, shG, shB, ub,
-                                          shR, shG, shB, uc, shR, shG, shB, ud);
-                    }
-
-                    pushTexQuad(backVerts, a, b, cPt, d, true);
-                    if (a.shadeAlpha > 0.005f || b.shadeAlpha > 0.005f
-                        || cPt.shadeAlpha > 0.005f || d.shadeAlpha > 0.005f) {
-                        appendColoredQuad(backShadeVerts, a.pos, b.pos, cPt.pos, d.pos,
-                                          a.shadeR, a.shadeG, a.shadeB, a.shadeAlpha,
-                                          b.shadeR, b.shadeG, b.shadeB, b.shadeAlpha,
-                                          cPt.shadeR, cPt.shadeG, cPt.shadeB, cPt.shadeAlpha,
-                                          d.shadeR, d.shadeG, d.shadeB, d.shadeAlpha);
-                    }
-                }
-            }
-        }
-
-        // ---- 3c. Crisp Paper-Thickness Edge Highlight + Soft Subpixel Edge Anti-Aliasing ----
-        {
-            const auto addFeatheredEdge = [&](const GridPt &p0, const GridPt &p1, const GridPt &inner0, const GridPt &inner1) {
-                if (!p0.isBack && !p1.isBack)
-                    return;
-                QPointF out0 = p0.pos - inner0.pos;
-                QPointF out1 = p1.pos - inner1.pos;
-                const qreal l0 = std::hypot(out0.x(), out0.y());
-                const qreal l1 = std::hypot(out1.x(), out1.y());
-                if (l0 < 1e-3 || l1 < 1e-3)
-                    return;
-                out0 /= l0;
-                out1 /= l1;
-                // 1.3px paper-edge rim fading cleanly to 0 alpha outward -> zero jaggies even without MSAA!
-                const float rimA = float((pal.dark ? 0.22 : 0.42) * bell);
-                const QColor ec = pal.dark ? QColor("#363b4d") : QColor("#fffaf0");
-                appendColoredQuad(edgeRimVerts,
-                                  p0.pos, p1.pos,
-                                  p0.pos + out0 * 1.4, p1.pos + out1 * 1.4,
-                                  ec.red(), ec.green(), ec.blue(), rimA,
-                                  ec.red(), ec.green(), ec.blue(), rimA,
-                                  ec.red(), ec.green(), ec.blue(), 0.0f,
-                                  ec.red(), ec.green(), ec.blue(), 0.0f);
-            };
-
-            // Outer vertical edge of the curled sheet (ix=0 for dir>0, ix=NX for dir<0).
-            const int outerIx = (c.dir > 0) ? 0 : NX;
-            const int innerIx = (c.dir > 0) ? 1 : (NX - 1);
-            for (int iy = 0; iy < NY; ++iy) {
-                addFeatheredEdge(grid[iy * (NX + 1) + outerIx], grid[(iy + 1) * (NX + 1) + outerIx],
-                                 grid[iy * (NX + 1) + innerIx], grid[(iy + 1) * (NX + 1) + innerIx]);
-            }
-            // Top & bottom curled borders.
-            for (int ix = 0; ix < NX; ++ix) {
-                addFeatheredEdge(grid[0 * (NX + 1) + ix], grid[0 * (NX + 1) + ix + 1],
-                                 grid[1 * (NX + 1) + ix], grid[1 * (NX + 1) + ix + 1]);
-                addFeatheredEdge(grid[NY * (NX + 1) + ix], grid[NY * (NX + 1) + ix + 1],
-                                 grid[(NY - 1) * (NX + 1) + ix], grid[(NY - 1) * (NX + 1) + ix + 1]);
-            }
-        }
+        u.uBookLeaf[0] = float(leafOriginX);
+        u.uBookLeaf[1] = float(m.leafW);
+        u.uBookLeaf[2] = float(m.leafH);
+        u.uBookLeaf[3] = float(R);
+        u.uFold[0] = float(M.x());
+        u.uFold[1] = float(M.y());
+        u.uFold[2] = float(N.x());
+        u.uFold[3] = float(N.y());
+        u.uParams[0] = float(bell);
+        u.uParams[1] = float(c.dir);
+        u.uParams[2] = pal.dark ? 1.0f : 0.0f;
+        u.uParams[3] = 1.0f;
+        u.uShadowCol[0] = float(shR) / 255.0f;
+        u.uShadowCol[1] = float(shG) / 255.0f;
+        u.uShadowCol[2] = float(shB) / 255.0f;
+        u.uShadowCol[3] = 0.0f;
+        u.uHiCol[0] = float(hiR) / 255.0f;
+        u.uHiCol[1] = float(hiG) / 255.0f;
+        u.uHiCol[2] = float(hiB) / 255.0f;
+        u.uHiCol[3] = 0.0f;
 
         if (softwareMode) {
-            rasterizeColoredTriangles(swFrame, dpr, underShadow, m.innerRect);
-            rasterizeTexturedTriangles(swFrame, dpr, frontVerts, frontCP->image);
-            rasterizeColoredTriangles(swFrame, dpr, frontShadeVerts);
-            rasterizeColoredTriangles(swFrame, dpr, flapShadowVerts, m.innerRect);
-            rasterizeTexturedTriangles(swFrame, dpr, backVerts, backCP->image);
-            rasterizeColoredTriangles(swFrame, dpr, backShadeVerts);
-            rasterizeColoredTriangles(swFrame, dpr, edgeRimVerts);
+            renderPageCurlSoftware(swFrame, dpr, m.innerRect, u, frontCP->image, backCP->image);
         } else {
-            BookSceneNode::CurlSlot &slot = root->curlSlots[slotIdx];
-            slot.underShadowClip->setClipRect(m.innerRect);
-            updateColoredNode(slot.underShadowNode, underShadow);
-            updateTexturedNode(slot.frontNode, frontVerts, frontTex, fallbackTex);
-            updateColoredNode(slot.frontShadeNode, frontShadeVerts);
-            slot.flapShadowClip->setClipRect(m.innerRect);
-            updateColoredNode(slot.flapShadowNode, flapShadowVerts);
-            updateTexturedNode(slot.backNode, backVerts, backTex, fallbackTex);
-            updateColoredNode(slot.backShadeNode, backShadeVerts);
-            updateColoredNode(slot.edgeRimNode, edgeRimVerts);
+            QSGTexture *frontTex = root->textureFor(win, cacheKey(c.frontPage, frontSpine),
+                                                    frontCP->image, frontCP->revision, curFrame);
+            QSGTexture *backTex = root->textureFor(win, cacheKey(c.backPage, backSpine),
+                                                   backCP->image, backCP->revision, curFrame);
+            updateCurlQuadNode(root->curlNodes[slotIdx], m.innerRect, u,
+                               frontTex, backTex, fallbackTex, true);
         }
         ++slotIdx;
     }
 
-    // Clear unused persistent GPU curl slots cleanly with zero deletions,
-    // then safely GC any textures unreferenced for > 2 full frames!
     if (!softwareMode) {
+        CurlUniforms emptyU;
         for (int i = slotIdx; i < kMaxCurls; ++i) {
-            BookSceneNode::CurlSlot &slot = root->curlSlots[i];
-            updateColoredNode(slot.underShadowNode, {});
-            updateTexturedNode(slot.frontNode, {}, nullptr, fallbackTex);
-            updateColoredNode(slot.frontShadeNode, {});
-            updateColoredNode(slot.flapShadowNode, {});
-            updateTexturedNode(slot.backNode, {}, nullptr, fallbackTex);
-            updateColoredNode(slot.backShadeNode, {});
-            updateColoredNode(slot.edgeRimNode, {});
+            updateCurlQuadNode(root->curlNodes[i], m.innerRect, emptyU,
+                               nullptr, nullptr, fallbackTex, false);
         }
         root->gcUnusedTextures(curFrame);
     } else {

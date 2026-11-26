@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QImage>
+#include <QMetaObject>
 #include <QPointF>
 #include <QQuickItem>
 #include <QStringList>
@@ -16,9 +17,9 @@ class Backend;
 class Theme;
 class QSGTexture;
 
-// GPU-accelerated physical Mushaf with Apple Books-style cylindrical page-curl
-// animation, interactive mouse grab & drag from any corner/edge, multi-sheet
-// rapid flipping, and realistic dynamic stacked book edges.
+// GPU per-pixel fragment-shader physical Mushaf with Apple Books cylindrical page-curl,
+// VSync-locked critically-damped spring physics, zero-teleport rapid multi-sheet flipping,
+// interactive mouse grab & drag with velocity inheritance, and stacked book outer edges.
 class BookCurlItem : public QQuickItem {
     Q_OBJECT
     Q_PROPERTY(QObject *appBackend READ backendObject WRITE setBackendObject NOTIFY backendChanged)
@@ -64,7 +65,7 @@ private slots:
     void onBackendStateChanged();
     void onThemeChanged();
     void prewarmAdjacent();
-    void onAnimationTick();
+    void onVsyncTick();
 
 private:
     struct CachedPage {
@@ -83,16 +84,22 @@ private:
         int oppositePage = 0;
 
         QPointF grabLocal;      // grab anchor in book-inner coordinates
-        QPointF fingerLocal;    // current dragged point in book-inner coordinates
+        QPointF fingerLocal;    // current dragged/animated point in book-inner coordinates
         QPointF startFinger;
         QPointF targetFinger;
 
         bool interactive = false;
+        bool useSpring = false; // critically damped 2D spring after interactive mouse release
+        QPointF springVel;      // px/sec inherited from mouse drag velocity
+
         bool commitOnFinish = true;
         bool backendCommitted = false;
-        qreal progress = 0.0;
-        qreal elapsedMs = 0.0;
-        qreal durationMs = 310.0;
+
+        // Continuous zero-teleport phase animation for keyboard flips!
+        qreal phase = 0.0;        // [0..1] monotonic progression
+        qreal speed = 2.6;        // current phase/sec velocity
+        qreal targetSpeed = 3.25; // desired phase/sec velocity (ramps smoothly on rapid flips!)
+        qreal progress = 0.0;     // visual progress [0..1] for cylinder bell envelope
     };
 
     struct BookMetrics {
@@ -112,38 +119,39 @@ private:
     void invalidateCache();
     void trimCache();
     void prepareVisiblePages();
+    void startAnimLoop();
+    void stopAnimLoop();
     void advanceAnimations();
     QPointF constrainFinger(const QPointF &grab, const QPointF &raw, int dir, const BookMetrics &m) const;
-    QPointF keyboardFingerAt(const ActiveCurl &c, qreal t, const BookMetrics &m) const;
+    QPointF keyboardFingerAt(const ActiveCurl &c, qreal phase, const BookMetrics &m) const;
     void finalizeCurl(const ActiveCurl &c);
 
     Backend *m_backend = nullptr;
     Theme *m_theme = nullptr;
     QString m_fontFamily = QStringLiteral("DigitalKhatt New Madina");
 
-    // Current visible pages at rest.
     int m_displayPage = 1;
     bool m_ignoreNextTurnSignal = false;
     bool m_previewFrozen = false;
 
-    // Active curls (supports smooth multi-sheet rapid flipping!).
     QVector<ActiveCurl> m_curls;
     bool m_dragging = false;
     QPointF m_pressPos;
     QPointF m_lastMovePos;
     qint64 m_lastMoveMs = 0;
-    qreal m_dragVelX = 0.0;
+    QPointF m_dragVel;
     bool m_movedEnoughToCurl = false;
 
     QElapsedTimer m_frameClock;
     qint64 m_lastTickNs = 0;
-    QTimer m_animTimer;
+    bool m_animActive = false;
+    QMetaObject::Connection m_vsyncConn;
+    QTimer m_fallbackTimer;
     QTimer m_prewarmTimer;
     QList<int> m_prewarmQueue;
     bool m_frameDirty = true;
 
-    // Page image LRU cache (keyed by pageNum * 4 + spineTag).
-    // Always populated on the GUI thread BEFORE updatePaintNode runs!
+    // 48-page LRU image cache (always populated on GUI thread before updatePaintNode!).
     QHash<int, CachedPage> m_cache;
     QSize m_cachedLeafSize;
     qreal m_cachedDpr = 1.0;
