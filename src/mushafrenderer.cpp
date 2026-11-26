@@ -606,7 +606,8 @@ void paintSurahBanner(QPainter *p,
     p->drawRect(outerRect);
 
     // 5. Clean modern calligraphic Surah title (DigitalKhatt New Madina, unified plain alifs)
-    // optically centered inside the golden cartouche via exact vector ink bounds.
+    // optically centered inside the golden cartouche via exact ink bounds, rendered natively
+    // with QPainter::drawText (non-zero fill) so overlapping cursive letter joins stay 100% solid!
     QString cleanTitle = titleText;
     cleanTitle.replace(QChar(0x0671), QChar(0x0627));
     QFont titleFont = baseFont;
@@ -624,9 +625,9 @@ void paintSurahBanner(QPainter *p,
         p->translate(cx, cy);
         p->scale(sc, sc);
         p->translate(-br.center());
-        p->setPen(Qt::NoPen);
-        p->setBrush(palette.ink);
-        p->drawPath(titlePath);
+        p->setFont(titleFont);
+        p->setPen(palette.ink);
+        p->drawText(QPointF(0.0, 0.0), cleanTitle);
         p->restore();
     }
 
