@@ -10,7 +10,7 @@
 #include <QtTest>
 
 #include "backend.h"
-#include "mushafcanvas.h"
+#include "bookcurlitem.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -305,7 +305,7 @@ void QuranTests::qmlKeyboardFlipping()
     QTemporaryDir state;
     QTemporaryDir themeDir;
     QQuickStyle::setStyle("Material");
-    qmlRegisterType<MushafCanvas>("Quran", 1, 0, "MushafCanvas");
+    qmlRegisterType<BookCurlItem>("Quran", 1, 0, "BookCurlView");
     QFontDatabase::addApplicationFont(":/fonts/madina.otf");
     QFontDatabase::addApplicationFont(":/fonts/Amiri-Regular.ttf");
 
@@ -327,19 +327,19 @@ void QuranTests::qmlKeyboardFlipping()
     QCOMPARE(window->visibility(), QWindow::Windowed);
     QVERIFY(QTest::qWaitForWindowExposed(window));
 
-    // Space flips forward from spread 1-2 to spread 3-4 and triggers 3D flip animation.
+    // Space flips forward from spread 1-2 to spread 3-4 and triggers page-curl animation.
     QTest::keyClick(window, Qt::Key_Space);
     QTRY_COMPARE(backend.page(), 3);
     QVERIFY(window->property("flipping").toBool());
 
-    // Left arrow and H also flip forward; Right arrow and L flip backward.
-    QTest::keyClick(window, Qt::Key_Left);
-    QTRY_COMPARE(backend.page(), 5);
-    QTest::keyClick(window, Qt::Key_H);
-    QTRY_COMPARE(backend.page(), 7);
+    // Right arrow and L flip forward; Left arrow and H flip backward.
     QTest::keyClick(window, Qt::Key_Right);
     QTRY_COMPARE(backend.page(), 5);
     QTest::keyClick(window, Qt::Key_L);
+    QTRY_COMPARE(backend.page(), 7);
+    QTest::keyClick(window, Qt::Key_Left);
+    QTRY_COMPARE(backend.page(), 5);
+    QTest::keyClick(window, Qt::Key_H);
     QTRY_COMPARE(backend.page(), 3);
 
     // Vim-style numeric page jump: 42g -> page 42.
@@ -347,6 +347,16 @@ void QuranTests::qmlKeyboardFlipping()
     QTest::keyClick(window, Qt::Key_2);
     QTest::keyClick(window, Qt::Key_G);
     QTRY_COMPARE(backend.page(), 42);
+
+    // Interactive mouse grab on left side and drag left->right turns to next spread (43-44).
+    const QPoint startPt(120, 680);
+    const QPoint midPt(520, 620);
+    const QPoint endPt(980, 640);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, startPt);
+    QTest::mouseMove(window, midPt, 20);
+    QTest::mouseMove(window, endPt, 20);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, endPt, 20);
+    QTRY_COMPARE_WITH_TIMEOUT(backend.page(), 43, 2000);
 
     // Single-page toggle (V) and paper palette cycle (T).
     QTest::keyClick(window, Qt::Key_V);

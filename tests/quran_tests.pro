@@ -8,14 +8,16 @@ INCLUDEPATH += ../src
 
 HEADERS += \
     ../src/backend.h \
-    ../src/mushafcanvas.h \
+    ../src/bookcurlitem.h \
+    ../src/mushafrenderer.h \
     ../src/theme.h \
     ../src/translator.h
 
 SOURCES += \
     quran_tests.cpp \
     ../src/backend.cpp \
-    ../src/mushafcanvas.cpp \
+    ../src/bookcurlitem.cpp \
+    ../src/mushafrenderer.cpp \
     ../src/theme.cpp \
     ../src/translator.cpp
 

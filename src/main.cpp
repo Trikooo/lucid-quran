@@ -14,17 +14,18 @@
 #include <QUrl>
 
 #include "backend.h"
-#include "mushafcanvas.h"
+#include "bookcurlitem.h"
 #include "theme.h"
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
     // Offscreen rendering must be selected before the Qt platform plugin loads.
+    // Keep OpenGL/EGL RHI enabled (Mesa llvmpipe when headless) so GPU page-curl
+    // meshes render accurately in screenshots too.
     for (int i = 1; i < argc; ++i) {
         if (qstrcmp(argv[i], "--screenshot") == 0) {
             qputenv("QT_QPA_PLATFORM", "offscreen");
             qputenv("QT_QPA_PLATFORMTHEME", "");
-            qputenv("QT_QUICK_BACKEND", "software");
             break;
         }
     }
@@ -78,7 +79,7 @@ int main(int argc, char *argv[]) {
         : QStringLiteral("DigitalKhatt New Madina");
     QFontDatabase::addApplicationFont(":/fonts/Amiri-Regular.ttf");
 
-    qmlRegisterType<MushafCanvas>("Quran", 1, 0, "MushafCanvas");
+    qmlRegisterType<BookCurlItem>("Quran", 1, 0, "BookCurlView");
 
     QQuickStyle::setStyle("Material");
 

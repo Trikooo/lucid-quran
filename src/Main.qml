@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import Quran 1.0
 
 ApplicationWindow {
     id: win
@@ -57,7 +58,7 @@ ApplicationWindow {
     }
 
     function previewFlip(t) {
-        mushafBook.previewFlipAt(t)
+        mushafBook.previewCurl(t, 0.78)
     }
 
     function closeAllOverlays() {
@@ -135,8 +136,10 @@ ApplicationWindow {
     }
 
     // Application-wide shortcuts so keyboard navigation ALWAYS works regardless of focus.
-    Shortcut { sequences: ["Space", "Left", "H", "PageDown"]; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.nextTurn() } }
-    Shortcut { sequences: ["Shift+Space", "Right", "L", "PageUp"]; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.previousTurn() } }
+    // Right / L / Space sweeps the left leaf left->right (next page in an Arabic mushaf).
+    // Left / H / Shift+Space sweeps the right leaf right->left (previous page).
+    Shortcut { sequences: ["Space", "Right", "L", "PageDown"]; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.nextTurn() } }
+    Shortcut { sequences: ["Shift+Space", "Left", "H", "PageUp"]; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.previousTurn() } }
     Shortcut { sequence: "Home"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.goToPage(1) } }
     Shortcut { sequence: "End"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.goToPage(backend.totalPages) } }
 
@@ -184,12 +187,13 @@ ApplicationWindow {
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
-        // Full-window mushaf spanning 100% of the window edge-to-edge.
-        MushafBook {
+        // Full-window physical mushaf with GPU Apple Books page-curl & mouse drag.
+        BookCurlView {
             id: mushafBook
             anchors.fill: parent
-            selectedKey: backend.selectedKey
-            bookmarkKeys: backend.bookmarkKeys
+            appBackend: backend
+            appTheme: theme
+            fontFamily: quranFontFamily
             onVerseClicked: (key) => {
                 if (backend.selectedKey === key)
                     backend.clearSelection()

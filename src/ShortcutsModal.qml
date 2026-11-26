@@ -113,8 +113,8 @@ Item {
                     spacing: 9
 
                     GroupHeading { label: qsTr("READING") }
-                    KeyRow { keys: "Space  ←  H"; label: qsTr("Next page") }
-                    KeyRow { keys: "⇧Space  →  L"; label: qsTr("Previous page") }
+                    KeyRow { keys: "Space  →  L"; label: qsTr("Next page") }
+                    KeyRow { keys: "⇧Space  ←  H"; label: qsTr("Previous page") }
                     KeyRow { keys: "]  ["; label: qsTr("Next or previous surah") }
                     KeyRow { keys: "}  {"; label: qsTr("Next or previous juz") }
                     KeyRow { keys: "gg  G"; label: qsTr("First or last page") }

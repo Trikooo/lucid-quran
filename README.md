@@ -16,8 +16,9 @@ A keyboard-driven native C++17 and Qt 6 Quick reader for the **604-page, 15-line
 
 | Shortcut | Action |
 |---|---|
-| `Space`, `←`, `H`, `PgDn` | Next page / spread (3D flip) |
-| `Shift+Space`, `→`, `L`, `PgUp` | Previous page / spread (reverse 3D flip) |
+| `Space`, `→`, `L`, `PgDn` | Next page / spread (Apple Books page curl) |
+| `Shift+Space`, `←`, `H`, `PgUp` | Previous page / spread (reverse page curl) |
+| Mouse drag (left / right side) | Grab and curl any corner or edge interactively |
 | `]` / `[` | Next or previous surah |
 | `}` / `{` | Next or previous juz' |
 | `gg` / `G` | First or last page |
