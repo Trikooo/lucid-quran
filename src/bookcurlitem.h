@@ -52,6 +52,7 @@ signals:
 
 protected:
     QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) override;
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
@@ -63,6 +64,7 @@ private slots:
     void onBackendStateChanged();
     void onThemeChanged();
     void prewarmAdjacent();
+    void onAnimationTick();
 
 private:
     struct CachedPage {
@@ -90,7 +92,7 @@ private:
         bool backendCommitted = false;
         qreal progress = 0.0;
         qreal elapsedMs = 0.0;
-        qreal durationMs = 560.0;
+        qreal durationMs = 310.0;
     };
 
     struct BookMetrics {
@@ -109,6 +111,7 @@ private:
     const CachedPage &ensurePage(int pageNum, const QString &spineSide);
     void invalidateCache();
     void trimCache();
+    void prepareVisiblePages();
     void advanceAnimations();
     QPointF constrainFinger(const QPointF &grab, const QPointF &raw, int dir, const BookMetrics &m) const;
     QPointF keyboardFingerAt(const ActiveCurl &c, qreal t, const BookMetrics &m) const;
@@ -134,9 +137,13 @@ private:
 
     QElapsedTimer m_frameClock;
     qint64 m_lastTickNs = 0;
+    QTimer m_animTimer;
     QTimer m_prewarmTimer;
+    QList<int> m_prewarmQueue;
+    bool m_frameDirty = true;
 
     // Page image LRU cache (keyed by pageNum * 4 + spineTag).
+    // Always populated on the GUI thread BEFORE updatePaintNode runs!
     QHash<int, CachedPage> m_cache;
     QSize m_cachedLeafSize;
     qreal m_cachedDpr = 1.0;

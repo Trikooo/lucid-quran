@@ -9,6 +9,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSurfaceFormat>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
@@ -20,14 +21,24 @@
 
 int main(int argc, char *argv[]) {
     // Offscreen rendering must be selected before the Qt platform plugin loads.
-    // Keep OpenGL/EGL RHI enabled (Mesa llvmpipe when headless) so GPU page-curl
-    // meshes render accurately in screenshots too.
+    bool screenshotMode = false;
     for (int i = 1; i < argc; ++i) {
         if (qstrcmp(argv[i], "--screenshot") == 0) {
+            screenshotMode = true;
             qputenv("QT_QPA_PLATFORM", "offscreen");
             qputenv("QT_QPA_PLATFORMTHEME", "");
             break;
         }
+    }
+
+    // Enable 4x hardware MSAA + vsync double buffering for silky, alias-free
+    // curved page-flip silhouettes on GPU compositors (Wayland/Hyprland).
+    if (!screenshotMode) {
+        QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
+        fmt.setSamples(4);
+        fmt.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
+        fmt.setSwapInterval(1);
+        QSurfaceFormat::setDefaultFormat(fmt);
     }
 
     QGuiApplication app(argc, argv);

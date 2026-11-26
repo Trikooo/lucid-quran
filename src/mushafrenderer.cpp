@@ -113,17 +113,26 @@ ParsedWord parseWord(const QVariantMap &wm) {
     return out;
 }
 
-bool endsWithTallAscender(const QString &word) {
+bool needsExtraWaqfLift(const QString &word) {
+    int trailingMarks = 0;
+    bool hasUpperStacked = false;
     for (int i = word.size() - 1; i >= 0; --i) {
         const ushort u = word[i].unicode();
-        if (isCombining(u))
+        if (isCombining(u)) {
+            // Shadda, tanween damma/fatha, madda, superscript alif stack tall above the glyph.
+            if (u == 0x0651 || u == 0x064B || u == 0x064C || u == 0x0653 || u == 0x0670 || u == 0x065E)
+                hasUpperStacked = true;
+            ++trailingMarks;
             continue;
+        }
+        if (hasUpperStacked && trailingMarks >= 2)
+            return true;
         switch (u) {
         case 0x0622: case 0x0623: case 0x0625: case 0x0627: case 0x0671: // alif forms
         case 0x0644: case 0x0643: case 0x0637: case 0x0638:              // lam, kaf, ta, za
             return true;
         default:
-            return false;
+            return hasUpperStacked;
         }
     }
     return false;
@@ -137,7 +146,7 @@ struct WaqfPlacement {
 
 // Paints an elevated waqf pause mark cleanly above the trailing left edge of a word
 // so symbols like صلى (ۖ), قلى (ۗ), ج (ۚ), and the three dots (ۛ) never collide
-// with the baseline letters or tall trailing ascenders like alif/lam.
+// with the baseline letters, tall ascenders, or stacked shadda/tanween marks.
 void paintWaqfMark(QPainter *p,
                    const WaqfPlacement &wq,
                    qreal yCenter,
@@ -150,7 +159,7 @@ void paintWaqfMark(QPainter *p,
         return;
     const ushort u = wq.mark.at(0).unicode();
     const qreal markScale = baseScale * (u == 0x06DB ? 0.92 : 0.84);
-    const qreal liftRatio = (u == 0x06DB) ? 0.35 : (wq.tallEnd ? 0.39 : 0.335);
+    const qreal liftRatio = (u == 0x06DB) ? 0.36 : (wq.tallEnd ? 0.45 : 0.35);
     const qreal liftY = lineH * liftRatio;
     const qreal mw = baseFm.horizontalAdvance(wq.mark);
 
@@ -387,7 +396,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                     p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.36, ww * 0.56, 2.0), bm);
                 }
                 if (!parsed[wi].waqf.isEmpty())
-                    waqfs.append({parsed[wi].waqf, cursor - ww - qMax(spAdv * 0.40, 3.0), endsWithTallAscender(parsed[wi].text)});
+                    waqfs.append({parsed[wi].waqf, cursor - ww - qMax(spAdv * 0.40, 3.0), needsExtraWaqfLift(parsed[wi].text)});
                 cursor -= (ww + spAdv);
             }
 
@@ -470,7 +479,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                         p->fillRect(box, hl);
                     }
                     if (!parsed[wi].waqf.isEmpty())
-                        waqfs.append({parsed[wi].waqf, cursor - ww - qMax(spaceW * 0.40, 3.0), endsWithTallAscender(parsed[wi].text)});
+                        waqfs.append({parsed[wi].waqf, cursor - ww - qMax(spaceW * 0.40, 3.0), needsExtraWaqfLift(parsed[wi].text)});
                     cursor -= (ww + spaceW);
                 }
                 p->save();
@@ -507,10 +516,13 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 }
             }
 
-            // 2. Collision-free variable tatweel axis fine-tuning in [-1.8, +0.9].
+            // 2. Collision-free POSITIVE-ONLY variable tatweel axis fine-tuning [0.0, +0.75].
+            // IMPORTANT: Negative LTAT/RTAT values on DigitalKhatt New Madina cause CFF2
+            // contour self-intersections (notches/cutoffs inside letters like س, ت, ع, ف).
+            // Dense lines are instead fit cleanly via subtle word-spacing tightening and scale.
             float bestAx = 0.0f;
-            if (qAbs(desiredAt48 - curW) > 6.0) {
-                float loAx = -1.8f, hiAx = 0.9f;
+            if (curW < desiredAt48 - 6.0) {
+                float loAx = 0.0f, hiAx = 0.75f;
                 for (int iter = 0; iter < 8; ++iter) {
                     const float mid = 0.5f * (loAx + hiAx);
                     QFont tf(fontFamily);
@@ -527,7 +539,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
 
             QFont lineFont(fontFamily);
             lineFont.setPixelSize(int(renderPx));
-            if (bestAx != 0.0f) {
+            if (bestAx > 0.01f) {
                 lineFont.setVariableAxis(QFont::Tag("LTAT"), bestAx);
                 lineFont.setVariableAxis(QFont::Tag("RTAT"), bestAx);
             }
@@ -536,9 +548,9 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
             const int spaces = words.size() - 1;
             const qreal extra = desiredAt48 - curW;
             if (extra > 0 && spaces > 0)
-                lineFont.setWordSpacing(qMin(extra / spaces, renderPx * 0.32));
+                lineFont.setWordSpacing(qMin(extra / spaces, renderPx * 0.30));
             else if (extra < 0 && spaces > 0)
-                lineFont.setWordSpacing(qMax(extra / spaces, -renderPx * 0.10));
+                lineFont.setWordSpacing(qMax(extra / spaces, -renderPx * 0.14));
 
             const QFontMetricsF fm(lineFont);
             const qreal finalW = fm.horizontalAdvance(txt);
@@ -565,7 +577,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                     p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.38, ww * 0.56, 2.0), bm);
                 }
                 if (!parsed[wi].waqf.isEmpty())
-                    waqfs.append({parsed[wi].waqf, cursor - ww - qMax(spAdv * 0.42, 3.2), endsWithTallAscender(parsed[wi].text)});
+                    waqfs.append({parsed[wi].waqf, cursor - ww - qMax(spAdv * 0.42, 3.2), needsExtraWaqfLift(parsed[wi].text)});
                 cursor -= (ww + spAdv);
             }
 

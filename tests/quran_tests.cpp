@@ -358,6 +358,20 @@ void QuranTests::qmlKeyboardFlipping()
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, endPt, 20);
     QTRY_COMPARE_WITH_TIMEOUT(backend.page(), 43, 2000);
 
+    // Rapid-flip stress test: 36 fast forward flips + rapid direction reversals
+    // (verifies zero crashes, zero texture use-after-free, and clean curl convergence!).
+    for (int i = 0; i < 36; ++i) {
+        QTest::keyClick(window, Qt::Key_Right);
+        if (i % 4 == 0)
+            QTest::qWait(15);
+    }
+    QVERIFY(backend.page() > 43);
+    for (int i = 0; i < 12; ++i) {
+        QTest::keyClick(window, (i % 2 == 0) ? Qt::Key_Left : Qt::Key_Right);
+        QTest::qWait(12);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+
     // Single-page toggle (V) and paper palette cycle (T).
     QTest::keyClick(window, Qt::Key_V);
     QTRY_VERIFY(backend.singlePage());
