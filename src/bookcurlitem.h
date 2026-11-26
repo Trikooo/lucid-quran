@@ -231,6 +231,7 @@ private:
     double m_renderMs = 0.0;
     double m_sgMs = 0.0;
     bool m_perfActive = false;
+    bool m_wasFlippingOnPrevSwap = false;
     QString m_graphicsApi = QStringLiteral("GPU");
     int m_displayHz = 60;
     qint64 m_lastSwapNs = 0;
@@ -247,6 +248,13 @@ private:
     std::atomic<int> m_lastGpuRenderUs{0};
 
     // Automatic Full-Mushaf (1->604 or 604->1) zero-allocation benchmark recorder.
+    struct BenchFrameSpike {
+        float dtMs = 0.0f;
+        float gpuMs = 0.0f;
+        int page = 0;
+        int sheets = 0;
+        int uploads = 0;
+    };
     struct BenchSession {
         bool active = false;
         int dir = 1;
@@ -260,6 +268,7 @@ private:
         QVector<float> sgCleanDts;
         QVector<float> gpuRenderDts;
         QVector<float> workerDts;
+        QVector<BenchFrameSpike> worstFrames;
         int turnRequests = 0;
         int sheetsLaunched = 0;
         int peakAirborneSheets = 0;

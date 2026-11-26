@@ -244,7 +244,9 @@ void main() {
             }
         }
 
-        if (covB < 0.995 && d > -R * 1.45) {
+        // Only skip Layer 3 where the back sheet is already 100% opaque — never clip the soft
+        // retracting penumbra shadow behind the roll!
+        if (covB < 0.995) {
             float zEst;
             if (d <= 0.0) {
                 float uCyl = clamp(-d / R, 0.0, 1.0);
