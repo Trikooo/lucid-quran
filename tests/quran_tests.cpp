@@ -306,9 +306,8 @@ void QuranTests::qmlKeyboardFlipping()
     QTemporaryDir themeDir;
     QQuickStyle::setStyle("Material");
     qmlRegisterType<BookCurlItem>("Quran", 1, 0, "BookCurlView");
-    QFontDatabase::addApplicationFont(":/fonts/oldmadina.otf");
+    QFontDatabase::addApplicationFont(":/fonts/madina.otf");
     QFontDatabase::addApplicationFont(":/fonts/Amiri-Regular.ttf");
-    QFontDatabase::addApplicationFont(":/fonts/surah-name-v2.ttf");
 
     Translator translator(themeDir.path() + "/language", ":/i18n");
     Theme theme(themeDir.path());
@@ -318,7 +317,7 @@ void QuranTests::qmlKeyboardFlipping()
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
-    engine.rootContext()->setContextProperty("quranFontFamily", QStringLiteral("DigitalKhatt Madina Quranic"));
+    engine.rootContext()->setContextProperty("quranFontFamily", QStringLiteral("DigitalKhatt New Madina"));
     engine.rootContext()->setContextProperty("startFullscreen", false);
     engine.load(QUrl("qrc:/Main.qml"));
     QVERIFY(!engine.rootObjects().isEmpty());

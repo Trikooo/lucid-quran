@@ -22,7 +22,6 @@
 int main(int argc, char *argv[]) {
     // Offscreen rendering must be selected before the Qt platform plugin loads.
     bool screenshotMode = false;
-    bool uncappedMode = false;
     for (int i = 1; i < argc; ++i) {
         if (qstrcmp(argv[i], "--screenshot") == 0) {
             screenshotMode = true;
@@ -30,23 +29,16 @@ int main(int argc, char *argv[]) {
             qputenv("QT_QPA_PLATFORMTHEME", "");
             break;
         }
-        if (qstrcmp(argv[i], "--uncapped") == 0) {
-            uncappedMode = true;
-        }
     }
 
-    // Hardware double buffering synced to native display refresh rate (60/120/144Hz;
-    // zero hardcoded 60 FPS cap). Our fragment shader computes exact per-pixel analytic SDF
-    // anti-aliasing, so disabling 4x MSAA saves 4x tile framebuffer bandwidth with zero visual loss.
+    // Hardware double buffering synced to native display refresh rate (60/120/144Hz).
+    // Our fragment shader computes exact per-pixel analytic SDF anti-aliasing, so disabling
+    // 4x MSAA saves 4x tile framebuffer bandwidth with zero visual loss.
     if (!screenshotMode) {
-        if (uncappedMode) {
-            qputenv("vblank_mode", "0");
-            qputenv("__GL_SYNC_TO_VBLANK", "0");
-        }
         QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
         fmt.setSamples(0);
         fmt.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
-        fmt.setSwapInterval(uncappedMode ? 0 : 1);
+        fmt.setSwapInterval(1);
         QSurfaceFormat::setDefaultFormat(fmt);
     }
 
@@ -64,7 +56,6 @@ int main(int argc, char *argv[]) {
     const QCommandLineOption pageOption({"p", "page"}, "Open on a page (1-604).", "page");
     const QCommandLineOption singleOption("single", "Start in single-page mode.");
     const QCommandLineOption fullscreenOption({"f", "fullscreen"}, "Start in fullscreen mode.");
-    const QCommandLineOption uncappedOption("uncapped", "Disable VSync swap interval cap to measure raw FPS headroom.");
     const QCommandLineOption paperOption("paper", "Paper palette: cream, night, or sepia.", "mode");
     const QCommandLineOption screenshotOption("screenshot", "Render a screenshot to PNG and exit.", "file");
     QCommandLineOption overlayOption("overlay", "Open search, surahs, bookmarks, or help.", "name");
@@ -72,7 +63,6 @@ int main(int argc, char *argv[]) {
     QCommandLineOption queryOption("query", "Initial command palette query.", "text");
     QCommandLineOption flipFrameOption("flip-frame", "Freeze a 3D page flip at progress 0..1.", "t");
     QCommandLineOption windPreviewOption("wind-preview", "Freeze a multi-sheet wind-riffle frame.");
-    QCommandLineOption benchDemoOption("bench-demo", "Display a sample Full-Mushaf benchmark report card.");
     QCommandLineOption themeDirOption("theme-dir", "Override Omarchy theme directory.", "dir");
     QCommandLineOption langFileOption("lang-file", "Override Omarchy language file.", "file");
     overlayOption.setFlags(QCommandLineOption::HiddenFromHelp);
@@ -80,13 +70,11 @@ int main(int argc, char *argv[]) {
     queryOption.setFlags(QCommandLineOption::HiddenFromHelp);
     flipFrameOption.setFlags(QCommandLineOption::HiddenFromHelp);
     windPreviewOption.setFlags(QCommandLineOption::HiddenFromHelp);
-    benchDemoOption.setFlags(QCommandLineOption::HiddenFromHelp);
     themeDirOption.setFlags(QCommandLineOption::HiddenFromHelp);
     langFileOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(pageOption);
     parser.addOption(singleOption);
     parser.addOption(fullscreenOption);
-    parser.addOption(uncappedOption);
     parser.addOption(paperOption);
     parser.addOption(screenshotOption);
     parser.addOption(overlayOption);
@@ -94,17 +82,16 @@ int main(int argc, char *argv[]) {
     parser.addOption(queryOption);
     parser.addOption(flipFrameOption);
     parser.addOption(windPreviewOption);
-    parser.addOption(benchDemoOption);
     parser.addOption(themeDirOption);
     parser.addOption(langFileOption);
     parser.process(app);
 
     const QString screenshot = parser.value(screenshotOption);
 
-    const int madinaId = QFontDatabase::addApplicationFont(":/fonts/oldmadina.otf");
+    const int madinaId = QFontDatabase::addApplicationFont(":/fonts/madina.otf");
     const QString quranFontFamily = madinaId >= 0
-        ? QFontDatabase::applicationFontFamilies(madinaId).value(0, "DigitalKhatt Madina Quranic")
-        : QStringLiteral("DigitalKhatt Madina Quranic");
+        ? QFontDatabase::applicationFontFamilies(madinaId).value(0, "DigitalKhatt New Madina")
+        : QStringLiteral("DigitalKhatt New Madina");
     QFontDatabase::addApplicationFont(":/fonts/Amiri-Regular.ttf");
     QFontDatabase::addApplicationFont(":/fonts/surah-name-v2.ttf");
 
@@ -194,12 +181,6 @@ int main(int argc, char *argv[]) {
             QObject *root = engine.rootObjects().value(0);
             if (root)
                 QMetaObject::invokeMethod(root, "previewWind");
-        });
-    } else if (parser.isSet(benchDemoOption)) {
-        QTimer::singleShot(260, &app, [&engine] {
-            QObject *root = engine.rootObjects().value(0);
-            if (root)
-                QMetaObject::invokeMethod(root, "previewBench");
         });
     }
 
