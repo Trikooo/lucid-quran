@@ -1,10 +1,13 @@
 #include "bookcurlitem.h"
 
+#include <QClipboard>
 #include <QCursor>
+#include <QGuiApplication>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QSGGeometry>
 #include <QSGGeometryNode>
 #include <QSGRendererInterface>
@@ -506,8 +509,15 @@ void BookCurlItem::itemChange(ItemChange change, const ItemChangeData &value) {
                 default: break;
                 }
             }
-            if (apiName != m_graphicsApi) {
+            int hz = 60;
+            if (QScreen *scr = value.window->screen()) {
+                const qreal rr = scr->refreshRate();
+                if (rr >= 24.0 && rr <= 500.0)
+                    hz = qRound(rr);
+            }
+            if (apiName != m_graphicsApi || hz != m_displayHz) {
                 m_graphicsApi = apiName;
+                m_displayHz = hz;
                 emit perfChanged();
             }
             if (m_animActive)
@@ -526,7 +536,34 @@ void BookCurlItem::onFrameSwapped() {
             m_perfDtSumMs += dtMs;
             m_perfFramesInWin++;
         }
+        // Record every active animation swap interval (up to 500ms so real stutters
+        // are NEVER filtered out of 1% / 0.1% lows!).
+        if (m_bench.active && flipping() && dtMs > 0.5 && dtMs < 500.0) {
+            m_bench.frameDts.append(float(dtMs));
+            if (m_curls.size() > m_bench.peakAirborneSheets)
+                m_bench.peakAirborneSheets = m_curls.size();
+            if (m_cache.size() > m_bench.peakCpuCachePages)
+                m_bench.peakCpuCachePages = m_cache.size();
+        }
     }
+
+    // Drain lock-free render-thread SG telemetry sample from updatePaintNode().
+    const quint64 packed = m_lastSgPacked.exchange(0, std::memory_order_acquire);
+    if (m_bench.active && (packed & (quint64(1) << 63))) {
+        const float sgMs = float(packed & 0xFFFFFFu) / 1000.0f;
+        const int demandUp = int((packed >> 24) & 0xFFu);
+        const int preUp = int((packed >> 32) & 0xFFu);
+        const int gpuTex = int((packed >> 40) & 0xFFFu);
+        m_bench.demandGpuUploads += demandUp;
+        m_bench.preGpuUploads += preUp;
+        if (gpuTex > m_bench.peakGpuTextures)
+            m_bench.peakGpuTextures = gpuTex;
+        if (demandUp > 0 || preUp > 0)
+            m_bench.sgUploadDts.append(sgMs);
+        else
+            m_bench.sgCleanDts.append(sgMs);
+    }
+
     m_lastSwapNs = nowNs;
     if (m_perfWinStartNs == 0)
         m_perfWinStartNs = nowNs;
@@ -824,6 +861,11 @@ const BookCurlItem::CachedPage &BookCurlItem::ensurePageSync(int pageNum, const 
     const double rMs = double(m_frameClock.nsecsElapsed() - t0Ns) / 1e6;
     if (rMs > m_perfPeakRenderMs)
         m_perfPeakRenderMs = rMs;
+    if (m_bench.active) {
+        m_bench.guiSyncRenders++;
+        if (float(rMs) > m_bench.maxGuiSyncRenderMs)
+            m_bench.maxGuiSyncRenderMs = float(rMs);
+    }
     entry.revision = ++m_revisionCounter;
     entry.lastUsed = ++m_cacheTick;
     entry.hitBoxesReady = needHitBoxes;
@@ -877,22 +919,28 @@ void BookCurlItem::requestPageAsync(int pageNum, const QString &spineSide, int p
             }
         }
         // Renders at 100% FULL HiDPI resolution + RGBA8888_Premultiplied completely OFF the GUI thread!
+        QElapsedTimer wt;
+        wt.start();
         QImage img = MushafRenderer::renderPage(
             data, logicalSize, renderDpr, fontFamily, spineSide, pal,
             selectedKey, bookmarkKeys, nullptr);
+        const float workerMs = float(wt.nsecsElapsed()) / 1e6f;
         if (!self || self->m_cacheGen.load() != gen)
             return;
-        QMetaObject::invokeMethod(self, [self, key, gen, img = std::move(img)]() mutable {
+        QMetaObject::invokeMethod(self, [self, key, gen, workerMs, img = std::move(img)]() mutable {
             if (self)
-                self->onAsyncPageReady(key, gen, std::move(img));
+                self->onAsyncPageReady(key, gen, workerMs, std::move(img));
         }, Qt::QueuedConnection);
     }, priority);
 }
 
-void BookCurlItem::onAsyncPageReady(int key, quint64 gen, QImage image) {
+void BookCurlItem::onAsyncPageReady(int key, quint64 gen, float workerMs, QImage image) {
     m_inFlightKeys.remove(key);
     if (gen != m_cacheGen.load() || image.isNull())
         return;
+
+    if (m_bench.active)
+        m_bench.workerDts.append(workerMs);
 
     if (!m_cache.contains(key)) {
         CachedPage entry;
@@ -1121,6 +1169,8 @@ void BookCurlItem::onBackendStateChanged() {
         m_pendingLaunches.clear();
         m_windIntensity = 0.0;
     }
+    if (m_bench.active)
+        cancelBenchSession();
     if (m_backend) {
         m_displayPage = m_backend->page();
         m_visualPage = qreal(m_displayPage);
@@ -1136,9 +1186,258 @@ void BookCurlItem::onBackendStateChanged() {
 void BookCurlItem::onVsyncTick() {
     if (!m_animActive)
         return;
+    const qint64 t0 = m_frameClock.nsecsElapsed();
     advanceAnimations();
     prepareVisiblePages(false);
     update();
+    if (m_bench.active) {
+        const float guiMs = float(m_frameClock.nsecsElapsed() - t0) / 1e6f;
+        m_bench.guiTickDts.append(guiMs);
+    }
+}
+
+void BookCurlItem::startBenchSession(int dir, int startPage) {
+    m_bench = BenchSession{};
+    m_bench.active = true;
+    m_bench.dir = dir;
+    m_bench.startPage = startPage;
+    m_bench.minPageSeen = startPage;
+    m_bench.maxPageSeen = startPage;
+    m_bench.startWallNs = m_frameClock.nsecsElapsed();
+    m_bench.frameDts.reserve(8192);
+    m_bench.guiTickDts.reserve(8192);
+    m_bench.sgUploadDts.reserve(1024);
+    m_bench.sgCleanDts.reserve(8192);
+    m_bench.workerDts.reserve(1024);
+    m_benchReportVisible = false;
+    emit benchChanged();
+}
+
+void BookCurlItem::cancelBenchSession() {
+    if (!m_bench.active)
+        return;
+    m_bench.active = false;
+    emit benchChanged();
+}
+
+void BookCurlItem::dismissBenchReport() {
+    if (!m_benchReportVisible)
+        return;
+    m_benchReportVisible = false;
+    emit benchChanged();
+}
+
+bool BookCurlItem::copyBenchReport() const {
+    const QString txt = m_benchReport.value(QStringLiteral("plainText")).toString();
+    if (txt.isEmpty())
+        return false;
+    if (QClipboard *cb = QGuiApplication::clipboard()) {
+        cb->setText(txt);
+        return true;
+    }
+    return false;
+}
+
+void BookCurlItem::finalizeBenchSession() {
+    if (!m_bench.active)
+        return;
+    m_bench.active = false;
+
+    const int n = m_bench.frameDts.size();
+    if (n < 5) {
+        emit benchChanged();
+        return;
+    }
+
+    auto statsOf = [](const QVector<float> &v, double &avg, double &p99, double &maxV) {
+        if (v.isEmpty()) {
+            avg = p99 = maxV = 0.0;
+            return;
+        }
+        QVector<float> s = v;
+        std::sort(s.begin(), s.end(), std::greater<float>());
+        double sum = 0.0;
+        for (float x : s)
+            sum += double(x);
+        avg = sum / double(s.size());
+        maxV = double(s.first());
+        const int idx99 = qBound(0, int(std::ceil(s.size() * 0.01)) - 1, s.size() - 1);
+        p99 = double(s[idx99]);
+    };
+
+    QVector<float> sorted = m_bench.frameDts;
+    std::sort(sorted.begin(), sorted.end(), std::greater<float>()); // worst (slowest) first
+
+    double totalAnimMs = 0.0;
+    const double budgetMs = 1000.0 / double(qMax(30, m_displayHz));
+    int dropsVsync = 0;
+    int drops33 = 0;
+    int drops50 = 0;
+    for (float dt : sorted) {
+        totalAnimMs += double(dt);
+        if (dt > budgetMs * 1.15) ++dropsVsync;
+        if (dt > 33.33) ++drops33;
+        if (dt > 50.0) ++drops50;
+    }
+
+    const double avgDt = totalAnimMs / double(n);
+    const double avgFps = 1000.0 / qMax(0.1, avgDt);
+    const double p50Dt = double(sorted[n / 2]);
+    const double medianFps = 1000.0 / qMax(0.1, p50Dt);
+
+    // Industry-standard 1% low & 0.1% low FPS = 1000 / mean(slowest 1% or 0.1% of frames).
+    const int n1 = qMax(1, int(std::ceil(n * 0.01)));
+    double sum1 = 0.0;
+    for (int i = 0; i < n1; ++i)
+        sum1 += double(sorted[i]);
+    const double low1Dt = sum1 / double(n1);
+    const double low1Fps = 1000.0 / qMax(0.1, low1Dt);
+    const double p99Ms = double(sorted[qMin(n - 1, n1 - 1)]);
+
+    const int n01 = qMax(1, int(std::ceil(n * 0.001)));
+    double sum01 = 0.0;
+    for (int i = 0; i < n01; ++i)
+        sum01 += double(sorted[i]);
+    const double low01Dt = sum01 / double(n01);
+    const double low01Fps = 1000.0 / qMax(0.1, low01Dt);
+    const double p999Ms = double(sorted[qMin(n - 1, n01 - 1)]);
+    const double maxFrameMs = double(sorted.first());
+
+    double guiAvg = 0, guiP99 = 0, guiMax = 0;
+    statsOf(m_bench.guiTickDts, guiAvg, guiP99, guiMax);
+
+    double sgUpAvg = 0, sgUpP99 = 0, sgUpMax = 0;
+    statsOf(m_bench.sgUploadDts, sgUpAvg, sgUpP99, sgUpMax);
+
+    double sgCleanAvg = 0, sgCleanP99 = 0, sgCleanMax = 0;
+    statsOf(m_bench.sgCleanDts, sgCleanAvg, sgCleanP99, sgCleanMax);
+
+    double wrkAvg = 0, wrkP99 = 0, wrkMax = 0;
+    statsOf(m_bench.workerDts, wrkAvg, wrkP99, wrkMax);
+
+    const double wallSec = qMax(0.01, double(m_frameClock.nsecsElapsed() - m_bench.startWallNs) / 1e9);
+    const int pagesCovered = qMax(1, m_bench.maxPageSeen - m_bench.minPageSeen + 1);
+    const double pagesPerSec = double(pagesCovered) / wallSec;
+    const double winDpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+    const QString resStr = QString("%1×%2 @ %3× (leaf %4×%5 @ %6×)")
+        .arg(qRound(width() * winDpr))
+        .arg(qRound(height() * winDpr))
+        .arg(QString::number(winDpr, 'f', 1))
+        .arg(qRound(m_cachedLeafSize.width() * m_cachedDpr))
+        .arg(qRound(m_cachedLeafSize.height() * m_cachedDpr))
+        .arg(QString::number(m_cachedDpr, 'f', 1));
+
+    const int totalLaunches = m_bench.cacheHitsOnLaunch + m_bench.cacheMissWaits;
+    const double hitRate = (totalLaunches > 0)
+        ? (100.0 * double(m_bench.cacheHitsOnLaunch) / double(totalLaunches))
+        : 100.0;
+
+    QString plain;
+    plain += QString("Full-Mushaf Benchmark (%1 -> %2, %3 pages)\n")
+        .arg(m_bench.dir > 0 ? 1 : 604).arg(m_bench.dir > 0 ? 604 : 1).arg(pagesCovered);
+    plain += QString("Display: %1 · %2 Hz · %3\n").arg(m_graphicsApi).arg(m_displayHz).arg(resStr);
+    plain += QString("Sweep: %1 s wall (%2 pages/s) · %3 frames · %4 turns / %5 sheets (peak %6 airborne)\n")
+        .arg(wallSec, 0, 'f', 2).arg(pagesPerSec, 0, 'f', 1).arg(n)
+        .arg(m_bench.turnRequests).arg(m_bench.sheetsLaunched).arg(m_bench.peakAirborneSheets);
+    plain += QString("FPS: Avg %1 | Median %2 | 1% Low %3 | 0.1% Low %4\n")
+        .arg(avgFps, 0, 'f', 1).arg(medianFps, 0, 'f', 1).arg(low1Fps, 0, 'f', 1).arg(low01Fps, 0, 'f', 1);
+    plain += QString("Frame ms: Avg %1 | P50 %2 | P99 %3 | P99.9 %4 | Max %5\n")
+        .arg(avgDt, 0, 'f', 2).arg(p50Dt, 0, 'f', 2).arg(p99Ms, 0, 'f', 2).arg(p999Ms, 0, 'f', 2).arg(maxFrameMs, 0, 'f', 2);
+    plain += QString("Drops: >VSync(%1ms)=%2 (%3%) | >33.3ms=%4 | >50ms=%5\n")
+        .arg(budgetMs * 1.15, 0, 'f', 1).arg(dropsVsync)
+        .arg(100.0 * double(dropsVsync) / double(n), 0, 'f', 1)
+        .arg(drops33).arg(drops50);
+    plain += QString("GUI Tick ms: Avg %1 | P99 %2 | Max %3 (sync renders: %4, max %5 ms)\n")
+        .arg(guiAvg, 0, 'f', 2).arg(guiP99, 0, 'f', 2).arg(guiMax, 0, 'f', 2)
+        .arg(m_bench.guiSyncRenders).arg(m_bench.maxGuiSyncRenderMs, 0, 'f', 1);
+    plain += QString("SceneGraph ms (upload frames=%1): Avg %2 | P99 %3 | Max %4\n")
+        .arg(m_bench.sgUploadDts.size()).arg(sgUpAvg, 0, 'f', 2).arg(sgUpP99, 0, 'f', 2).arg(sgUpMax, 0, 'f', 2);
+    plain += QString("SceneGraph ms (clean frames=%1):  Avg %2 | P99 %3 | Max %4\n")
+        .arg(m_bench.sgCleanDts.size()).arg(sgCleanAvg, 0, 'f', 2).arg(sgCleanP99, 0, 'f', 2).arg(sgCleanMax, 0, 'f', 2);
+    plain += QString("GPU Uploads: %1 pre-uploaded (idle), %2 on-demand | Peak GPU tex: %3 | Peak CPU cache: %4\n")
+        .arg(m_bench.preGpuUploads).arg(m_bench.demandGpuUploads)
+        .arg(m_bench.peakGpuTextures).arg(m_bench.peakCpuCachePages);
+    plain += QString("Worker Pool (%1 threads, %2 pages): Avg %3 ms | P99 %4 ms | Max %5 ms | Launch cache hit %6% (%7 waits)\n")
+        .arg(m_renderPool.maxThreadCount()).arg(m_bench.workerDts.size())
+        .arg(wrkAvg, 0, 'f', 2).arg(wrkP99, 0, 'f', 2).arg(wrkMax, 0, 'f', 2)
+        .arg(hitRate, 0, 'f', 1).arg(m_bench.cacheMissWaits);
+
+    QVariantMap rep;
+    rep.insert(QStringLiteral("direction"), m_bench.dir > 0 ? QStringLiteral("1 → 604") : QStringLiteral("604 → 1"));
+    rep.insert(QStringLiteral("pagesCovered"), pagesCovered);
+    rep.insert(QStringLiteral("totalFrames"), n);
+    rep.insert(QStringLiteral("wallSec"), wallSec);
+    rep.insert(QStringLiteral("pagesPerSec"), pagesPerSec);
+    rep.insert(QStringLiteral("avgFps"), avgFps);
+    rep.insert(QStringLiteral("medianFps"), medianFps);
+    rep.insert(QStringLiteral("low1Fps"), low1Fps);
+    rep.insert(QStringLiteral("low01Fps"), low01Fps);
+    rep.insert(QStringLiteral("avgMs"), avgDt);
+    rep.insert(QStringLiteral("p50Ms"), p50Dt);
+    rep.insert(QStringLiteral("p99Ms"), p99Ms);
+    rep.insert(QStringLiteral("p999Ms"), p999Ms);
+    rep.insert(QStringLiteral("maxFrameMs"), maxFrameMs);
+    rep.insert(QStringLiteral("dropsVsync"), dropsVsync);
+    rep.insert(QStringLiteral("dropsVsyncPct"), 100.0 * double(dropsVsync) / double(n));
+    rep.insert(QStringLiteral("drops33"), drops33);
+    rep.insert(QStringLiteral("drops50"), drops50);
+    rep.insert(QStringLiteral("guiAvgMs"), guiAvg);
+    rep.insert(QStringLiteral("guiP99Ms"), guiP99);
+    rep.insert(QStringLiteral("guiMaxMs"), guiMax);
+    rep.insert(QStringLiteral("guiSyncRenders"), m_bench.guiSyncRenders);
+    rep.insert(QStringLiteral("sgUpCount"), m_bench.sgUploadDts.size());
+    rep.insert(QStringLiteral("sgUpAvgMs"), sgUpAvg);
+    rep.insert(QStringLiteral("sgUpMaxMs"), sgUpMax);
+    rep.insert(QStringLiteral("sgCleanCount"), m_bench.sgCleanDts.size());
+    rep.insert(QStringLiteral("sgCleanAvgMs"), sgCleanAvg);
+    rep.insert(QStringLiteral("sgCleanMaxMs"), sgCleanMax);
+    rep.insert(QStringLiteral("preGpuUploads"), m_bench.preGpuUploads);
+    rep.insert(QStringLiteral("demandGpuUploads"), m_bench.demandGpuUploads);
+    rep.insert(QStringLiteral("workerThreads"), m_renderPool.maxThreadCount());
+    rep.insert(QStringLiteral("workerCount"), m_bench.workerDts.size());
+    rep.insert(QStringLiteral("workerAvgMs"), wrkAvg);
+    rep.insert(QStringLiteral("workerMaxMs"), wrkMax);
+    rep.insert(QStringLiteral("cacheHitPct"), hitRate);
+    rep.insert(QStringLiteral("cacheMissWaits"), m_bench.cacheMissWaits);
+    rep.insert(QStringLiteral("sheetsLaunched"), m_bench.sheetsLaunched);
+    rep.insert(QStringLiteral("peakAirborneSheets"), m_bench.peakAirborneSheets);
+    rep.insert(QStringLiteral("peakCpuCachePages"), m_bench.peakCpuCachePages);
+    rep.insert(QStringLiteral("peakGpuTextures"), m_bench.peakGpuTextures);
+    rep.insert(QStringLiteral("displayHz"), m_displayHz);
+    rep.insert(QStringLiteral("graphicsApi"), m_graphicsApi);
+    rep.insert(QStringLiteral("resolution"), resStr);
+    rep.insert(QStringLiteral("plainText"), plain);
+
+    m_benchReport = rep;
+    m_benchReportVisible = true;
+    emit benchChanged();
+}
+
+void BookCurlItem::previewBenchReport() {
+    startBenchSession(1, 1);
+    m_bench.minPageSeen = 1;
+    m_bench.maxPageSeen = 604;
+    m_bench.turnRequests = 301;
+    m_bench.sheetsLaunched = 295;
+    m_bench.peakAirborneSheets = 5;
+    m_bench.cacheHitsOnLaunch = 294;
+    m_bench.cacheMissWaits = 1;
+    m_bench.demandGpuUploads = 18;
+    m_bench.preGpuUploads = 582;
+    m_bench.peakCpuCachePages = 56;
+    m_bench.peakGpuTextures = 54;
+    for (int i = 0; i < 600; ++i) {
+        const float dt = (i == 0) ? 24.5f : (i < 6 ? 18.8f : 16.65f);
+        m_bench.frameDts.append(dt);
+        m_bench.guiTickDts.append(0.18f);
+        if (i % 4 == 0)
+            m_bench.sgUploadDts.append(2.4f);
+        else
+            m_bench.sgCleanDts.append(0.35f);
+    }
+    for (int i = 0; i < 600; ++i)
+        m_bench.workerDts.append(9.2f);
+    finalizeBenchSession();
 }
 
 QPointF BookCurlItem::constrainFinger(const QPointF &grab, const QPointF &raw,
@@ -1276,6 +1575,11 @@ void BookCurlItem::launchTurnSheet(int fromPage, int toPage, int newDir) {
 
     m_curls.append(curl);
     m_lastLaunchMs = m_frameClock.elapsed();
+    if (m_bench.active) {
+        m_bench.sheetsLaunched++;
+        if (m_curls.size() > m_bench.peakAirborneSheets)
+            m_bench.peakAirborneSheets = m_curls.size();
+    }
 }
 
 void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
@@ -1291,6 +1595,19 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
     const qint64 nowMs = m_frameClock.elapsed();
     const qint64 gapMs = (m_lastTurnReqMs > 0) ? (nowMs - m_lastTurnReqMs) : 9999;
     m_lastTurnReqMs = nowMs;
+
+    // Auto-detect Full-Mushaf benchmark sweep starting from either opening (1-2) or closing (603-604) spread!
+    // Starting from page 1-2 forward (or 603-604 backward) always starts a clean fresh session.
+    const int totalP = m_backend->totalPages();
+    if (newDir > 0 && fromPage <= 2)
+        startBenchSession(1, fromPage);
+    else if (newDir < 0 && fromPage >= totalP - 1)
+        startBenchSession(-1, fromPage);
+    if (m_bench.active) {
+        m_bench.turnRequests++;
+        m_bench.minPageSeen = qMin(m_bench.minPageSeen, qMin(fromPage, toPage));
+        m_bench.maxPageSeen = qMax(m_bench.maxPageSeen, qMax(fromPage, toPage));
+    }
 
     // Cleanly settle opposite-direction curls & pending queue on direction reversals.
     if ((!m_curls.isEmpty() && m_curls.first().dir != newDir)
@@ -1320,9 +1637,13 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
         || (m_pendingLaunches.isEmpty() && sinceLaunch >= qint64(staggerMs) && m_curls.size() < kMaxCurls);
 
     if (cadenceReady && areTurnPagesCached(fromPage, toPage, newDir)) {
+        if (m_bench.active)
+            m_bench.cacheHitsOnLaunch++;
         launchTurnSheet(fromPage, toPage, newDir);
         prepareVisiblePages(false);
     } else {
+        if (cadenceReady && m_bench.active)
+            m_bench.cacheMissWaits++;
         // Queue for rhythmic launch (or wait ~6ms for the 6-thread full-res worker pool to deliver
         // newly-jumped pages — NEVER stall the GUI thread with synchronous rendering!).
         if (m_pendingLaunches.size() >= 4) {
@@ -1481,10 +1802,14 @@ void BookCurlItem::advanceAnimations() {
         if (m_curls.isEmpty() || nowMs - m_lastLaunchMs >= qint64(staggerMs)) {
             const PendingTurn &front = m_pendingLaunches.first();
             if (areTurnPagesCached(front.fromPage, front.toPage, front.dir)) {
+                if (m_bench.active)
+                    m_bench.cacheHitsOnLaunch++;
                 const PendingTurn next = m_pendingLaunches.takeFirst();
                 launchTurnSheet(next.fromPage, next.toPage, next.dir);
                 scheduleLookahead(next.toPage, next.dir);
             } else {
+                if (m_bench.active)
+                    m_bench.cacheMissWaits++;
                 requestTurnPagesAsync(front.fromPage, front.toPage, front.dir, 20);
             }
         }
@@ -1577,6 +1902,15 @@ void BookCurlItem::advanceAnimations() {
             m_visualPage = qreal(m_backend->page());
             m_lastFramePage = m_visualPage;
             m_frameDirty = true;
+            if (m_bench.active) {
+                const int totalP = m_backend->totalPages();
+                const bool reachedEnd = (m_bench.dir > 0)
+                    ? (m_backend->page() >= totalP - 1)
+                    : (m_backend->page() <= 2);
+                const int spanCovered = m_bench.maxPageSeen - m_bench.minPageSeen;
+                if (reachedEnd && spanCovered >= 550)
+                    finalizeBenchSession();
+            }
         }
         stopAnimLoop();
     }
@@ -2202,26 +2536,40 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
 
         // Proactive idle-frame GPU texture pre-uploader: if this frame didn't upload any visible
         // textures, pre-upload 1 upcoming full-res page so the next wind sheet launches at SG 0.2ms!
+        int preUploadsThisFrame = 0;
         if (uploadsThisFrame == 0) {
             for (const int preKey : m_prefetchUploadKeys) {
                 auto it = m_cache.constFind(preKey);
                 if (it != m_cache.constEnd() && !root->hasTexture(preKey, it.value().revision)) {
-                    root->textureFor(win, preKey, it.value().image, it.value().revision, curFrame);
+                    bool didPre = false;
+                    root->textureFor(win, preKey, it.value().image, it.value().revision, curFrame, &didPre);
+                    if (didPre)
+                        ++preUploadsThisFrame;
                     break;
                 }
             }
         }
         root->gcUnusedTextures(curFrame);
+
+        const int sgUs = qMin(0xFFFFFF, int(sgTimer.nsecsElapsed() / 1000));
+        int prevPeak = m_peakSgUs.load(std::memory_order_relaxed);
+        while (sgUs > prevPeak && !m_peakSgUs.compare_exchange_weak(prevPeak, sgUs, std::memory_order_relaxed)) {}
+
+        const quint64 packed = (quint64(1) << 63)
+            | (quint64(qMin(0xFFF, int(root->textures.size()))) << 40)
+            | (quint64(qMin(0xFF, preUploadsThisFrame)) << 32)
+            | (quint64(qMin(0xFF, uploadsThisFrame)) << 24)
+            | quint64(sgUs);
+        m_lastSgPacked.store(packed, std::memory_order_release);
     } else {
         if (QSGTexture *frameTex = root->replaceSoftwareTexture(win, swFrame)) {
             root->swOutputNode->setTexture(frameTex);
             root->swOutputNode->setRect(QRectF(0, 0, w, h));
         }
+        const int sgUs = qMin(0xFFFFFF, int(sgTimer.nsecsElapsed() / 1000));
+        int prevPeak = m_peakSgUs.load(std::memory_order_relaxed);
+        while (sgUs > prevPeak && !m_peakSgUs.compare_exchange_weak(prevPeak, sgUs, std::memory_order_relaxed)) {}
     }
-
-    const int sgUs = int(sgTimer.nsecsElapsed() / 1000);
-    int prevPeak = m_peakSgUs.load(std::memory_order_relaxed);
-    while (sgUs > prevPeak && !m_peakSgUs.compare_exchange_weak(prevPeak, sgUs, std::memory_order_relaxed)) {}
 
     return root;
 }

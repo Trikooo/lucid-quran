@@ -36,6 +36,10 @@ class BookCurlItem : public QQuickItem {
     Q_PROPERTY(int activeSheets READ activeSheets NOTIFY perfChanged)
     Q_PROPERTY(bool perfActive READ perfActive NOTIFY perfChanged)
     Q_PROPERTY(QString graphicsApi READ graphicsApi NOTIFY perfChanged)
+    Q_PROPERTY(int displayHz READ displayHz NOTIFY perfChanged)
+    Q_PROPERTY(bool benchRecording READ benchRecording NOTIFY benchChanged)
+    Q_PROPERTY(bool benchReportVisible READ benchReportVisible NOTIFY benchChanged)
+    Q_PROPERTY(QVariantMap benchReport READ benchReport NOTIFY benchChanged)
 
 public:
     explicit BookCurlItem(QQuickItem *parent = nullptr);
@@ -58,9 +62,16 @@ public:
     int activeSheets() const { return m_curls.size(); }
     bool perfActive() const { return m_perfActive; }
     QString graphicsApi() const { return m_graphicsApi; }
+    int displayHz() const { return m_displayHz; }
+    bool benchRecording() const { return m_bench.active; }
+    bool benchReportVisible() const { return m_benchReportVisible; }
+    QVariantMap benchReport() const { return m_benchReport; }
 
     Q_INVOKABLE void previewCurl(qreal progress, qreal grabYRatio = 0.78);
     Q_INVOKABLE void previewWind();
+    Q_INVOKABLE void dismissBenchReport();
+    Q_INVOKABLE bool copyBenchReport() const;
+    Q_INVOKABLE void previewBenchReport();
 
 signals:
     void backendChanged();
@@ -68,6 +79,7 @@ signals:
     void appearanceChanged();
     void flippingChanged();
     void perfChanged();
+    void benchChanged();
     void verseClicked(const QString &key);
 
 protected:
@@ -155,13 +167,16 @@ private:
     void syncCacheDimensions();
     const CachedPage &ensurePageSync(int pageNum, const QString &spineSide, bool needHitBoxes = false);
     void requestPageAsync(int pageNum, const QString &spineSide, int priority = 0);
-    void onAsyncPageReady(int key, quint64 gen, QImage image);
+    void onAsyncPageReady(int key, quint64 gen, float workerMs, QImage image);
     bool areTurnPagesCached(int fromPage, int toPage, int dir) const;
     void requestTurnPagesAsync(int fromPage, int toPage, int dir, int priority);
     void scheduleLookahead(int centerPage, int windDir);
     void updateActivePageWindow();
     void refreshGpuPrefetchList();
     bool isKeyPinned(int key) const;
+    void startBenchSession(int dir, int startPage);
+    void cancelBenchSession();
+    void finalizeBenchSession();
     void invalidateCache();
     void trimCache();
     void prepareVisiblePages(bool allowSyncFallback = false);
@@ -215,12 +230,45 @@ private:
     double m_sgMs = 0.0;
     bool m_perfActive = false;
     QString m_graphicsApi = QStringLiteral("GPU");
+    int m_displayHz = 60;
     qint64 m_lastSwapNs = 0;
     qint64 m_perfWinStartNs = 0;
     int m_perfFramesInWin = 0;
     double m_perfDtSumMs = 0.0;
     double m_perfPeakRenderMs = 0.0;
     std::atomic<int> m_peakSgUs{0};
+    // Lock-free packed render-thread sample: bits 0..23 = sgUs, 24..31 = demandUploads,
+    // 32..39 = preUploads, 40..51 = gpuTexCount, bit 63 = valid.
+    std::atomic<quint64> m_lastSgPacked{0};
+
+    // Automatic Full-Mushaf (1->604 or 604->1) zero-allocation benchmark recorder.
+    struct BenchSession {
+        bool active = false;
+        int dir = 1;
+        int startPage = 1;
+        int minPageSeen = 1;
+        int maxPageSeen = 1;
+        qint64 startWallNs = 0;
+        QVector<float> frameDts;
+        QVector<float> guiTickDts;
+        QVector<float> sgUploadDts;
+        QVector<float> sgCleanDts;
+        QVector<float> workerDts;
+        int turnRequests = 0;
+        int sheetsLaunched = 0;
+        int peakAirborneSheets = 0;
+        int cacheHitsOnLaunch = 0;
+        int cacheMissWaits = 0;
+        int guiSyncRenders = 0;
+        float maxGuiSyncRenderMs = 0.0f;
+        int demandGpuUploads = 0;
+        int preGpuUploads = 0;
+        int peakCpuCachePages = 0;
+        int peakGpuTextures = 0;
+    };
+    BenchSession m_bench;
+    bool m_benchReportVisible = false;
+    QVariantMap m_benchReport;
 
     // Dedicated multi-thread full-resolution page render pool + 56-page LRU cache.
     // Workers render isolated full-HiDPI RGBA8888 QImages off the GUI thread and deliver

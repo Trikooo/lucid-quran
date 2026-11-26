@@ -22,6 +22,7 @@
 int main(int argc, char *argv[]) {
     // Offscreen rendering must be selected before the Qt platform plugin loads.
     bool screenshotMode = false;
+    bool uncappedMode = false;
     for (int i = 1; i < argc; ++i) {
         if (qstrcmp(argv[i], "--screenshot") == 0) {
             screenshotMode = true;
@@ -29,15 +30,18 @@ int main(int argc, char *argv[]) {
             qputenv("QT_QPA_PLATFORMTHEME", "");
             break;
         }
+        if (qstrcmp(argv[i], "--uncapped") == 0) {
+            uncappedMode = true;
+        }
     }
 
-    // Enable 4x hardware MSAA + vsync double buffering for silky, alias-free
-    // curved page-flip silhouettes on GPU compositors (Wayland/Hyprland).
+    // Enable 4x hardware MSAA + double buffering. Uses native display VSync (60/120/144Hz)
+    // by default (no hardcoded 60 FPS cap), or uncapped swapInterval(0) with --uncapped.
     if (!screenshotMode) {
         QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
         fmt.setSamples(4);
         fmt.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
-        fmt.setSwapInterval(1);
+        fmt.setSwapInterval(uncappedMode ? 0 : 1);
         QSurfaceFormat::setDefaultFormat(fmt);
     }
 
@@ -55,6 +59,7 @@ int main(int argc, char *argv[]) {
     const QCommandLineOption pageOption({"p", "page"}, "Open on a page (1-604).", "page");
     const QCommandLineOption singleOption("single", "Start in single-page mode.");
     const QCommandLineOption fullscreenOption({"f", "fullscreen"}, "Start in fullscreen mode.");
+    const QCommandLineOption uncappedOption("uncapped", "Disable VSync swap interval cap to measure raw FPS headroom.");
     const QCommandLineOption paperOption("paper", "Paper palette: cream, night, or sepia.", "mode");
     const QCommandLineOption screenshotOption("screenshot", "Render a screenshot to PNG and exit.", "file");
     QCommandLineOption overlayOption("overlay", "Open search, surahs, bookmarks, or help.", "name");
@@ -62,6 +67,7 @@ int main(int argc, char *argv[]) {
     QCommandLineOption queryOption("query", "Initial command palette query.", "text");
     QCommandLineOption flipFrameOption("flip-frame", "Freeze a 3D page flip at progress 0..1.", "t");
     QCommandLineOption windPreviewOption("wind-preview", "Freeze a multi-sheet wind-riffle frame.");
+    QCommandLineOption benchDemoOption("bench-demo", "Display a sample Full-Mushaf benchmark report card.");
     QCommandLineOption themeDirOption("theme-dir", "Override Omarchy theme directory.", "dir");
     QCommandLineOption langFileOption("lang-file", "Override Omarchy language file.", "file");
     overlayOption.setFlags(QCommandLineOption::HiddenFromHelp);
@@ -69,11 +75,13 @@ int main(int argc, char *argv[]) {
     queryOption.setFlags(QCommandLineOption::HiddenFromHelp);
     flipFrameOption.setFlags(QCommandLineOption::HiddenFromHelp);
     windPreviewOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    benchDemoOption.setFlags(QCommandLineOption::HiddenFromHelp);
     themeDirOption.setFlags(QCommandLineOption::HiddenFromHelp);
     langFileOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(pageOption);
     parser.addOption(singleOption);
     parser.addOption(fullscreenOption);
+    parser.addOption(uncappedOption);
     parser.addOption(paperOption);
     parser.addOption(screenshotOption);
     parser.addOption(overlayOption);
@@ -81,6 +89,7 @@ int main(int argc, char *argv[]) {
     parser.addOption(queryOption);
     parser.addOption(flipFrameOption);
     parser.addOption(windPreviewOption);
+    parser.addOption(benchDemoOption);
     parser.addOption(themeDirOption);
     parser.addOption(langFileOption);
     parser.process(app);
@@ -179,6 +188,12 @@ int main(int argc, char *argv[]) {
             QObject *root = engine.rootObjects().value(0);
             if (root)
                 QMetaObject::invokeMethod(root, "previewWind");
+        });
+    } else if (parser.isSet(benchDemoOption)) {
+        QTimer::singleShot(260, &app, [&engine] {
+            QObject *root = engine.rootObjects().value(0);
+            if (root)
+                QMetaObject::invokeMethod(root, "previewBench");
         });
     }
 

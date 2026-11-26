@@ -22,6 +22,7 @@ ApplicationWindow {
 
     readonly property bool overlayOpen: commandPalette.open || surahDrawer.open
                                         || bookmarksSheet.open || shortcutsModal.open
+                                        || mushafBook.benchReportVisible
     readonly property bool flipping: mushafBook.flipping
     property string toastText: ""
     property bool statusVisible: false
@@ -66,11 +67,16 @@ ApplicationWindow {
         mushafBook.previewWind()
     }
 
+    function previewBench() {
+        mushafBook.previewBenchReport()
+    }
+
     function closeAllOverlays() {
         if (commandPalette.open) commandPalette.close()
         if (surahDrawer.open) surahDrawer.close()
         if (bookmarksSheet.open) bookmarksSheet.close()
         if (shortcutsModal.open) shortcutsModal.close()
+        if (mushafBook.benchReportVisible) mushafBook.dismissBenchReport()
     }
 
     function clearPendingMotion() {
@@ -255,9 +261,20 @@ ApplicationWindow {
                     height: 7
                     radius: 3.5
                     anchors.verticalCenter: parent.verticalCenter
-                    color: !mushafBook.perfActive ? "#7f8899"
+                    color: mushafBook.benchRecording ? "#ef4444"
+                         : (!mushafBook.perfActive ? "#7f8899"
                          : (mushafBook.fps >= 55 ? "#4ade80"
-                         : (mushafBook.fps >= 35 ? "#fbbf24" : "#f87171"))
+                         : (mushafBook.fps >= 35 ? "#fbbf24" : "#f87171")))
+                }
+
+                Text {
+                    visible: mushafBook.benchRecording
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.family: "monospace"
+                    font.pixelSize: 10
+                    font.bold: true
+                    color: "#f87171"
+                    text: "REC"
                 }
 
                 Text {
@@ -282,7 +299,7 @@ ApplicationWindow {
                           + " · CPU " + mushafBook.renderMs.toFixed(1) + "ms"
                           + " · SG " + mushafBook.sgMs.toFixed(1) + "ms"
                           + (mushafBook.activeSheets > 0 ? (" · " + mushafBook.activeSheets + "p") : "")
-                          + " · " + mushafBook.graphicsApi
+                          + " · " + mushafBook.graphicsApi + " " + mushafBook.displayHz + "Hz"
                 }
             }
         }
@@ -390,6 +407,292 @@ ApplicationWindow {
         ShortcutsModal {
             id: shortcutsModal
             anchors.fill: parent
+        }
+
+        // Automatic Full-Mushaf Benchmark Report Card (appears after completing 1->604 or 604->1).
+        Item {
+            id: benchOverlay
+            anchors.fill: parent
+            visible: mushafBook.benchReportVisible
+            z: 140
+
+            readonly property var rep: mushafBook.benchReport
+            function fpsColor(v) {
+                if (v >= 55) return "#4ade80"
+                if (v >= 35) return "#fbbf24"
+                return "#f87171"
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                color: "#000000"
+                opacity: 0.62
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: mushafBook.dismissBenchReport()
+                }
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 56, 760)
+                height: benchCol.implicitHeight + 44
+                radius: Math.max(8, Math.min(14, theme.radius > 0 ? theme.radius : 12))
+                color: "#111318"
+                border.color: Qt.rgba(1, 1, 1, 0.14)
+                border.width: 1
+
+                ColumnLayout {
+                    id: benchCol
+                    anchors.fill: parent
+                    anchors.margins: 22
+                    spacing: 14
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Column {
+                            spacing: 2
+                            Text {
+                                text: "Full-Mushaf Benchmark  (" + (benchOverlay.rep.direction || "1 → 604") + ")"
+                                color: "#f3f4f6"
+                                font.pixelSize: 17
+                                font.bold: true
+                            }
+                            Text {
+                                text: (benchOverlay.rep.graphicsApi || "GPU") + " · "
+                                      + (benchOverlay.rep.displayHz || 60) + " Hz · "
+                                      + (benchOverlay.rep.resolution || "")
+                                color: "#9ca3af"
+                                font.family: "monospace"
+                                font.pixelSize: 11
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: Number(benchOverlay.rep.wallSec || 0).toFixed(2) + "s · "
+                                  + Number(benchOverlay.rep.pagesPerSec || 0).toFixed(1) + " p/s"
+                            color: "#d4a853"
+                            font.family: "monospace"
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+                    }
+
+                    // 4 Headline KPI Tiles: AVG FPS, 1% LOW, 0.1% LOW, MAX FRAME
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Repeater {
+                            model: [
+                                {
+                                    title: "AVG FPS",
+                                    val: Number(benchOverlay.rep.avgFps || 0).toFixed(1),
+                                    sub: "avg " + Number(benchOverlay.rep.avgMs || 0).toFixed(1) + "ms · med " + Number(benchOverlay.rep.medianFps || 0).toFixed(0),
+                                    col: benchOverlay.fpsColor(Number(benchOverlay.rep.avgFps || 0))
+                                },
+                                {
+                                    title: "1% LOW",
+                                    val: Number(benchOverlay.rep.low1Fps || 0).toFixed(1),
+                                    sub: "P99 " + Number(benchOverlay.rep.p99Ms || 0).toFixed(1) + "ms",
+                                    col: benchOverlay.fpsColor(Number(benchOverlay.rep.low1Fps || 0))
+                                },
+                                {
+                                    title: "0.1% LOW",
+                                    val: Number(benchOverlay.rep.low01Fps || 0).toFixed(1),
+                                    sub: "P99.9 " + Number(benchOverlay.rep.p999Ms || 0).toFixed(1) + "ms",
+                                    col: benchOverlay.fpsColor(Number(benchOverlay.rep.low01Fps || 0))
+                                },
+                                {
+                                    title: "WORST FRAME",
+                                    val: Number(benchOverlay.rep.maxFrameMs || 0).toFixed(1) + "ms",
+                                    sub: (benchOverlay.rep.totalFrames || 0) + " frames",
+                                    col: Number(benchOverlay.rep.maxFrameMs || 0) <= 20 ? "#4ade80"
+                                         : (Number(benchOverlay.rep.maxFrameMs || 0) <= 35 ? "#fbbf24" : "#f87171")
+                                }
+                            ]
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 74
+                                radius: 8
+                                color: "#191c24"
+                                border.color: Qt.rgba(1, 1, 1, 0.08)
+                                border.width: 1
+
+                                Column {
+                                    anchors.centerIn: parent
+                                    spacing: 2
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: modelData.title
+                                        color: "#9ca3af"
+                                        font.family: "monospace"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: modelData.val
+                                        color: modelData.col
+                                        font.family: "monospace"
+                                        font.pixelSize: 20
+                                        font.bold: true
+                                    }
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: modelData.sub
+                                        color: "#9ca3af"
+                                        font.family: "monospace"
+                                        font.pixelSize: 10
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Pipeline Diagnostics Breakdown
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: diagCol.implicitHeight + 20
+                        radius: 8
+                        color: "#161920"
+                        border.color: Qt.rgba(1, 1, 1, 0.08)
+                        border.width: 1
+
+                        Column {
+                            id: diagCol
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 5
+
+                            Repeater {
+                                model: [
+                                    {
+                                        k: "Frame Drops",
+                                        v: ">VSync: " + (benchOverlay.rep.dropsVsync || 0)
+                                           + " (" + Number(benchOverlay.rep.dropsVsyncPct || 0).toFixed(1) + "%)"
+                                           + "  |  >33.3ms: " + (benchOverlay.rep.drops33 || 0)
+                                           + "  |  >50ms: " + (benchOverlay.rep.drops50 || 0)
+                                    },
+                                    {
+                                        k: "GUI Thread Tick",
+                                        v: "avg " + Number(benchOverlay.rep.guiAvgMs || 0).toFixed(2) + "ms"
+                                           + "  |  P99 " + Number(benchOverlay.rep.guiP99Ms || 0).toFixed(2) + "ms"
+                                           + "  |  max " + Number(benchOverlay.rep.guiMaxMs || 0).toFixed(2) + "ms"
+                                           + "  |  sync renders: " + (benchOverlay.rep.guiSyncRenders || 0)
+                                    },
+                                    {
+                                        k: "SG (Upload Frames)",
+                                        v: "n=" + (benchOverlay.rep.sgUpCount || 0)
+                                           + "  |  avg " + Number(benchOverlay.rep.sgUpAvgMs || 0).toFixed(2) + "ms"
+                                           + "  |  max " + Number(benchOverlay.rep.sgUpMaxMs || 0).toFixed(2) + "ms"
+                                    },
+                                    {
+                                        k: "SG (Clean Frames)",
+                                        v: "n=" + (benchOverlay.rep.sgCleanCount || 0)
+                                           + "  |  avg " + Number(benchOverlay.rep.sgCleanAvgMs || 0).toFixed(2) + "ms"
+                                           + "  |  max " + Number(benchOverlay.rep.sgCleanMaxMs || 0).toFixed(2) + "ms"
+                                    },
+                                    {
+                                        k: "GPU Texture Uploads",
+                                        v: "pre-uploaded (idle): " + (benchOverlay.rep.preGpuUploads || 0)
+                                           + "  |  on-demand: " + (benchOverlay.rep.demandGpuUploads || 0)
+                                           + "  |  peak tex: " + (benchOverlay.rep.peakGpuTextures || 0)
+                                    },
+                                    {
+                                        k: "Worker Pool (" + (benchOverlay.rep.workerThreads || 0) + "T)",
+                                        v: (benchOverlay.rep.workerCount || 0) + " pages"
+                                           + "  |  avg " + Number(benchOverlay.rep.workerAvgMs || 0).toFixed(1) + "ms"
+                                           + "  |  max " + Number(benchOverlay.rep.workerMaxMs || 0).toFixed(1) + "ms"
+                                           + "  |  hit " + Number(benchOverlay.rep.cacheHitPct || 100).toFixed(1) + "%"
+                                           + " (" + (benchOverlay.rep.cacheMissWaits || 0) + " waits)"
+                                    },
+                                    {
+                                        k: "Riffle & Cache",
+                                        v: (benchOverlay.rep.sheetsLaunched || 0) + " sheets launched"
+                                           + "  |  peak " + (benchOverlay.rep.peakAirborneSheets || 0) + " airborne"
+                                           + "  |  peak CPU cache: " + (benchOverlay.rep.peakCpuCachePages || 0) + " pages"
+                                    }
+                                ]
+
+                                RowLayout {
+                                    width: diagCol.width
+                                    spacing: 12
+                                    Text {
+                                        text: modelData.k
+                                        color: "#9ca3af"
+                                        font.family: "monospace"
+                                        font.pixelSize: 11
+                                        Layout.minimumWidth: 155
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: modelData.v
+                                        color: "#e5e7eb"
+                                        font.family: "monospace"
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Text {
+                            text: "Auto-triggered on full 1 → 604 sweep · Press Esc to close"
+                            color: "#6b7280"
+                            font.pixelSize: 11
+                        }
+                        Item { Layout.fillWidth: true }
+                        Rectangle {
+                            width: copyTxt.implicitWidth + 24
+                            height: 32
+                            radius: 6
+                            color: "#d4a853"
+                            Text {
+                                id: copyTxt
+                                anchors.centerIn: parent
+                                text: "Copy Report"
+                                color: "#111318"
+                                font.pixelSize: 12
+                                font.bold: true
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (mushafBook.copyBenchReport())
+                                        win.showToast(qsTr("Benchmark report copied"))
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: closeTxt.implicitWidth + 24
+                            height: 32
+                            radius: 6
+                            color: "#222631"
+                            border.color: Qt.rgba(1, 1, 1, 0.12)
+                            border.width: 1
+                            Text {
+                                id: closeTxt
+                                anchors.centerIn: parent
+                                text: "Close"
+                                color: "#e5e7eb"
+                                font.pixelSize: 12
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: mushafBook.dismissBenchReport()
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Fatal data error modal.
