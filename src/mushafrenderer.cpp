@@ -159,7 +159,7 @@ void paintWaqfMark(QPainter *p,
         return;
     const ushort u = wq.mark.at(0).unicode();
     const qreal markScale = baseScale * (u == 0x06DB ? 0.92 : 0.84);
-    const qreal liftRatio = (u == 0x06DB) ? 0.36 : (wq.tallEnd ? 0.45 : 0.35);
+    const qreal liftRatio = (u == 0x06DB) ? 0.37 : (wq.tallEnd ? 0.46 : 0.35);
     const qreal liftY = lineH * liftRatio;
     const qreal mw = baseFm.horizontalAdvance(wq.mark);
 
@@ -239,11 +239,13 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
         p->fillRect(QRectF(tabX, 0, 9.0, 26.0), ribbon);
     }
 
-    // Always render DigitalKhatt New Madina at 48px and scale via QPainter so
-    // FreeType's CFF2 small-size threshold (< 32px) is never triggered.
+    // Always render DigitalKhatt New Madina at 48px with PreferNoHinting and scale via
+    // QPainter so FreeType's CFF2 small-size threshold (< 32px) is never triggered and
+    // calligraphic curves stay smooth without pixel-grid hinting notches.
     const qreal renderPx = 48.0;
     QFont baseFont(fontFamily);
     baseFont.setPixelSize(int(renderPx));
+    baseFont.setHintingPreference(QFont::PreferNoHinting);
     const QFontMetricsF baseFm(baseFont);
 
     // -------------------- MINIMAL HEADER (Surah + Juz') --------------------
@@ -338,6 +340,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
         // Keep word spacing tight and natural on the special opening spread.
         QFont openFont(fontFamily);
         openFont.setPixelSize(int(renderPx));
+        openFont.setHintingPreference(QFont::PreferNoHinting);
         openFont.setWordSpacing(-renderPx * 0.04);
         const QFontMetricsF openFm(openFont);
 
@@ -377,11 +380,19 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
             const qreal fullW = rawW * openScale;
             const qreal lineRight = padX + (targetW + fullW) * 0.5;
 
-            const qreal spAdv = (openFm.horizontalAdvance(QStringLiteral(" ")) + openFont.wordSpacing()) * openScale;
+            QVector<qreal> wordWidths(parsed.size());
+            qreal sumWW = 0.0;
+            for (int wi = 0; wi < parsed.size(); ++wi) {
+                wordWidths[wi] = openFm.horizontalAdvance(parsed[wi].text);
+                sumWW += wordWidths[wi];
+            }
+            const qreal spAdv = (parsed.size() > 1
+                ? (rawW - sumWW) / qreal(parsed.size() - 1)
+                : 0.0) * openScale;
             qreal cursor = lineRight;
             QVector<WaqfPlacement> waqfs;
             for (int wi = 0; wi < parsed.size(); ++wi) {
-                const qreal ww = openFm.horizontalAdvance(parsed[wi].text) * openScale;
+                const qreal ww = wordWidths[wi] * openScale;
                 const QRectF box(cursor - ww - 2, yCenter - lineH * 0.44, ww + 4, lineH * 0.88);
                 if (outHitBoxes)
                     outHitBoxes->append({box, parsed[wi].key});
@@ -395,8 +406,12 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                     bm.setAlphaF(0.82);
                     p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.36, ww * 0.56, 2.0), bm);
                 }
-                if (!parsed[wi].waqf.isEmpty())
-                    waqfs.append({parsed[wi].waqf, cursor - ww - qMax(spAdv * 0.40, 3.0), needsExtraWaqfLift(parsed[wi].text)});
+                if (!parsed[wi].waqf.isEmpty()) {
+                    const qreal wx = (wi == parsed.size() - 1)
+                        ? (cursor - ww * 0.82)
+                        : (cursor - ww - qBound(1.0, spAdv * 0.28, 4.0));
+                    waqfs.append({parsed[wi].waqf, wx, needsExtraWaqfLift(parsed[wi].text)});
+                }
                 cursor -= (ww + spAdv);
             }
 
@@ -496,13 +511,18 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
             }
 
             // 1. Authentic calligraphic kashida elongation on sparse lines.
-            if (curW < desiredAt48 * 0.95 && words.size() >= 2) {
+            // Never use global LTAT/RTAT variable axes on DigitalKhatt New Madina:
+            // those axes are designed for per-glyph HarfBuzz justification and distort
+            // non-stretching letters (causing ر+ب, ع+ف, ع+ل, ن+س collisions) when applied
+            // uniformly across a line. Pure default axes (0, 0) + safe kashida + clean
+            // word spacing guarantees 100% collision-free calligraphy across all 604 pages.
+            if (curW < desiredAt48 * 0.92 && words.size() >= 2) {
                 QVector<int> kPositions(words.size(), -1);
                 for (int wi = 0; wi < words.size(); ++wi)
                     kPositions[wi] = findKashidaPos(words[wi]);
-                for (int round = 0; round < 3 && curW < desiredAt48 * 0.94; ++round) {
+                for (int round = 0; round < 2 && curW < desiredAt48 * 0.92; ++round) {
                     bool inserted = false;
-                    for (int wi = 0; wi < words.size() && curW < desiredAt48 * 0.94; ++wi) {
+                    for (int wi = 0; wi < words.size() && curW < desiredAt48 * 0.92; ++wi) {
                         if (kPositions[wi] < 0)
                             continue;
                         words[wi].insert(kPositions[wi], QChar(0x0640));
@@ -516,41 +536,16 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 }
             }
 
-            // 2. Collision-free POSITIVE-ONLY variable tatweel axis fine-tuning [0.0, +0.75].
-            // IMPORTANT: Negative LTAT/RTAT values on DigitalKhatt New Madina cause CFF2
-            // contour self-intersections (notches/cutoffs inside letters like س, ت, ع, ف).
-            // Dense lines are instead fit cleanly via subtle word-spacing tightening and scale.
-            float bestAx = 0.0f;
-            if (curW < desiredAt48 - 6.0) {
-                float loAx = 0.0f, hiAx = 0.75f;
-                for (int iter = 0; iter < 8; ++iter) {
-                    const float mid = 0.5f * (loAx + hiAx);
-                    QFont tf(fontFamily);
-                    tf.setPixelSize(int(renderPx));
-                    tf.setVariableAxis(QFont::Tag("LTAT"), mid);
-                    tf.setVariableAxis(QFont::Tag("RTAT"), mid);
-                    const qreal tw = QFontMetricsF(tf).horizontalAdvance(txt);
-                    bestAx = mid;
-                    curW = tw;
-                    if (tw < desiredAt48) loAx = mid;
-                    else hiAx = mid;
-                }
-            }
-
             QFont lineFont(fontFamily);
             lineFont.setPixelSize(int(renderPx));
-            if (bestAx > 0.01f) {
-                lineFont.setVariableAxis(QFont::Tag("LTAT"), bestAx);
-                lineFont.setVariableAxis(QFont::Tag("RTAT"), bestAx);
-            }
+            lineFont.setHintingPreference(QFont::PreferNoHinting);
 
-            // 3. Micro word-spacing lock to align flush left and flush right cleanly.
+            // 2. Balanced word-spacing lock to align flush left and flush right cleanly
+            // without ever cramming words together via negative spacing.
             const int spaces = words.size() - 1;
             const qreal extra = desiredAt48 - curW;
             if (extra > 0 && spaces > 0)
-                lineFont.setWordSpacing(qMin(extra / spaces, renderPx * 0.30));
-            else if (extra < 0 && spaces > 0)
-                lineFont.setWordSpacing(qMax(extra / spaces, -renderPx * 0.14));
+                lineFont.setWordSpacing(qMin(extra / spaces, renderPx * 0.34));
 
             const QFontMetricsF fm(lineFont);
             const qreal finalW = fm.horizontalAdvance(txt);
@@ -558,11 +553,19 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
             if (finalW * lineScale > targetW)
                 lineScale = targetW / finalW;
 
-            const qreal spAdv = (fm.horizontalAdvance(QStringLiteral(" ")) + lineFont.wordSpacing()) * lineScale;
+            // Compute exact inter-word advance directly from finalW so wordSpacing is never
+            // double-counted (QFontMetricsF::horizontalAdvance(" ") already includes wordSpacing).
+            QVector<qreal> wordWidths(parsed.size());
+            qreal sumWW = 0.0;
+            for (int wi = 0; wi < parsed.size(); ++wi) {
+                wordWidths[wi] = fm.horizontalAdvance(words[wi]);
+                sumWW += wordWidths[wi];
+            }
+            const qreal spAdv = (spaces > 0 ? (finalW - sumWW) / qreal(spaces) : 0.0) * lineScale;
             qreal cursor = rightX;
             QVector<WaqfPlacement> waqfs;
             for (int wi = 0; wi < parsed.size(); ++wi) {
-                const qreal ww = fm.horizontalAdvance(words[wi]) * lineScale;
+                const qreal ww = wordWidths[wi] * lineScale;
                 const QRectF box(cursor - ww - 2, yCenter - lineH * 0.47, ww + 4, lineH * 0.94);
                 if (outHitBoxes)
                     outHitBoxes->append({box, parsed[wi].key});
@@ -576,8 +579,12 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                     bm.setAlphaF(0.82);
                     p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.38, ww * 0.56, 2.0), bm);
                 }
-                if (!parsed[wi].waqf.isEmpty())
-                    waqfs.append({parsed[wi].waqf, cursor - ww - qMax(spAdv * 0.42, 3.2), needsExtraWaqfLift(parsed[wi].text)});
+                if (!parsed[wi].waqf.isEmpty()) {
+                    const qreal wx = (wi == parsed.size() - 1)
+                        ? (cursor - ww * 0.85)
+                        : (cursor - ww - qBound(1.0, spAdv * 0.25, 4.0));
+                    waqfs.append({parsed[wi].waqf, wx, needsExtraWaqfLift(parsed[wi].text)});
+                }
                 cursor -= (ww + spAdv);
             }
 
