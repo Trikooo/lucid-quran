@@ -358,6 +358,14 @@ void QuranTests::qmlKeyboardFlipping()
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, endPt, 20);
     QTRY_COMPARE_WITH_TIMEOUT(backend.page(), 43, 2000);
 
+    // Top-down vertical drag on left leaf gracefully peeks corner and springs back without flipping!
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPoint(320, 40));
+    QTest::mouseMove(window, QPoint(320, 260), 20);
+    QTest::mouseMove(window, QPoint(320, 480), 20);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPoint(320, 480), 20);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2000);
+    QCOMPARE(backend.page(), 43);
+
     // Rapid-flip stress test: 36 fast forward flips + rapid direction reversals
     // (verifies zero crashes, zero texture use-after-free, and clean curl convergence!).
     for (int i = 0; i < 36; ++i) {

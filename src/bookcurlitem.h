@@ -94,6 +94,9 @@ private:
         qreal phaseVel = 0.0;     // phase/sec inherited from mouse drag velocity
         qreal dragLiftY = 0.0;    // vertical drag offset in px (decays smoothly to 0 on release)
         qreal pressOffsetX = 0.0; // initial press offset from outer edge so slow drag never jumps
+        qreal verticalPeel = 0.0; // vertical top-down / bottom-up corner peel amount [0..1]
+        qreal verticalPeelVel = 0.0;
+        int verticalMode = 0;     // 0 = horizontal/diagonal, +1 = top-down peel, -1 = bottom-up peel
 
         bool commitOnFinish = true;
         bool backendCommitted = false;
