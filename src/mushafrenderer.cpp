@@ -214,7 +214,8 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
 
     QPainter painter(&image);
     QPainter *p = &painter;
-    p->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
+    p->setRenderHint(QPainter::Antialiasing, false);
+    p->setRenderHints(QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform, true);
 
     // Pure matte paper surface spanning the entire leaf — zero decorative borders.
     QLinearGradient paperGrad(0, 0, 0, h);
@@ -223,8 +224,12 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
     p->fillRect(QRectF(0, 0, w, h), paperGrad);
 
     const int pageNum = page.value("number").toInt();
-    if (pageNum <= 0)
-        return image;
+    if (pageNum <= 0) {
+        painter.end();
+        QImage gpuReady = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+        gpuReady.setDevicePixelRatio(dpr);
+        return gpuReady;
+    }
 
     // Authentic Madinah text-block aspect ratio centered comfortably inside the leaf.
     const qreal targetW = qMax(120.0, qMin(w * 0.84, h * 0.60));
@@ -686,5 +691,10 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
     else if (spineSide == "left")
         paintSpineGutter(false);
 
-    return image;
+    // Pre-swizzle to native GPU GL_RGBA8 layout (RGBA8888_Premultiplied) off-render-thread
+    // so Qt's OpenGL/Vulkan texture upload does zero CPU pixel format conversion!
+    painter.end();
+    QImage gpuReady = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    gpuReady.setDevicePixelRatio(dpr);
+    return gpuReady;
 }

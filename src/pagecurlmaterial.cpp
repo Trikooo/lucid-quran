@@ -463,14 +463,27 @@ inline Vec3 sampleBilinear(const QImage &img, float u, float v) {
     const int x0 = int(fx), y0 = int(fy);
     const int x1 = std::min(sw - 1, x0 + 1), y1 = std::min(sh - 1, y0 + 1);
     const float tx = fx - float(x0), ty = fy - float(y0);
-    const auto *r0 = reinterpret_cast<const QRgb *>(img.constScanLine(y0));
-    const auto *r1 = reinterpret_cast<const QRgb *>(img.constScanLine(y1));
-    const QRgb c00 = r0[x0], c10 = r0[x1], c01 = r1[x0], c11 = r1[x1];
     const float w00 = (1.0f - tx) * (1.0f - ty);
     const float w10 = tx * (1.0f - ty);
     const float w01 = (1.0f - tx) * ty;
     const float w11 = tx * ty;
     constexpr float inv255 = 1.0f / 255.0f;
+
+    if (img.format() == QImage::Format_RGBA8888_Premultiplied || img.format() == QImage::Format_RGBA8888) {
+        const uchar *r0 = img.constScanLine(y0);
+        const uchar *r1 = img.constScanLine(y1);
+        const uchar *p00 = r0 + x0 * 4, *p10 = r0 + x1 * 4;
+        const uchar *p01 = r1 + x0 * 4, *p11 = r1 + x1 * 4;
+        return {
+            (w00 * p00[0] + w10 * p10[0] + w01 * p01[0] + w11 * p11[0]) * inv255,
+            (w00 * p00[1] + w10 * p10[1] + w01 * p01[1] + w11 * p11[1]) * inv255,
+            (w00 * p00[2] + w10 * p10[2] + w01 * p01[2] + w11 * p11[2]) * inv255
+        };
+    }
+
+    const auto *r0 = reinterpret_cast<const QRgb *>(img.constScanLine(y0));
+    const auto *r1 = reinterpret_cast<const QRgb *>(img.constScanLine(y1));
+    const QRgb c00 = r0[x0], c10 = r0[x1], c01 = r1[x0], c11 = r1[x1];
     return {
         (w00 * qRed(c00) + w10 * qRed(c10) + w01 * qRed(c01) + w11 * qRed(c11)) * inv255,
         (w00 * qGreen(c00) + w10 * qGreen(c10) + w01 * qGreen(c01) + w11 * qGreen(c11)) * inv255,

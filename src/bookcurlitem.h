@@ -7,9 +7,12 @@
 #include <QMetaObject>
 #include <QPointF>
 #include <QQuickItem>
+#include <QSet>
 #include <QStringList>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVector>
+#include <atomic>
 
 #include "mushafrenderer.h"
 
@@ -29,6 +32,7 @@ class BookCurlItem : public QQuickItem {
     Q_PROPERTY(int fps READ fps NOTIFY perfChanged)
     Q_PROPERTY(double frameMs READ frameMs NOTIFY perfChanged)
     Q_PROPERTY(double renderMs READ renderMs NOTIFY perfChanged)
+    Q_PROPERTY(double sgMs READ sgMs NOTIFY perfChanged)
     Q_PROPERTY(int activeSheets READ activeSheets NOTIFY perfChanged)
     Q_PROPERTY(bool perfActive READ perfActive NOTIFY perfChanged)
     Q_PROPERTY(QString graphicsApi READ graphicsApi NOTIFY perfChanged)
@@ -50,6 +54,7 @@ public:
     int fps() const { return m_fps; }
     double frameMs() const { return m_frameMs; }
     double renderMs() const { return m_renderMs; }
+    double sgMs() const { return m_sgMs; }
     int activeSheets() const { return m_curls.size(); }
     bool perfActive() const { return m_perfActive; }
     QString graphicsApi() const { return m_graphicsApi; }
@@ -89,7 +94,7 @@ private:
         QVector<MushafRenderer::HitBox> hitBoxes;
         quint64 revision = 0;
         quint64 lastUsed = 0;
-        bool hiRes = true;
+        bool hitBoxesReady = false;
     };
 
     struct PendingTurn {
@@ -146,10 +151,20 @@ private:
     BookMetrics computeMetrics() const;
     MushafRenderer::Palette currentPalette() const;
     QString spineSideForPage(int pageNum) const;
-    const CachedPage &ensurePage(int pageNum, const QString &spineSide, bool fastMotion = false);
+    qreal targetRenderDpr() const;
+    void syncCacheDimensions();
+    const CachedPage &ensurePageSync(int pageNum, const QString &spineSide, bool needHitBoxes = false);
+    void requestPageAsync(int pageNum, const QString &spineSide, int priority = 0);
+    void onAsyncPageReady(int key, quint64 gen, QImage image);
+    bool areTurnPagesCached(int fromPage, int toPage, int dir) const;
+    void requestTurnPagesAsync(int fromPage, int toPage, int dir, int priority);
+    void scheduleLookahead(int centerPage, int windDir);
+    void updateActivePageWindow();
+    void refreshGpuPrefetchList();
+    bool isKeyPinned(int key) const;
     void invalidateCache();
     void trimCache();
-    void prepareVisiblePages();
+    void prepareVisiblePages(bool allowSyncFallback = false);
     void launchTurnSheet(int fromPage, int toPage, int dir);
     void startAnimLoop();
     void stopAnimLoop();
@@ -197,6 +212,7 @@ private:
     int m_fps = 0;
     double m_frameMs = 0.0;
     double m_renderMs = 0.0;
+    double m_sgMs = 0.0;
     bool m_perfActive = false;
     QString m_graphicsApi = QStringLiteral("GPU");
     qint64 m_lastSwapNs = 0;
@@ -204,8 +220,17 @@ private:
     int m_perfFramesInWin = 0;
     double m_perfDtSumMs = 0.0;
     double m_perfPeakRenderMs = 0.0;
+    std::atomic<int> m_peakSgUs{0};
 
-    // 48-page LRU image cache (always populated on GUI thread before updatePaintNode!).
+    // Dedicated multi-thread full-resolution page render pool + 56-page LRU cache.
+    // Workers render isolated full-HiDPI RGBA8888 QImages off the GUI thread and deliver
+    // them via queued signal so the GUI thread hits 0.0 ms render blocking during gusts!
+    QThreadPool m_renderPool;
+    std::atomic<quint64> m_cacheGen{1};
+    std::atomic<int> m_windowMinPage{1};
+    std::atomic<int> m_windowMaxPage{604};
+    QSet<int> m_inFlightKeys;
+    QVector<int> m_prefetchUploadKeys;
     QHash<int, CachedPage> m_cache;
     QSize m_cachedLeafSize;
     qreal m_cachedDpr = 1.0;

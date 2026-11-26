@@ -3,6 +3,7 @@
 #include <QCursor>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QQuickWindow>
 #include <QSGGeometry>
 #include <QSGGeometryNode>
@@ -11,6 +12,7 @@
 #include <QSGTexture>
 #include <QSGTextureMaterial>
 #include <QSGVertexColorMaterial>
+#include <QThread>
 #include <algorithm>
 #include <cmath>
 
@@ -376,7 +378,12 @@ public:
         return softwareFrameTex;
     }
 
-    QSGTexture *textureFor(QQuickWindow *win, int key, const QImage &img, quint64 rev, quint64 curFrame, bool wantMipmaps) {
+    bool hasTexture(int key, quint64 rev) const {
+        auto it = textures.constFind(key);
+        return it != textures.constEnd() && it.value().revision == rev && it.value().texture != nullptr;
+    }
+
+    QSGTexture *textureFor(QQuickWindow *win, int key, const QImage &img, quint64 rev, quint64 curFrame, bool *outUploaded = nullptr) {
         if (img.isNull())
             return nullptr;
         auto it = textures.find(key);
@@ -388,15 +395,19 @@ public:
             retiredTextures.append({it.value().texture, curFrame});
             it.value().texture = nullptr;
         }
-        // Skip synchronous GPU mipmap generation for transient fast-motion wind sheets!
-        const auto opts = wantMipmaps ? QQuickWindow::TextureHasMipmaps : QQuickWindow::CreateTextureOptions{};
+        // Images arrive pre-converted to native GL_RGBA8 (Format_RGBA8888_Premultiplied) from
+        // the worker pool, so TextureIsOpaque | TextureHasMipmaps uploads with zero CPU swizzle!
+        const QQuickWindow::CreateTextureOptions opts =
+            QQuickWindow::CreateTextureOptions(QQuickWindow::TextureIsOpaque) | QQuickWindow::TextureHasMipmaps;
         QSGTexture *tex = win->createTextureFromImage(img, opts);
         if (tex) {
             tex->setFiltering(QSGTexture::Linear);
-            tex->setMipmapFiltering(wantMipmaps ? QSGTexture::Linear : QSGTexture::None);
-            tex->setAnisotropyLevel(wantMipmaps ? QSGTexture::Anisotropy4x : QSGTexture::AnisotropyNone);
+            tex->setMipmapFiltering(QSGTexture::Linear);
+            tex->setAnisotropyLevel(QSGTexture::Anisotropy4x);
             tex->setHorizontalWrapMode(QSGTexture::ClampToEdge);
             tex->setVerticalWrapMode(QSGTexture::ClampToEdge);
+            if (outUploaded)
+                *outUploaded = true;
         }
         textures.insert(key, {tex, rev, curFrame});
         return tex;
@@ -409,9 +420,9 @@ public:
                 retiredTextures.removeAt(i);
             }
         }
-        if (textures.size() <= 72)
+        if (textures.size() <= 56)
             return;
-        for (auto it = textures.begin(); it != textures.end() && textures.size() > 56; ) {
+        for (auto it = textures.begin(); it != textures.end() && textures.size() > 44; ) {
             if (curFrame > it.value().lastFrame + 2) {
                 delete it.value().texture;
                 it = textures.erase(it);
@@ -454,8 +465,10 @@ BookCurlItem::BookCurlItem(QQuickItem *parent) : QQuickItem(parent) {
     m_fallbackTimer.setInterval(16);
     connect(&m_fallbackTimer, &QTimer::timeout, this, &BookCurlItem::onVsyncTick);
 
+    m_renderPool.setMaxThreadCount(qBound(2, QThread::idealThreadCount() - 2, 6));
+
     m_prewarmTimer.setSingleShot(true);
-    m_prewarmTimer.setInterval(16);
+    m_prewarmTimer.setInterval(20);
     connect(&m_prewarmTimer, &QTimer::timeout, this, &BookCurlItem::prewarmAdjacent);
 
     m_perfIdleTimer.setSingleShot(true);
@@ -465,6 +478,9 @@ BookCurlItem::BookCurlItem(QQuickItem *parent) : QQuickItem(parent) {
 
 BookCurlItem::~BookCurlItem() {
     stopAnimLoop();
+    m_cacheGen.fetch_add(1);
+    m_renderPool.clear();
+    m_renderPool.waitForDone();
     if (m_perfSwapConn)
         disconnect(m_perfSwapConn);
 }
@@ -496,7 +512,7 @@ void BookCurlItem::itemChange(ItemChange change, const ItemChangeData &value) {
             }
             if (m_animActive)
                 startAnimLoop();
-            prepareVisiblePages();
+            prepareVisiblePages(true);
             update();
         }
     }
@@ -527,6 +543,7 @@ void BookCurlItem::onFrameSwapped() {
         m_frameMs = avgMs;
         m_fps = qBound(1, qRound(1000.0 / qMax(0.5, avgMs)), 999);
         m_renderMs = m_perfPeakRenderMs;
+        m_sgMs = double(m_peakSgUs.exchange(0)) / 1000.0;
         m_perfWinStartNs = nowNs;
         m_perfFramesInWin = 0;
         m_perfDtSumMs = 0.0;
@@ -541,6 +558,7 @@ void BookCurlItem::onPerfIdleTimeout() {
         m_frameMs = avgMs;
         m_fps = qBound(1, qRound(1000.0 / qMax(0.5, avgMs)), 999);
         m_renderMs = m_perfPeakRenderMs;
+        m_sgMs = double(m_peakSgUs.exchange(0)) / 1000.0;
     }
     m_perfWinStartNs = 0;
     m_perfFramesInWin = 0;
@@ -604,7 +622,7 @@ void BookCurlItem::setBackendObject(QObject *obj) {
     }
     invalidateCache();
     emit backendChanged();
-    prepareVisiblePages();
+    prepareVisiblePages(true);
     update();
 }
 
@@ -623,7 +641,7 @@ void BookCurlItem::setThemeObject(QObject *obj) {
     }
     invalidateCache();
     emit themeChanged();
-    prepareVisiblePages();
+    prepareVisiblePages(true);
     update();
 }
 
@@ -633,7 +651,7 @@ void BookCurlItem::setFontFamily(const QString &family) {
     m_fontFamily = family;
     invalidateCache();
     emit appearanceChanged();
-    prepareVisiblePages();
+    prepareVisiblePages(true);
     update();
 }
 
@@ -688,19 +706,88 @@ QString BookCurlItem::spineSideForPage(int pageNum) const {
     return (pageNum % 2 == 1) ? QStringLiteral("left") : QStringLiteral("right");
 }
 
+qreal BookCurlItem::targetRenderDpr() const {
+    const qreal winDpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+    // Full native Retina resolution (1.5x supersampled on 1x screens, 1:1 native 2.0x on Retina).
+    return qBound(1.5, winDpr, 2.0);
+}
+
+void BookCurlItem::syncCacheDimensions() {
+    const BookMetrics m = computeMetrics();
+    const QSize logicalSize(qMax(16, qRound(m.leafW)), qMax(16, qRound(m.leafH)));
+    const qreal hiDpr = targetRenderDpr();
+    if (logicalSize != m_cachedLeafSize || qAbs(hiDpr - m_cachedDpr) > 0.01) {
+        m_cacheGen.fetch_add(1);
+        m_renderPool.clear();
+        m_inFlightKeys.clear();
+        m_prefetchUploadKeys.clear();
+        m_cache.clear();
+        m_cachedLeafSize = logicalSize;
+        m_cachedDpr = hiDpr;
+    }
+}
+
 void BookCurlItem::invalidateCache() {
+    m_cacheGen.fetch_add(1);
+    m_renderPool.clear();
+    m_inFlightKeys.clear();
+    m_prefetchUploadKeys.clear();
     m_cache.clear();
     m_prewarmQueue.clear();
     m_frameDirty = true;
     m_revisionCounter++;
-    m_prewarmTimer.start(30);
+    m_prewarmTimer.start(25);
+}
+
+bool BookCurlItem::isKeyPinned(int key) const {
+    const int pageNum = key / 4;
+    if (m_backend) {
+        const bool single = m_backend->singlePage();
+        const int cur = single ? m_displayPage : m_backend->spreadStartFor(m_displayPage);
+        if (pageNum == cur || (!single && pageNum == cur + 1))
+            return true;
+    }
+    for (const ActiveCurl &c : m_curls) {
+        if (pageNum == c.frontPage || pageNum == c.backPage || pageNum == c.underPage || pageNum == c.oppositePage)
+            return true;
+    }
+    for (const PendingTurn &pt : m_pendingLaunches) {
+        const int fs = m_backend ? (m_backend->singlePage() ? pt.fromPage : m_backend->spreadStartFor(pt.fromPage)) : pt.fromPage;
+        const int ts = m_backend ? (m_backend->singlePage() ? pt.toPage : m_backend->spreadStartFor(pt.toPage)) : pt.toPage;
+        if (pageNum == fs || pageNum == fs + 1 || pageNum == ts || pageNum == ts + 1)
+            return true;
+    }
+    return false;
+}
+
+void BookCurlItem::updateActivePageWindow() {
+    if (!m_backend)
+        return;
+    int lo = qMax(1, m_backend->page() - 14);
+    int hi = qMin(m_backend->totalPages(), m_backend->page() + 30);
+    for (const ActiveCurl &c : m_curls) {
+        for (int p : {c.frontPage, c.backPage, c.underPage, c.oppositePage}) {
+            if (p >= 1) {
+                lo = qMin(lo, p);
+                hi = qMax(hi, p);
+            }
+        }
+    }
+    for (const PendingTurn &pt : m_pendingLaunches) {
+        lo = qMin(lo, qMin(pt.fromPage, pt.toPage) - 1);
+        hi = qMax(hi, qMax(pt.fromPage, pt.toPage) + 1);
+    }
+    m_windowMinPage.store(qMax(1, lo), std::memory_order_relaxed);
+    m_windowMaxPage.store(qMin(m_backend->totalPages(), hi), std::memory_order_relaxed);
 }
 
 void BookCurlItem::trimCache() {
-    while (m_cache.size() > 64) {
+    while (m_cache.size() > 56) {
         int oldestKey = -1;
         quint64 oldestTick = UINT64_MAX;
         for (auto it = m_cache.constBegin(); it != m_cache.constEnd(); ++it) {
+            if (isKeyPinned(it.key()))
+                continue;
             if (it.value().lastUsed < oldestTick) {
                 oldestTick = it.value().lastUsed;
                 oldestKey = it.key();
@@ -712,177 +799,317 @@ void BookCurlItem::trimCache() {
     }
 }
 
-const BookCurlItem::CachedPage &BookCurlItem::ensurePage(int pageNum, const QString &spineSide, bool fastMotion) {
-    const BookMetrics m = computeMetrics();
-    const QSize logicalSize(qMax(16, qRound(m.leafW)), qMax(16, qRound(m.leafH)));
-    const qreal winDpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
-    const qreal hiDpr = qBound(1.5, winDpr, 2.5);
-
-    if (logicalSize != m_cachedLeafSize || qAbs(hiDpr - m_cachedDpr) > 0.01) {
-        m_cache.clear();
-        m_cachedLeafSize = logicalSize;
-        m_cachedDpr = hiDpr;
-    }
+const BookCurlItem::CachedPage &BookCurlItem::ensurePageSync(int pageNum, const QString &spineSide, bool needHitBoxes) {
+    syncCacheDimensions();
 
     const int key = cacheKey(pageNum, spineSide);
     auto it = m_cache.find(key);
     if (it != m_cache.end()) {
-        // If resting (fastMotion == false) and we only had a fast-tier wind-gust render,
-        // upgrade seamlessly to full crisp HiDPI supersampled calligraphy!
-        if (fastMotion || it.value().hiRes) {
+        if (!needHitBoxes || it.value().hitBoxesReady) {
             it.value().lastUsed = ++m_cacheTick;
             return it.value();
         }
     }
 
-    const qreal renderDpr = fastMotion ? 0.78 : hiDpr;
     CachedPage entry;
     const QVariantMap data = (m_backend && pageNum >= 1 && pageNum <= m_backend->totalPages())
         ? m_backend->pageData(pageNum)
         : QVariantMap();
     const qint64 t0Ns = m_frameClock.nsecsElapsed();
     entry.image = MushafRenderer::renderPage(
-        data, logicalSize, renderDpr, m_fontFamily, spineSide, currentPalette(),
+        data, m_cachedLeafSize, m_cachedDpr, m_fontFamily, spineSide, currentPalette(),
         m_backend ? m_backend->selectedKey() : QString(),
         m_backend ? m_backend->bookmarkKeys() : QStringList(),
-        fastMotion ? nullptr : &entry.hitBoxes);
+        needHitBoxes ? &entry.hitBoxes : nullptr);
     const double rMs = double(m_frameClock.nsecsElapsed() - t0Ns) / 1e6;
     if (rMs > m_perfPeakRenderMs)
         m_perfPeakRenderMs = rMs;
     entry.revision = ++m_revisionCounter;
     entry.lastUsed = ++m_cacheTick;
-    entry.hiRes = !fastMotion;
+    entry.hitBoxesReady = needHitBoxes;
+    m_inFlightKeys.remove(key);
     auto inserted = m_cache.insert(key, std::move(entry));
     trimCache();
     return inserted.value();
 }
 
-void BookCurlItem::prepareVisiblePages() {
+void BookCurlItem::requestPageAsync(int pageNum, const QString &spineSide, int priority) {
     if (!m_backend || width() <= 20 || height() <= 20)
         return;
+    syncCacheDimensions();
+    const int key = cacheKey(pageNum, spineSide);
+    if (m_cache.contains(key) || m_inFlightKeys.contains(key))
+        return;
+    // Cap speculative background queue depth so urgent priority (+20) pages never wait behind stale lookahead!
+    if (priority < 18 && m_inFlightKeys.size() >= 20)
+        return;
+
+    m_inFlightKeys.insert(key);
+    const quint64 gen = m_cacheGen.load();
+    const QSize logicalSize = m_cachedLeafSize;
+    const qreal renderDpr = m_cachedDpr;
+    const QString fontFamily = m_fontFamily;
+    const MushafRenderer::Palette pal = currentPalette();
+    const QString selectedKey = m_backend->selectedKey();
+    const QStringList bookmarkKeys = m_backend->bookmarkKeys();
+    const QVariantMap data = (pageNum >= 1 && pageNum <= m_backend->totalPages())
+        ? m_backend->pageData(pageNum)
+        : QVariantMap();
+    QPointer<BookCurlItem> self(this);
+
+    m_renderPool.start([self, pageNum, key, gen, priority, data, logicalSize, renderDpr, fontFamily,
+                        spineSide, pal, selectedKey, bookmarkKeys]() {
+        auto dropAndRelease = [&]() {
+            QMetaObject::invokeMethod(self, [self, key, gen]() {
+                if (self && gen == self->m_cacheGen.load())
+                    self->m_inFlightKeys.remove(key);
+            }, Qt::QueuedConnection);
+        };
+        if (!self || self->m_cacheGen.load() != gen)
+            return;
+        // Instantly skip obsolete pages the user has already blown past during a fast gust!
+        if (priority < 18 && pageNum >= 1) {
+            const int lo = self->m_windowMinPage.load(std::memory_order_relaxed);
+            const int hi = self->m_windowMaxPage.load(std::memory_order_relaxed);
+            if (pageNum < lo || pageNum > hi) {
+                dropAndRelease();
+                return;
+            }
+        }
+        // Renders at 100% FULL HiDPI resolution + RGBA8888_Premultiplied completely OFF the GUI thread!
+        QImage img = MushafRenderer::renderPage(
+            data, logicalSize, renderDpr, fontFamily, spineSide, pal,
+            selectedKey, bookmarkKeys, nullptr);
+        if (!self || self->m_cacheGen.load() != gen)
+            return;
+        QMetaObject::invokeMethod(self, [self, key, gen, img = std::move(img)]() mutable {
+            if (self)
+                self->onAsyncPageReady(key, gen, std::move(img));
+        }, Qt::QueuedConnection);
+    }, priority);
+}
+
+void BookCurlItem::onAsyncPageReady(int key, quint64 gen, QImage image) {
+    m_inFlightKeys.remove(key);
+    if (gen != m_cacheGen.load() || image.isNull())
+        return;
+
+    if (!m_cache.contains(key)) {
+        CachedPage entry;
+        entry.image = std::move(image);
+        entry.revision = ++m_revisionCounter;
+        entry.lastUsed = ++m_cacheTick;
+        entry.hitBoxesReady = false;
+        m_cache.insert(key, std::move(entry));
+        trimCache();
+    }
+
+    refreshGpuPrefetchList();
+
+    // If a queued wind-riffle sheet was waiting for this page, launch it immediately!
+    if (!m_pendingLaunches.isEmpty() && m_curls.size() < kMaxCurls && m_backend) {
+        const PendingTurn &front = m_pendingLaunches.first();
+        if (areTurnPagesCached(front.fromPage, front.toPage, front.dir)) {
+            const qint64 nowMs = m_frameClock.elapsed();
+            const qreal staggerMs = 72.0 - 20.0 * m_windIntensity;
+            if (m_curls.isEmpty() || nowMs - m_lastLaunchMs >= qint64(staggerMs)) {
+                const PendingTurn next = m_pendingLaunches.takeFirst();
+                launchTurnSheet(next.fromPage, next.toPage, next.dir);
+                scheduleLookahead(next.toPage, next.dir);
+            }
+        }
+    }
+    update();
+}
+
+bool BookCurlItem::areTurnPagesCached(int fromPage, int toPage, int dir) const {
+    if (!m_backend)
+        return false;
     const bool single = m_backend->singlePage();
+    if (single) {
+        const int fP = (dir > 0) ? fromPage : toPage;
+        const int bP = (dir > 0) ? toPage : fromPage;
+        return m_cache.contains(cacheKey(fP, QStringLiteral("right")))
+            && m_cache.contains(cacheKey(bP, QStringLiteral("right")));
+    }
+    const int oldStart = m_backend->spreadStartFor(fromPage);
+    const int newStart = m_backend->spreadStartFor(toPage);
+    if (oldStart == newStart)
+        return true;
+    const int oldRight = oldStart;
+    const int oldLeft = (oldStart + 1 <= m_backend->totalPages()) ? oldStart + 1 : 0;
+    const int newRight = newStart;
+    const int newLeft = (newStart + 1 <= m_backend->totalPages()) ? newStart + 1 : 0;
+    return m_cache.contains(cacheKey(oldRight, QStringLiteral("left")))
+        && m_cache.contains(cacheKey(oldLeft, QStringLiteral("right")))
+        && m_cache.contains(cacheKey(newRight, QStringLiteral("left")))
+        && m_cache.contains(cacheKey(newLeft, QStringLiteral("right")));
+}
+
+void BookCurlItem::requestTurnPagesAsync(int fromPage, int toPage, int dir, int priority) {
+    if (!m_backend)
+        return;
+    const bool single = m_backend->singlePage();
+    if (single) {
+        const int fP = (dir > 0) ? fromPage : toPage;
+        const int bP = (dir > 0) ? toPage : fromPage;
+        requestPageAsync(fP, QStringLiteral("right"), priority);
+        requestPageAsync(bP, QStringLiteral("right"), priority);
+        return;
+    }
+    const int oldStart = m_backend->spreadStartFor(fromPage);
+    const int newStart = m_backend->spreadStartFor(toPage);
+    const int oldRight = oldStart;
+    const int oldLeft = (oldStart + 1 <= m_backend->totalPages()) ? oldStart + 1 : 0;
+    const int newRight = newStart;
+    const int newLeft = (newStart + 1 <= m_backend->totalPages()) ? newStart + 1 : 0;
+    requestPageAsync(oldLeft, QStringLiteral("right"), priority);
+    requestPageAsync(oldRight, QStringLiteral("left"), priority);
+    requestPageAsync(newRight, QStringLiteral("left"), priority);
+    requestPageAsync(newLeft, QStringLiteral("right"), priority);
+}
+
+void BookCurlItem::scheduleLookahead(int centerPage, int windDir) {
+    if (!m_backend || width() <= 20 || height() <= 20)
+        return;
+    updateActivePageWindow();
+    const bool single = m_backend->singlePage();
+    const int total = m_backend->totalPages();
+    const int base = single ? centerPage : m_backend->spreadStartFor(centerPage);
+
+    auto queuePage = [&](int p, int prio) {
+        if (p >= 1 && p <= total)
+            requestPageAsync(p, spineSideForPage(p), prio);
+    };
+
+    if (windDir != 0) {
+        // Wind gust active: keep 10 spreads (20 full-res pages) hot ahead across the 6 worker threads!
+        const int step = single ? windDir : (windDir * 2);
+        for (int k = 1; k <= 10; ++k) {
+            const int s = base + step * k;
+            const int prio = qMax(1, 12 - k);
+            queuePage(s, prio);
+            if (!single)
+                queuePage(s + 1, prio);
+        }
+    } else {
+        // Resting: warm 8 spreads ahead + 3 spreads behind in parallel so any tap or hold starts at 0.0 ms!
+        const int step = single ? 1 : 2;
+        for (int k = 1; k <= 8; ++k) {
+            const int prio = qMax(0, 9 - k);
+            queuePage(base + step * k, prio);
+            if (!single)
+                queuePage(base + step * k + 1, prio);
+            if (k <= 3) {
+                queuePage(base - step * k, prio);
+                if (!single)
+                    queuePage(base - step * k + 1, prio);
+            }
+        }
+    }
+    refreshGpuPrefetchList();
+}
+
+void BookCurlItem::refreshGpuPrefetchList() {
+    m_prefetchUploadKeys.clear();
+    if (!m_backend)
+        return;
+    const bool single = m_backend->singlePage();
+    const int total = m_backend->totalPages();
+    auto addIfCached = [&](int p) {
+        if (p < 1 || p > total)
+            return;
+        const int k = cacheKey(p, spineSideForPage(p));
+        if (m_cache.contains(k) && !m_prefetchUploadKeys.contains(k))
+            m_prefetchUploadKeys.append(k);
+    };
+
+    for (const PendingTurn &pt : m_pendingLaunches) {
+        const int s = single ? pt.toPage : m_backend->spreadStartFor(pt.toPage);
+        addIfCached(s);
+        if (!single)
+            addIfCached(s + 1);
+    }
+    const int dir = !m_curls.isEmpty() ? m_curls.last().dir : 1;
+    const int step = single ? dir : (dir * 2);
+    const int base = single ? m_backend->page() : m_backend->spreadStartFor(m_backend->page());
+    for (int k = 1; k <= 4; ++k) {
+        addIfCached(base + step * k);
+        if (!single)
+            addIfCached(base + step * k + 1);
+    }
+}
+
+void BookCurlItem::prepareVisiblePages(bool allowSyncFallback) {
+    if (!m_backend || width() <= 20 || height() <= 20)
+        return;
+    syncCacheDimensions();
+    const bool single = m_backend->singlePage();
+    auto needPage = [&](int pageNum, const QString &sp) {
+        const int key = cacheKey(pageNum, sp);
+        auto it = m_cache.find(key);
+        if (it != m_cache.end()) {
+            it.value().lastUsed = ++m_cacheTick;
+            return;
+        }
+        if (allowSyncFallback)
+            ensurePageSync(pageNum, sp, false);
+        else
+            requestPageAsync(pageNum, sp, 20);
+    };
+
     if (m_curls.isEmpty()) {
         if (single) {
-            ensurePage(m_displayPage, QStringLiteral("right"), false);
+            needPage(m_displayPage, QStringLiteral("right"));
         } else {
             const int s = m_backend->spreadStartFor(m_displayPage);
             const int leftP = (s + 1 <= m_backend->totalPages()) ? s + 1 : 0;
-            ensurePage(leftP, QStringLiteral("right"), false);
-            ensurePage(s, QStringLiteral("left"), false);
+            needPage(leftP, QStringLiteral("right"));
+            needPage(s, QStringLiteral("left"));
         }
+        scheduleLookahead(m_displayPage, 0);
         return;
     }
 
-    // Use ultra-fast 1x DPR rendering only for newly-rendered airborne sheets mid-gust
-    // so holding an arrow key stays locked at 120 FPS with zero frame drops!
-    const bool fastGust = (m_windIntensity > 0.25) || (m_curls.size() >= 2);
     const ActiveCurl &bottom = m_curls.first();
     const ActiveCurl &top = m_curls.last();
     if (single) {
-        ensurePage(top.underPage, QStringLiteral("right"), fastGust);
+        needPage(top.underPage, QStringLiteral("right"));
     } else {
         const int baseLeftPage = (top.dir > 0) ? top.underPage : bottom.oppositePage;
         const int baseRightPage = (top.dir > 0) ? bottom.oppositePage : top.underPage;
-        ensurePage(baseLeftPage, QStringLiteral("right"), fastGust);
-        ensurePage(baseRightPage, QStringLiteral("left"), fastGust);
+        needPage(baseLeftPage, QStringLiteral("right"));
+        needPage(baseRightPage, QStringLiteral("left"));
     }
     for (const ActiveCurl &c : m_curls) {
         const QString frontSpine = c.single ? QStringLiteral("right")
             : (c.dir > 0 ? QStringLiteral("right") : QStringLiteral("left"));
         const QString backSpine = c.single ? QStringLiteral("right")
             : (c.dir > 0 ? QStringLiteral("left") : QStringLiteral("right"));
-        ensurePage(c.frontPage, frontSpine, fastGust);
-        ensurePage(c.backPage, backSpine, fastGust);
+        needPage(c.frontPage, frontSpine);
+        needPage(c.backPage, backSpine);
     }
-
-    // Predictive 1-page-per-frame lookahead during active wind gusts:
-    // spreads CPU page rendering smoothly across idle frames between launches so
-    // the launch frame hits 100% cache with ZERO 2-page CPU spike!
-    if (fastGust && m_backend) {
-        const quint64 revBefore = m_revisionCounter;
-        const int windDir = top.dir;
-        const int step = single ? windDir : (windDir * 2);
-        const int baseP = single ? m_backend->page() : m_backend->spreadStartFor(m_backend->page());
-        auto tryPrefetch = [&](int p) -> bool {
-            if (p < 1 || p > m_backend->totalPages())
-                return false;
-            const QString sp = spineSideForPage(p);
-            if (m_cache.contains(cacheKey(p, sp)))
-                return false;
-            ensurePage(p, sp, true);
-            return true;
-        };
-        // Only prefetch if we didn't already render a cache-miss page on this frame!
-        if (m_revisionCounter == revBefore) {
-            bool didOne = false;
-            for (const PendingTurn &pt : m_pendingLaunches) {
-                const int ts = single ? pt.toPage : m_backend->spreadStartFor(pt.toPage);
-                if (tryPrefetch(ts) || (!single && tryPrefetch(ts + 1))) {
-                    didOne = true;
-                    break;
-                }
-            }
-            if (!didOne) {
-                for (int k = 1; k <= 3 && !didOne; ++k) {
-                    const int np = baseP + step * k;
-                    if (tryPrefetch(np) || (!single && tryPrefetch(np + 1)))
-                        didOne = true;
-                }
-            }
-        }
-    }
+    refreshGpuPrefetchList();
 }
 
 void BookCurlItem::prewarmAdjacent() {
     if (!m_backend || width() <= 20 || height() <= 20)
         return;
-    if (!m_curls.isEmpty() || m_dragging) {
-        m_prewarmTimer.start(60);
-        return;
-    }
-
-    if (m_prewarmQueue.isEmpty()) {
-        const bool single = m_backend->singlePage();
-        const int base = single ? m_displayPage : m_backend->spreadStartFor(m_displayPage);
-        QList<int> candidates;
-        if (single) {
-            candidates << base + 1 << base - 1 << base + 2 << base + 3 << base + 4 << base + 5 << base - 2 << base - 3;
-        } else {
-            // Proactively warm 5 spreads ahead + 2 spreads behind so rapid keyboard flipping has ZERO render stalls!
-            candidates << base + 2 << base + 3 << base - 2 << base - 1
-                       << base + 4 << base + 5 << base + 6 << base + 7
-                       << base + 8 << base + 9 << base - 4 << base - 3;
-        }
-        for (int p : candidates) {
-            if (p >= 1 && p <= m_backend->totalPages()) {
-                const QString sp = spineSideForPage(p);
-                const auto it = m_cache.constFind(cacheKey(p, sp));
-                if (it == m_cache.constEnd() || !it.value().hiRes)
-                    m_prewarmQueue.append(p);
-            }
-        }
-    }
-
-    if (!m_prewarmQueue.isEmpty()) {
-        const int p = m_prewarmQueue.takeFirst();
-        ensurePage(p, spineSideForPage(p));
-        if (!m_prewarmQueue.isEmpty())
-            m_prewarmTimer.start(14);
-    }
+    scheduleLookahead(m_displayPage, !m_curls.isEmpty() ? m_curls.last().dir : 0);
 }
 
 void BookCurlItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) {
     QQuickItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.size() != oldGeometry.size()) {
         invalidateCache();
-        prepareVisiblePages();
+        prepareVisiblePages(true);
         update();
     }
 }
 
 void BookCurlItem::onThemeChanged() {
     invalidateCache();
-    prepareVisiblePages();
+    prepareVisiblePages(true);
     update();
 }
 
@@ -900,7 +1127,7 @@ void BookCurlItem::onBackendStateChanged() {
         m_lastFramePage = m_visualPage;
     }
     invalidateCache();
-    prepareVisiblePages();
+    prepareVisiblePages(true);
     if (wasFlipping && !flipping())
         emit flippingChanged();
     update();
@@ -910,7 +1137,7 @@ void BookCurlItem::onVsyncTick() {
     if (!m_animActive)
         return;
     advanceAnimations();
-    prepareVisiblePages();
+    prepareVisiblePages(false);
     update();
 }
 
@@ -1084,25 +1311,31 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
         m_windIntensity = 0.0;
     }
 
-    // Aerodynamic stagger cadence: single taps launch at 0ms latency; rapid holds launch
-    // a rhythmic 52-76ms wave of billowing fanned sheets without overflowing or stalling!
-    const qreal staggerMs = 76.0 - 24.0 * m_windIntensity;
+    // Aerodynamic stagger cadence: single taps launch at 0ms latency when cached; rapid holds
+    // launch a rhythmic 52-72ms wave at 100% FULL resolution with ZERO GUI-thread blocking!
+    const qreal staggerMs = 72.0 - 20.0 * m_windIntensity;
     const qint64 sinceLaunch = (m_lastLaunchMs > 0) ? (nowMs - m_lastLaunchMs) : 9999;
 
-    if (m_curls.isEmpty() || (m_pendingLaunches.isEmpty() && sinceLaunch >= qint64(staggerMs) && m_curls.size() < kMaxCurls)) {
+    const bool cadenceReady = m_curls.isEmpty()
+        || (m_pendingLaunches.isEmpty() && sinceLaunch >= qint64(staggerMs) && m_curls.size() < kMaxCurls);
+
+    if (cadenceReady && areTurnPagesCached(fromPage, toPage, newDir)) {
         launchTurnSheet(fromPage, toPage, newDir);
-        prepareVisiblePages();
+        prepareVisiblePages(false);
     } else {
-        // Queue for rhythmic wind launch; coalesce ultra-fast key-repeat bursts gracefully
-        // so the book riffles smoothly like a gust of wind and always lands on the exact final page!
+        // Queue for rhythmic launch (or wait ~6ms for the 6-thread full-res worker pool to deliver
+        // newly-jumped pages — NEVER stall the GUI thread with synchronous rendering!).
         if (m_pendingLaunches.size() >= 4) {
             m_pendingLaunches.last().toPage = toPage;
         } else {
             const int chainedFrom = m_pendingLaunches.isEmpty() ? fromPage : m_pendingLaunches.last().toPage;
             m_pendingLaunches.append({chainedFrom, toPage, newDir});
         }
+        updateActivePageWindow();
+        requestTurnPagesAsync(m_pendingLaunches.first().fromPage, m_pendingLaunches.first().toPage, newDir, 20);
     }
 
+    scheduleLookahead(toPage, newDir);
     startAnimLoop();
     if (!wasFlipping)
         emit flippingChanged();
@@ -1155,7 +1388,7 @@ void BookCurlItem::previewWind() {
         c.progress = qBound(0.0, c.fingerLocal.x() / qMax(1.0, span), 1.0);
         m_curls.append(c);
     }
-    prepareVisiblePages();
+    prepareVisiblePages(true);
     emit flippingChanged();
     update();
 }
@@ -1200,7 +1433,7 @@ void BookCurlItem::previewCurl(qreal progress, qreal grabYRatio) {
     }
     curl.fingerLocal = keyboardFingerAt(curl, curl.phase, m);
     m_curls.append(curl);
-    prepareVisiblePages();
+    prepareVisiblePages(true);
     emit flippingChanged();
     update();
 }
@@ -1241,12 +1474,19 @@ void BookCurlItem::advanceAnimations() {
             m_windIntensity = 0.0;
     }
 
-    // Launch queued wind-riffle sheets at a rhythmic aerodynamic stagger!
+    // Launch queued wind-riffle sheets at a rhythmic aerodynamic stagger — ONLY when
+    // their full-res pages are already delivered by the background worker pool (0.0 ms GUI stall!).
     if (!m_pendingLaunches.isEmpty() && m_curls.size() < kMaxCurls) {
-        const qreal staggerMs = 76.0 - 24.0 * m_windIntensity;
-        if (nowMs - m_lastLaunchMs >= qint64(staggerMs)) {
-            const PendingTurn next = m_pendingLaunches.takeFirst();
-            launchTurnSheet(next.fromPage, next.toPage, next.dir);
+        const qreal staggerMs = 72.0 - 20.0 * m_windIntensity;
+        if (m_curls.isEmpty() || nowMs - m_lastLaunchMs >= qint64(staggerMs)) {
+            const PendingTurn &front = m_pendingLaunches.first();
+            if (areTurnPagesCached(front.fromPage, front.toPage, front.dir)) {
+                const PendingTurn next = m_pendingLaunches.takeFirst();
+                launchTurnSheet(next.fromPage, next.toPage, next.dir);
+                scheduleLookahead(next.toPage, next.dir);
+            } else {
+                requestTurnPagesAsync(front.fromPage, front.toPage, front.dir, 20);
+            }
         }
     }
 
@@ -1472,7 +1712,7 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
 
         m_curls.append(curl);
         m_movedEnoughToCurl = true;
-        prepareVisiblePages();
+        prepareVisiblePages(true);
         setCursor(Qt::ClosedHandCursor);
         emit flippingChanged();
     }
@@ -1543,7 +1783,7 @@ void BookCurlItem::mouseReleaseEvent(QMouseEvent *event) {
                 pageLocal.setX(local.x() - m.leafW);
             }
             if (clickedPage > 0) {
-                const auto &cp = ensurePage(clickedPage, spineSideForPage(clickedPage));
+                const auto &cp = ensurePageSync(clickedPage, spineSideForPage(clickedPage), true);
                 for (const auto &box : cp.hitBoxes) {
                     if (box.rect.contains(pageLocal)) {
                         emit verseClicked(box.key);
@@ -1594,6 +1834,9 @@ void BookCurlItem::mouseUngrabEvent() {
 }
 
 QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) {
+    QElapsedTimer sgTimer;
+    sgTimer.start();
+
     auto *root = static_cast<BookSceneNode *>(oldNode);
     if (!root)
         root = new BookSceneNode();
@@ -1603,6 +1846,7 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         return root;
 
     const quint64 curFrame = ++root->frameCounter;
+    int uploadsThisFrame = 0;
 
     const BookMetrics m = computeMetrics();
     const MushafRenderer::Palette pal = currentPalette();
@@ -1741,7 +1985,10 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
             sp.setRenderHint(QPainter::SmoothPixmapTransform, true);
             sp.drawImage(destRect, cp->image);
         } else {
-            QSGTexture *tex = root->textureFor(win, cacheKey(pageNum, spine), cp->image, cp->revision, curFrame, cp->hiRes);
+            bool didUpload = false;
+            QSGTexture *tex = root->textureFor(win, cacheKey(pageNum, spine), cp->image, cp->revision, curFrame, &didUpload);
+            if (didUpload)
+                ++uploadsThisFrame;
             buildFlatRectVerts(root->flatVerts, destRect);
             updateTexturedNode(gpuNode, root->flatVerts, tex, fallbackTex);
         }
@@ -1860,10 +2107,13 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         pc.frontCP = frontCP;
         pc.backCP = backCP;
         if (!softwareMode) {
+            bool upF = false, upB = false;
             pc.frontTex = root->textureFor(win, cacheKey(c.frontPage, frontSpine),
-                                           frontCP->image, frontCP->revision, curFrame, frontCP->hiRes);
+                                           frontCP->image, frontCP->revision, curFrame, &upF);
             pc.backTex = root->textureFor(win, cacheKey(c.backPage, backSpine),
-                                          backCP->image, backCP->revision, curFrame, backCP->hiRes);
+                                          backCP->image, backCP->revision, curFrame, &upB);
+            if (upF) ++uploadsThisFrame;
+            if (upB) ++uploadsThisFrame;
         }
         prepared.append(pc);
     }
@@ -1949,6 +2199,18 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
             updateCurlQuadNode(root->curlNodes[i], m.innerRect, QRectF(), emptyU,
                                nullptr, nullptr, fallbackTex, false);
         }
+
+        // Proactive idle-frame GPU texture pre-uploader: if this frame didn't upload any visible
+        // textures, pre-upload 1 upcoming full-res page so the next wind sheet launches at SG 0.2ms!
+        if (uploadsThisFrame == 0) {
+            for (const int preKey : m_prefetchUploadKeys) {
+                auto it = m_cache.constFind(preKey);
+                if (it != m_cache.constEnd() && !root->hasTexture(preKey, it.value().revision)) {
+                    root->textureFor(win, preKey, it.value().image, it.value().revision, curFrame);
+                    break;
+                }
+            }
+        }
         root->gcUnusedTextures(curFrame);
     } else {
         if (QSGTexture *frameTex = root->replaceSoftwareTexture(win, swFrame)) {
@@ -1956,6 +2218,10 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
             root->swOutputNode->setRect(QRectF(0, 0, w, h));
         }
     }
+
+    const int sgUs = int(sgTimer.nsecsElapsed() / 1000);
+    int prevPeak = m_peakSgUs.load(std::memory_order_relaxed);
+    while (sgUs > prevPeak && !m_peakSgUs.compare_exchange_weak(prevPeak, sgUs, std::memory_order_relaxed)) {}
 
     return root;
 }

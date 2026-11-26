@@ -280,6 +280,7 @@ ApplicationWindow {
                     color: "#c8d0dc"
                     text: (mushafBook.frameMs > 0 ? (mushafBook.frameMs.toFixed(1) + "ms") : "—")
                           + " · CPU " + mushafBook.renderMs.toFixed(1) + "ms"
+                          + " · SG " + mushafBook.sgMs.toFixed(1) + "ms"
                           + (mushafBook.activeSheets > 0 ? (" · " + mushafBook.activeSheets + "p") : "")
                           + " · " + mushafBook.graphicsApi
                 }
