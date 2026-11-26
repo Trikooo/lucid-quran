@@ -13,7 +13,8 @@ namespace {
 
 bool isCombining(ushort u) {
     return (u >= 0x0610 && u <= 0x061A) || (u >= 0x064B && u <= 0x065F)
-        || u == 0x0670 || (u >= 0x06D6 && u <= 0x06ED);
+        || u == 0x0670 || (u >= 0x06D6 && u <= 0x06ED)
+        || (u >= 0x08F0 && u <= 0x08F3);
 }
 
 bool isWaqfMark(ushort u) {
@@ -121,8 +122,9 @@ bool needsExtraWaqfLift(const QString &word) {
     for (int i = word.size() - 1; i >= 0; --i) {
         const ushort u = word[i].unicode();
         if (isCombining(u)) {
-            // Shadda, tanween damma/fatha, madda, superscript alif stack tall above the glyph.
-            if (u == 0x0651 || u == 0x064B || u == 0x064C || u == 0x0653 || u == 0x0670 || u == 0x065E)
+            // Shadda, tanween damma/fatha (including open idgham/ikhfa forms), madda, superscript alif stack tall.
+            if (u == 0x0651 || u == 0x064B || u == 0x064C || u == 0x08F0 || u == 0x08F1
+                || u == 0x0653 || u == 0x0670 || u == 0x065E)
                 hasUpperStacked = true;
             ++trailingMarks;
             continue;
