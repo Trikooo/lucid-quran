@@ -380,9 +380,16 @@ void QuranTests::qmlKeyboardFlipping()
     }
     QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
 
-    // Single-page toggle (V) and paper palette cycle (T).
+    // Single-page toggle (V), rapid single-page wind gust, and paper palette cycle (T).
     QTest::keyClick(window, Qt::Key_V);
     QTRY_VERIFY(backend.singlePage());
+    const int beforeSingleWind = backend.page();
+    for (int i = 0; i < 10; ++i) {
+        QTest::keyClick(window, Qt::Key_Right);
+        QTest::qWait(20);
+    }
+    QVERIFY(backend.page() > beforeSingleWind);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
     QTest::keyClick(window, Qt::Key_T);
     QTRY_COMPARE(theme.paperMode(), int(Theme::Night));
 }

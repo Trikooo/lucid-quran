@@ -40,9 +40,10 @@ public:
     QString fontFamily() const { return m_fontFamily; }
     void setFontFamily(const QString &family);
 
-    bool flipping() const { return !m_curls.isEmpty() || m_dragging; }
+    bool flipping() const { return !m_curls.isEmpty() || !m_pendingLaunches.isEmpty() || m_dragging; }
 
     Q_INVOKABLE void previewCurl(qreal progress, qreal grabYRatio = 0.78);
+    Q_INVOKABLE void previewWind();
 
 signals:
     void backendChanged();
@@ -73,6 +74,13 @@ private:
         QVector<MushafRenderer::HitBox> hitBoxes;
         quint64 revision = 0;
         quint64 lastUsed = 0;
+        bool hiRes = true;
+    };
+
+    struct PendingTurn {
+        int fromPage = 0;
+        int toPage = 0;
+        int dir = 1;
     };
 
     struct ActiveCurl {
@@ -101,11 +109,13 @@ private:
         bool commitOnFinish = true;
         bool backendCommitted = false;
 
-        // Continuous zero-teleport phase animation for keyboard flips!
+        // Continuous zero-teleport phase + aerodynamic wind billow properties!
         qreal phase = 0.0;        // [0..1] monotonic progression
         qreal speed = 2.6;        // current phase/sec velocity
         qreal targetSpeed = 3.25; // desired phase/sec velocity (ramps smoothly on rapid flips!)
         qreal progress = 0.0;     // visual progress [0..1] for cylinder bell envelope
+        qreal windStrength = 0.0; // [0..1] wind gust strength when launched (billow & corner fan)
+        qreal flutterPhase = 0.0; // per-sheet organic phase offset for aerodynamic flutter
     };
 
     struct BookMetrics {
@@ -121,10 +131,11 @@ private:
     BookMetrics computeMetrics() const;
     MushafRenderer::Palette currentPalette() const;
     QString spineSideForPage(int pageNum) const;
-    const CachedPage &ensurePage(int pageNum, const QString &spineSide);
+    const CachedPage &ensurePage(int pageNum, const QString &spineSide, bool fastMotion = false);
     void invalidateCache();
     void trimCache();
     void prepareVisiblePages();
+    void launchTurnSheet(int fromPage, int toPage, int dir);
     void startAnimLoop();
     void stopAnimLoop();
     void advanceAnimations();
@@ -137,10 +148,18 @@ private:
     QString m_fontFamily = QStringLiteral("DigitalKhatt New Madina");
 
     int m_displayPage = 1;
+    qreal m_visualPage = 1.0;     // smoothly animated page position for dynamic outer stacked edges
+    qreal m_lastFramePage = 1.0;
     bool m_ignoreNextTurnSignal = false;
     bool m_previewFrozen = false;
 
     QVector<ActiveCurl> m_curls;
+    QVector<PendingTurn> m_pendingLaunches;
+    qreal m_windIntensity = 0.0;  // [0..1] rises smoothly during rapid key-press / key-hold, fades like wind!
+    qint64 m_lastTurnReqMs = 0;
+    qint64 m_lastLaunchMs = 0;
+    int m_windSeq = 0;
+
     bool m_dragging = false;
     QPointF m_pressPos;
     QPointF m_lastMovePos;

@@ -61,6 +61,10 @@ ApplicationWindow {
         mushafBook.previewCurl(t, 0.78)
     }
 
+    function previewWind() {
+        mushafBook.previewWind()
+    }
+
     function closeAllOverlays() {
         if (commandPalette.open) commandPalette.close()
         if (surahDrawer.open) surahDrawer.close()

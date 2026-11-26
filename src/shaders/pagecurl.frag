@@ -47,7 +47,10 @@ void main() {
     float opac   = ubuf.uParams.w;
 
     vec3 shCol   = ubuf.uShadowCol.rgb;
+    float passMode = ubuf.uShadowCol.a; // 0 = full single-pass, 1 = fronts+underShadow, 2 = backs+flapShadow
     vec3 hiCol   = ubuf.uHiCol.rgb;
+    bool drawFronts = (passMode < 1.5);
+    bool drawBacks  = (passMode < 0.5 || passMode > 1.5);
 
     vec2 P = vBookPos;
     float d = dot(P - M, N);
@@ -60,9 +63,7 @@ void main() {
     vec4 outCol = vec4(0.0);
 
     // -------------------- LAYER 1: UNDER-ROLL CAST SHADOW (d < -R) --------------------
-    // Two-lobe physical area-light kernel (tight contact umbra + wide diffuse Gaussian penumbra),
-    // smoothly rounded around the leaf corners using exact silhouette SDF!
-    if (d < -R * 0.4) {
+    if (drawFronts && d < -R * 0.4) {
         float distOut = max(0.0, -d - R);
         vec2 qSil = P - N * (d + R * HALF_PI);
         float sdSil = sdLeaf(qSil, leafX0, leafW, leafH);
@@ -77,7 +78,7 @@ void main() {
     }
 
     // -------------------- LAYER 2: FRONT TURNING SHEET (flat + lower cylinder) --------------------
-    if (d >= -R - 1.0) {
+    if (drawFronts && d >= -R - 1.0) {
         vec2 qFront;
         float frontAO = 0.0;
         float cylCov = 1.0;
@@ -105,9 +106,7 @@ void main() {
     }
 
     // -------------------- LAYER 3: ANALYTIC SDF FLAP CAST SHADOW (d >= -R) --------------------
-    // Continuous distance-hardening penumbra cast by the elevated curled flap onto
-    // the front leaf & opposite page beneath — ZERO polygons, ZERO jaggies!
-    {
+    if (drawBacks) {
         // Estimate elevation of the curling sheet above P for light-ray projection.
         float zEst;
         if (d <= 0.0) {
@@ -147,7 +146,7 @@ void main() {
     }
 
     // -------------------- LAYER 4: CURLED BACK SHEET (upper cylinder + flipped flap) --------------------
-    if (d >= -R - 1.0) {
+    if (drawBacks && d >= -R - 1.0) {
         vec2 qBack;
         float nN = 0.0;
         float nZ = 1.0;

@@ -21,7 +21,8 @@
 namespace {
 
 constexpr qreal kPi = 3.14159265358979323846;
-constexpr int kMaxCurls = 3;
+constexpr int kMaxCurls = 6;
+constexpr int kMaxCurlNodes = kMaxCurls * 2; // 2-pass physical 3D ordering for multi-sheet wind gusts!
 
 inline int cacheKey(int pageNum, const QString &spineSide) {
     const int tag = (spineSide == "left") ? 1 : (spineSide == "right" ? 2 : 0);
@@ -336,8 +337,8 @@ public:
         spineNode = createPersistentColoredNode(QSGGeometry::StaticPattern);
         appendChildNode(spineNode);
 
-        // One single 2-triangle GPU fragment-shader quad per active curl!
-        for (int i = 0; i < kMaxCurls; ++i) {
+        // One single 2-triangle GPU fragment-shader quad per curl pass (up to 6 simultaneous 2-pass wind sheets!).
+        for (int i = 0; i < kMaxCurlNodes; ++i) {
             curlNodes[i] = createPersistentCurlNode(fallback);
             appendChildNode(curlNodes[i]);
         }
@@ -354,7 +355,7 @@ public:
             delete c;
         }
         frameNode = spineNode = baseLeftNode = baseRightNode = nullptr;
-        for (int i = 0; i < kMaxCurls; ++i)
+        for (int i = 0; i < kMaxCurlNodes; ++i)
             curlNodes[i] = nullptr;
         swOutputNode = new QSGSimpleTextureNode();
         swOutputNode->setFiltering(QSGTexture::Linear);
@@ -402,9 +403,9 @@ public:
                 retiredTextures.removeAt(i);
             }
         }
-        if (textures.size() <= 48)
+        if (textures.size() <= 72)
             return;
-        for (auto it = textures.begin(); it != textures.end() && textures.size() > 38; ) {
+        for (auto it = textures.begin(); it != textures.end() && textures.size() > 56; ) {
             if (curFrame > it.value().lastFrame + 2) {
                 delete it.value().texture;
                 it = textures.erase(it);
@@ -427,7 +428,7 @@ public:
     QSGGeometryNode *baseLeftNode = nullptr;
     QSGGeometryNode *baseRightNode = nullptr;
     QSGGeometryNode *spineNode = nullptr;
-    QSGGeometryNode *curlNodes[kMaxCurls] = {};
+    QSGGeometryNode *curlNodes[kMaxCurlNodes] = {};
     QSGSimpleTextureNode *swOutputNode = nullptr;
 
     QVector<QSGGeometry::ColoredPoint2D> frameVerts;
@@ -515,6 +516,8 @@ void BookCurlItem::setBackendObject(QObject *obj) {
     m_backend = b;
     if (m_backend) {
         m_displayPage = m_backend->page();
+        m_visualPage = qreal(m_displayPage);
+        m_lastFramePage = m_visualPage;
         connect(m_backend, &Backend::turned, this, &BookCurlItem::onTurned);
         connect(m_backend, &Backend::viewModeChanged, this, &BookCurlItem::onBackendStateChanged);
         connect(m_backend, &Backend::selectionChanged, this, &BookCurlItem::onBackendStateChanged);
@@ -563,14 +566,14 @@ BookCurlItem::BookMetrics BookCurlItem::computeMetrics() const {
         return m;
 
     const bool single = m_backend && m_backend->singlePage();
-    const qreal progress = m_backend ? qBound(0.0, qreal(m_displayPage - 1) / 603.0, 1.0) : 0.0;
+    const qreal progress = m_backend ? qBound(0.0, (m_visualPage - 1.0) / 603.0, 1.0) : 0.0;
 
     m.coverRimX = 6.0;
     m.coverRimY = 5.0;
 
     if (single) {
         m.leftStackW = 5.0 + 11.0 * (1.0 - progress);
-        m.rightStackW = 4.0;
+        m.rightStackW = 4.0 + 11.0 * progress;
     } else {
         m.leftStackW = 5.0 + 15.0 * (1.0 - progress);
         m.rightStackW = 5.0 + 15.0 * progress;
@@ -615,7 +618,7 @@ void BookCurlItem::invalidateCache() {
 }
 
 void BookCurlItem::trimCache() {
-    while (m_cache.size() > 48) {
+    while (m_cache.size() > 64) {
         int oldestKey = -1;
         quint64 oldestTick = UINT64_MAX;
         for (auto it = m_cache.constBegin(); it != m_cache.constEnd(); ++it) {
@@ -630,36 +633,42 @@ void BookCurlItem::trimCache() {
     }
 }
 
-const BookCurlItem::CachedPage &BookCurlItem::ensurePage(int pageNum, const QString &spineSide) {
+const BookCurlItem::CachedPage &BookCurlItem::ensurePage(int pageNum, const QString &spineSide, bool fastMotion) {
     const BookMetrics m = computeMetrics();
     const QSize logicalSize(qMax(16, qRound(m.leafW)), qMax(16, qRound(m.leafH)));
     const qreal winDpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
-    const qreal dpr = qBound(1.5, winDpr, 2.5);
+    const qreal hiDpr = qBound(1.5, winDpr, 2.5);
 
-    if (logicalSize != m_cachedLeafSize || qAbs(dpr - m_cachedDpr) > 0.01) {
+    if (logicalSize != m_cachedLeafSize || qAbs(hiDpr - m_cachedDpr) > 0.01) {
         m_cache.clear();
         m_cachedLeafSize = logicalSize;
-        m_cachedDpr = dpr;
+        m_cachedDpr = hiDpr;
     }
 
     const int key = cacheKey(pageNum, spineSide);
     auto it = m_cache.find(key);
     if (it != m_cache.end()) {
-        it.value().lastUsed = ++m_cacheTick;
-        return it.value();
+        // If resting (fastMotion == false) and we only had a fast-tier wind-gust render,
+        // upgrade seamlessly to full crisp HiDPI supersampled calligraphy!
+        if (fastMotion || it.value().hiRes) {
+            it.value().lastUsed = ++m_cacheTick;
+            return it.value();
+        }
     }
 
+    const qreal renderDpr = fastMotion ? 1.0 : hiDpr;
     CachedPage entry;
     const QVariantMap data = (m_backend && pageNum >= 1 && pageNum <= m_backend->totalPages())
         ? m_backend->pageData(pageNum)
         : QVariantMap();
     entry.image = MushafRenderer::renderPage(
-        data, logicalSize, dpr, m_fontFamily, spineSide, currentPalette(),
+        data, logicalSize, renderDpr, m_fontFamily, spineSide, currentPalette(),
         m_backend ? m_backend->selectedKey() : QString(),
         m_backend ? m_backend->bookmarkKeys() : QStringList(),
         &entry.hitBoxes);
     entry.revision = ++m_revisionCounter;
     entry.lastUsed = ++m_cacheTick;
+    entry.hiRes = !fastMotion;
     auto inserted = m_cache.insert(key, std::move(entry));
     trimCache();
     return inserted.value();
@@ -671,33 +680,36 @@ void BookCurlItem::prepareVisiblePages() {
     const bool single = m_backend->singlePage();
     if (m_curls.isEmpty()) {
         if (single) {
-            ensurePage(m_displayPage, QStringLiteral("right"));
+            ensurePage(m_displayPage, QStringLiteral("right"), false);
         } else {
             const int s = m_backend->spreadStartFor(m_displayPage);
             const int leftP = (s + 1 <= m_backend->totalPages()) ? s + 1 : 0;
-            ensurePage(leftP, QStringLiteral("right"));
-            ensurePage(s, QStringLiteral("left"));
+            ensurePage(leftP, QStringLiteral("right"), false);
+            ensurePage(s, QStringLiteral("left"), false);
         }
         return;
     }
 
+    // Use ultra-fast 1x DPR rendering only for newly-rendered airborne sheets mid-gust
+    // so holding an arrow key stays locked at 120 FPS with zero frame drops!
+    const bool fastGust = (m_windIntensity > 0.25) || (m_curls.size() >= 2);
     const ActiveCurl &bottom = m_curls.first();
     const ActiveCurl &top = m_curls.last();
     if (single) {
-        ensurePage(top.underPage, QStringLiteral("right"));
+        ensurePage(top.underPage, QStringLiteral("right"), fastGust);
     } else {
         const int baseLeftPage = (top.dir > 0) ? top.underPage : bottom.oppositePage;
         const int baseRightPage = (top.dir > 0) ? bottom.oppositePage : top.underPage;
-        ensurePage(baseLeftPage, QStringLiteral("right"));
-        ensurePage(baseRightPage, QStringLiteral("left"));
+        ensurePage(baseLeftPage, QStringLiteral("right"), fastGust);
+        ensurePage(baseRightPage, QStringLiteral("left"), fastGust);
     }
     for (const ActiveCurl &c : m_curls) {
         const QString frontSpine = c.single ? QStringLiteral("right")
             : (c.dir > 0 ? QStringLiteral("right") : QStringLiteral("left"));
         const QString backSpine = c.single ? QStringLiteral("right")
             : (c.dir > 0 ? QStringLiteral("left") : QStringLiteral("right"));
-        ensurePage(c.frontPage, frontSpine);
-        ensurePage(c.backPage, backSpine);
+        ensurePage(c.frontPage, frontSpine, fastGust);
+        ensurePage(c.backPage, backSpine, fastGust);
     }
 }
 
@@ -724,7 +736,8 @@ void BookCurlItem::prewarmAdjacent() {
         for (int p : candidates) {
             if (p >= 1 && p <= m_backend->totalPages()) {
                 const QString sp = spineSideForPage(p);
-                if (!m_cache.contains(cacheKey(p, sp)))
+                const auto it = m_cache.constFind(cacheKey(p, sp));
+                if (it == m_cache.constEnd() || !it.value().hiRes)
                     m_prewarmQueue.append(p);
             }
         }
@@ -754,10 +767,22 @@ void BookCurlItem::onThemeChanged() {
 }
 
 void BookCurlItem::onBackendStateChanged() {
-    if (m_backend)
+    const bool wasFlipping = flipping();
+    if (!m_curls.isEmpty() || !m_pendingLaunches.isEmpty()) {
+        stopAnimLoop();
+        m_curls.clear();
+        m_pendingLaunches.clear();
+        m_windIntensity = 0.0;
+    }
+    if (m_backend) {
         m_displayPage = m_backend->page();
+        m_visualPage = qreal(m_displayPage);
+        m_lastFramePage = m_visualPage;
+    }
     invalidateCache();
     prepareVisiblePages();
+    if (wasFlipping && !flipping())
+        emit flippingChanged();
     update();
 }
 
@@ -804,51 +829,45 @@ QPointF BookCurlItem::constrainFinger(const QPointF &grab, const QPointF &raw,
 }
 
 QPointF BookCurlItem::keyboardFingerAt(const ActiveCurl &c, qreal phase, const BookMetrics &m) const {
-    // Silky C2 Apple Books arc: smooth lift-off, crisp mid-spine sweep, feather-soft landing.
+    // Silky C2 Apple Books arc with realistic aerodynamic wind billow & second-harmonic flutter!
     const qreal u = qBound(0.0, phase, 1.0);
-    // Quintic-blended ease-out-dominant S-curve (zero jerk at start & finish, responsive mid-sweep!)
     const qreal sCurve = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
     const qreal easeOut = 1.0 - std::pow(1.0 - u, 2.3);
     const qreal e = 0.42 * sCurve + 0.58 * easeOut;
 
-    const qreal arcLift = std::sin(e * kPi) * m.leafH * 0.115;
+    // Wind gusts lift pages slightly loftier with an organic paper-flutter wave along the flight!
+    const qreal mainBillow = std::sin(e * kPi) * m.leafH * (0.115 + 0.088 * c.windStrength);
+    const qreal flutterWave = std::sin(e * 2.0 * kPi + c.flutterPhase)
+        * std::sin(e * kPi) * m.leafH * (0.024 * c.windStrength);
+    const qreal arcLift = mainBillow + flutterWave;
+
     QPointF raw(c.startFinger.x() + (c.targetFinger.x() - c.startFinger.x()) * e,
                 c.startFinger.y() + (c.targetFinger.y() - c.startFinger.y()) * e - arcLift);
     return constrainFinger(c.grabLocal, raw, c.dir, m);
 }
 
-void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
-    if (m_ignoreNextTurnSignal) {
-        m_ignoreNextTurnSignal = false;
-        return;
-    }
-    if (!m_backend || m_previewFrozen)
-        return;
-
+void BookCurlItem::launchTurnSheet(int fromPage, int toPage, int newDir) {
     const BookMetrics m = computeMetrics();
     const bool single = m_backend->singlePage();
-    const bool wasFlipping = flipping();
-    const int newDir = direction >= 0 ? 1 : -1;
 
-    // Cleanly settle opposite-direction curls on rapid direction reversals so sheets never collide.
-    if (!m_curls.isEmpty() && m_curls.first().dir != newDir) {
-        while (!m_curls.isEmpty()) {
-            finalizeCurl(m_curls.first());
-            m_curls.removeFirst();
-        }
-    }
-
-    // ZERO-TELEPORT continuous velocity ramp: NEVER mutate durationMs retroactively!
-    // Instead smoothly raise targetSpeed on existing sheets so they glide gracefully faster
-    // out of the way while the new sheet peels right behind them!
+    // Gently accelerate existing airborne sheets in a gust — zero position teleport!
     for (int i = 0; i < m_curls.size(); ++i) {
         ActiveCurl &ex = m_curls[i];
-        ex.targetSpeed = qMax(ex.targetSpeed, (i == 0 && m_curls.size() >= 2) ? 6.2 : 5.0);
+        const qreal windBoost = 3.5 + 1.85 * m_windIntensity + (i == 0 && m_curls.size() >= 4 ? 0.8 : 0.0);
+        ex.targetSpeed = qMax(ex.targetSpeed, windBoost);
     }
     while (m_curls.size() >= kMaxCurls) {
         finalizeCurl(m_curls.first());
         m_curls.removeFirst();
     }
+
+    // Organic wind-fanned corner variation so simultaneous airborne sheets fan out
+    // like real pages fluttering in a breeze instead of overlapping identically!
+    const qreal wind = m_windIntensity;
+    const int seq = ++m_windSeq;
+    const qreal fanWave = std::sin(qreal(seq) * 2.18);
+    const qreal grabYRatio = qBound(0.56, 0.76 + fanWave * 0.14 * wind, 0.89);
+    const qreal gy = m.leafH * grabYRatio;
 
     ActiveCurl curl;
     curl.dir = newDir;
@@ -858,19 +877,20 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
     curl.commitOnFinish = true;
     curl.backendCommitted = true;
     curl.phase = 0.0;
-    // Crisp ~305ms single flip; brisk cascading ~215ms on rapid multi-sheet turns!
-    const bool rapid = !m_curls.isEmpty();
-    curl.speed = rapid ? 3.4 : 2.5;
-    curl.targetSpeed = rapid ? 4.6 : 3.35;
+    curl.windStrength = wind;
+    curl.flutterPhase = std::fmod(qreal(seq) * 1.6180339 * kPi, 2.0 * kPi);
+    // Crisp ~305ms calm single turn; buoyant billowing ~225ms wave at full wind!
+    curl.speed = 2.55 + 1.15 * wind;
+    curl.targetSpeed = 3.35 + 1.45 * wind;
 
     if (single) {
         curl.frontPage = (curl.dir > 0) ? fromPage : toPage;
         curl.backPage = (curl.dir > 0) ? toPage : fromPage;
         curl.underPage = (curl.dir > 0) ? toPage : fromPage;
         curl.oppositePage = 0;
-        curl.grabLocal = QPointF(0.0, m.leafH * 0.78);
-        curl.startFinger = (curl.dir > 0) ? QPointF(4.0, m.leafH * 0.78) : QPointF(m.leafW * 1.92, m.leafH * 0.76);
-        curl.targetFinger = (curl.dir > 0) ? QPointF(m.leafW * 1.96, m.leafH * 0.78) : QPointF(2.0, m.leafH * 0.78);
+        curl.grabLocal = QPointF(0.0, gy);
+        curl.startFinger = (curl.dir > 0) ? QPointF(4.0, gy) : QPointF(m.leafW * 1.92, gy);
+        curl.targetFinger = (curl.dir > 0) ? QPointF(m.leafW * 1.96, gy) : QPointF(2.0, gy);
         curl.fingerLocal = curl.startFinger;
     } else {
         const int oldStart = m_backend->spreadStartFor(fromPage);
@@ -892,26 +912,132 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
             curl.backPage = newRight;
             curl.underPage = newLeft;
             curl.oppositePage = oldRight;
-            curl.grabLocal = QPointF(0.0, m.leafH * 0.78);
-            curl.startFinger = QPointF(4.0, m.leafH * 0.78);
-            curl.targetFinger = QPointF(m.leafW * 2.0, m.leafH * 0.78);
+            curl.grabLocal = QPointF(0.0, gy);
+            curl.startFinger = QPointF(4.0, gy);
+            curl.targetFinger = QPointF(m.leafW * 2.0, gy);
         } else {
             curl.frontPage = oldRight;
             curl.backPage = newLeft;
             curl.underPage = newRight;
             curl.oppositePage = oldLeft;
-            curl.grabLocal = QPointF(m.leafW * 2.0, m.leafH * 0.78);
-            curl.startFinger = QPointF(m.leafW * 2.0 - 4.0, m.leafH * 0.78);
-            curl.targetFinger = QPointF(0.0, m.leafH * 0.78);
+            curl.grabLocal = QPointF(m.leafW * 2.0, gy);
+            curl.startFinger = QPointF(m.leafW * 2.0 - 4.0, gy);
+            curl.targetFinger = QPointF(0.0, gy);
         }
         curl.fingerLocal = curl.startFinger;
     }
 
     m_curls.append(curl);
+    m_lastLaunchMs = m_frameClock.elapsed();
+}
+
+void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
+    if (m_ignoreNextTurnSignal) {
+        m_ignoreNextTurnSignal = false;
+        return;
+    }
+    if (!m_backend || m_previewFrozen)
+        return;
+
+    const bool wasFlipping = flipping();
+    const int newDir = direction >= 0 ? 1 : -1;
+    const qint64 nowMs = m_frameClock.elapsed();
+    const qint64 gapMs = (m_lastTurnReqMs > 0) ? (nowMs - m_lastTurnReqMs) : 9999;
+    m_lastTurnReqMs = nowMs;
+
+    // Cleanly settle opposite-direction curls & pending queue on direction reversals.
+    if ((!m_curls.isEmpty() && m_curls.first().dir != newDir)
+        || (!m_pendingLaunches.isEmpty() && m_pendingLaunches.first().dir != newDir)) {
+        m_pendingLaunches.clear();
+        m_windIntensity *= 0.35;
+        while (!m_curls.isEmpty()) {
+            finalizeCurl(m_curls.first());
+            m_curls.removeFirst();
+        }
+    }
+
+    // Build aerodynamic wind intensity smoothly on repeated taps or key-hold!
+    if (gapMs < 340) {
+        const qreal impulse = (gapMs < 100) ? 0.24 : 0.34;
+        m_windIntensity = qMin(1.0, m_windIntensity + impulse);
+    } else {
+        m_windIntensity = 0.0;
+    }
+
+    // Aerodynamic stagger cadence: single taps launch at 0ms latency; rapid holds launch
+    // a rhythmic 52-76ms wave of billowing fanned sheets without overflowing or stalling!
+    const qreal staggerMs = 76.0 - 24.0 * m_windIntensity;
+    const qint64 sinceLaunch = (m_lastLaunchMs > 0) ? (nowMs - m_lastLaunchMs) : 9999;
+
+    if (m_curls.isEmpty() || (m_pendingLaunches.isEmpty() && sinceLaunch >= qint64(staggerMs) && m_curls.size() < kMaxCurls)) {
+        launchTurnSheet(fromPage, toPage, newDir);
+    } else {
+        // Queue for rhythmic wind launch; coalesce ultra-fast key-repeat bursts gracefully
+        // so the book riffles smoothly like a gust of wind and always lands on the exact final page!
+        if (m_pendingLaunches.size() >= 4) {
+            m_pendingLaunches.last().toPage = toPage;
+        } else {
+            const int chainedFrom = m_pendingLaunches.isEmpty() ? fromPage : m_pendingLaunches.last().toPage;
+            m_pendingLaunches.append({chainedFrom, toPage, newDir});
+        }
+    }
+
     prepareVisiblePages();
     startAnimLoop();
     if (!wasFlipping)
         emit flippingChanged();
+}
+
+void BookCurlItem::previewWind() {
+    if (!m_backend)
+        return;
+    const BookMetrics m = computeMetrics();
+    const bool single = m_backend->singlePage();
+    stopAnimLoop();
+    m_curls.clear();
+    m_pendingLaunches.clear();
+    m_dragging = false;
+    m_previewFrozen = true;
+    m_windIntensity = 0.95;
+
+    const int s = single ? m_backend->page() : m_backend->spreadStartFor(m_backend->page());
+    // Five fanned, billowing translucent pages caught mid-gust across the open Mushaf!
+    const qreal phases[5] = { 0.84, 0.66, 0.48, 0.31, 0.15 };
+    const qreal grabYs[5] = { 0.72, 0.84, 0.64, 0.80, 0.68 };
+    for (int i = 0; i < 5; ++i) {
+        const int curS = qMin(m_backend->totalPages() - 1, s + i * (single ? 1 : 2));
+        const int nxtS = qMin(m_backend->totalPages() - 1, curS + (single ? 1 : 2));
+        ActiveCurl c;
+        c.dir = 1;
+        c.single = single;
+        c.windStrength = 0.92;
+        c.flutterPhase = i * 1.4;
+        c.phase = phases[i];
+        const qreal gy = grabYs[i] * m.leafH;
+        if (single) {
+            c.frontPage = curS;
+            c.backPage = nxtS;
+            c.underPage = nxtS;
+            c.grabLocal = QPointF(0.0, gy);
+            c.startFinger = QPointF(4.0, gy);
+            c.targetFinger = QPointF(m.leafW * 1.96, gy);
+        } else {
+            c.frontPage = curS + 1;
+            c.backPage = nxtS;
+            c.underPage = nxtS + 1;
+            c.oppositePage = curS;
+            c.grabLocal = QPointF(0.0, gy);
+            c.startFinger = QPointF(4.0, gy);
+            c.targetFinger = QPointF(m.leafW * 2.0, gy);
+        }
+        c.fingerLocal = keyboardFingerAt(c, c.phase, m);
+        const qreal span = single ? m.leafW : m.leafW * 2.0;
+        c.progress = qBound(0.0, c.fingerLocal.x() / qMax(1.0, span), 1.0);
+        m_curls.append(c);
+    }
+    prepareVisiblePages();
+    emit flippingChanged();
+    update();
 }
 
 void BookCurlItem::previewCurl(qreal progress, qreal grabYRatio) {
@@ -976,19 +1102,47 @@ void BookCurlItem::finalizeCurl(const ActiveCurl &c) {
 }
 
 void BookCurlItem::advanceAnimations() {
-    if (m_previewFrozen || m_curls.isEmpty()) {
+    if (m_previewFrozen || (m_curls.isEmpty() && m_pendingLaunches.isEmpty())) {
         stopAnimLoop();
         return;
     }
 
     const qint64 nowNs = m_frameClock.nsecsElapsed();
+    const qint64 nowMs = nowNs / 1000000;
     qreal dtSec = (m_lastTickNs > 0) ? qreal(nowNs - m_lastTickNs) / 1e9 : (1.0 / 120.0);
     dtSec = qBound(0.001, dtSec, 0.033);
     m_lastTickNs = nowNs;
 
+    // Wind gust naturally dies down the instant you lift your finger off the arrow key,
+    // letting the final airborne pages float softly down into rest!
+    if (nowMs - m_lastTurnReqMs > 170) {
+        m_windIntensity *= std::exp(-dtSec * 2.8);
+        if (m_windIntensity < 0.01)
+            m_windIntensity = 0.0;
+    }
+
+    // Launch queued wind-riffle sheets at a rhythmic aerodynamic stagger!
+    if (!m_pendingLaunches.isEmpty() && m_curls.size() < kMaxCurls) {
+        const qreal staggerMs = 76.0 - 24.0 * m_windIntensity;
+        if (nowMs - m_lastLaunchMs >= qint64(staggerMs)) {
+            const PendingTurn next = m_pendingLaunches.takeFirst();
+            launchTurnSheet(next.fromPage, next.toPage, next.dir);
+        }
+    }
+
+    // Smoothly animate outer stacked page-block thickness as wind blows pages across!
+    if (m_backend) {
+        const qreal targetVisual = qreal(m_backend->page());
+        m_visualPage += (targetVisual - m_visualPage) * (1.0 - std::exp(-dtSec * 8.5));
+        if (std::abs(m_visualPage - m_lastFramePage) > 0.35) {
+            m_lastFramePage = m_visualPage;
+            m_frameDirty = true;
+        }
+    }
+
     const BookMetrics m = computeMetrics();
     const qreal span = (m_backend && m_backend->singlePage()) ? m.leafW : m.leafW * 2.0;
-    bool anyAnimating = false;
+    bool anyAnimating = !m_pendingLaunches.isEmpty();
 
     for (int i = 0; i < m_curls.size(); ) {
         ActiveCurl &c = m_curls[i];
@@ -1010,13 +1164,11 @@ void BookCurlItem::advanceAnimations() {
             c.phase = qBound(0.0, c.springTarget + nextDisp, 1.0);
             c.phaseVel = nextVel;
 
-            // Vertical peel always decays smoothly back to 0 as the sheet flattens or turns!
             const qreal vDisp = c.verticalPeel;
             c.verticalPeel = qMax(0.0, (vDisp + (c.verticalPeelVel + vDisp * omega) * dtSec) * decay);
             c.verticalPeelVel = (c.verticalPeelVel - (c.verticalPeelVel + vDisp * omega) * (omega * dtSec)) * decay;
             c.dragLiftY *= std::exp(-dtSec * 8.5);
 
-            // Reconstruct physical 2D corner position smoothly from (phase, verticalPeel, dragLiftY).
             const qreal vPx = c.verticalPeel * m.leafH * 0.52;
             const qreal effHoriz = qMax(c.phase * span, vPx * 0.44);
             const qreal fx = (c.dir > 0) ? effHoriz : (span - effHoriz);
@@ -1035,8 +1187,12 @@ void BookCurlItem::advanceAnimations() {
                 finished = true;
             }
         } else {
-            // Smooth continuous velocity ramp (zero teleport when rapid flips stack!).
-            c.speed += (c.targetSpeed - c.speed) * (1.0 - std::exp(-dtSec * 14.0));
+            // As the wind dies down after releasing the arrow key, gracefully soften
+            // targetSpeed on trailing sheets so they settle like real paper!
+            if (m_windIntensity < 0.15 && m_pendingLaunches.isEmpty() && c.targetSpeed > 3.1)
+                c.targetSpeed = qMax(2.9, c.targetSpeed - dtSec * 3.2);
+
+            c.speed += (c.targetSpeed - c.speed) * (1.0 - std::exp(-dtSec * 12.0));
             c.phase = qMin(1.0, c.phase + c.speed * dtSec);
             c.fingerLocal = keyboardFingerAt(c, c.phase, m);
             c.progress = (c.dir > 0)
@@ -1056,10 +1212,16 @@ void BookCurlItem::advanceAnimations() {
         }
     }
 
-    if (!anyAnimating)
+    if (!anyAnimating) {
+        if (m_backend) {
+            m_visualPage = qreal(m_backend->page());
+            m_lastFramePage = m_visualPage;
+            m_frameDirty = true;
+        }
         stopAnimLoop();
+    }
 
-    if (m_curls.isEmpty() && !m_dragging)
+    if (m_curls.isEmpty() && m_pendingLaunches.isEmpty() && !m_dragging)
         emit flippingChanged();
 }
 
@@ -1126,6 +1288,8 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
         }
 
         stopAnimLoop();
+        m_pendingLaunches.clear();
+        m_windIntensity = 0.0;
         while (!m_curls.isEmpty()) {
             finalizeCurl(m_curls.first());
             m_curls.removeFirst();
@@ -1495,8 +1659,18 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         rasterizeColoredTriangles(swFrame, dpr, root->spineVerts);
 
     // -------------------- 3. PER-PIXEL GPU FRAGMENT-SHADER CURL QUADS --------------------
-    int slotIdx = 0;
-    for (int ci = m_curls.size() - 1; ci >= 0 && slotIdx < kMaxCurls; --ci) {
+    // Precompute uniforms + texture refs for all active curls.
+    struct PreparedCurl {
+        CurlUniforms u;
+        const CachedPage *frontCP = nullptr;
+        const CachedPage *backCP = nullptr;
+        QSGTexture *frontTex = nullptr;
+        QSGTexture *backTex = nullptr;
+    };
+    QVector<PreparedCurl> prepared;
+    prepared.reserve(m_curls.size());
+
+    for (int ci = 0; ci < m_curls.size() && prepared.size() < kMaxCurls; ++ci) {
         const ActiveCurl &c = m_curls[ci];
         const QPointF V = c.fingerLocal - c.grabLocal;
         const qreal dist = std::hypot(V.x(), V.y());
@@ -1506,9 +1680,6 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         const qreal p = qBound(0.0, c.progress, 1.0);
         const qreal bell = std::sin(p * kPi);
 
-        // Smooth spine-hinge straightening: allows lush diagonal corner curl and omnidirectional
-        // top/bottom peels, then naturally straightens toward vertical as a full page turn
-        // crosses the spine toward the facing page.
         const qreal tStraight = qBound(0.0, (c.phase - 0.35) / 0.60, 1.0);
         const qreal straighten = tStraight * tStraight * (3.0 - 2.0 * tStraight);
         const QPointF rawN(V.x() / dist, V.y() / dist);
@@ -1518,13 +1689,10 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         if (nLen > 1e-4)
             N /= nLen;
 
-        // Cylinder radius follows pure sin(p * pi), scaling gently with actual peel distance
-        // so both subtle top-down peeks and full turns flatten seamlessly to 0.5px at rest!
-        const qreal R = qMax(0.5, qMin(dist * 0.24, m.leafW * 0.132 * bell));
+        const qreal windBillow = 1.0 + 0.22 * c.windStrength;
+        const qreal R = qMax(0.5, qMin(dist * 0.24, m.leafW * 0.132 * windBillow * bell));
         const qreal piR = kPi * R;
 
-        // For vertical peels, use the true 2D peel distance `dist`; for horizontal turns,
-        // use exact monotonic `travelDist` so M glides all the way to the spine with zero jump!
         const qreal span = c.single ? m.leafW : m.leafW * 2.0;
         const qreal travelDist = (c.verticalMode != 0 && c.verticalPeel > 0.01)
             ? qMax(dist, c.phase * span)
@@ -1547,45 +1715,70 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         if (!frontCP || !backCP)
             continue;
 
-        CurlUniforms u;
+        PreparedCurl pc;
         const qreal leafOriginX = (!c.single && c.dir < 0) ? m.leafW : 0.0;
-        u.uBookLeaf[0] = float(leafOriginX);
-        u.uBookLeaf[1] = float(m.leafW);
-        u.uBookLeaf[2] = float(m.leafH);
-        u.uBookLeaf[3] = float(R);
-        u.uFold[0] = float(M.x());
-        u.uFold[1] = float(M.y());
-        u.uFold[2] = float(N.x());
-        u.uFold[3] = float(N.y());
-        u.uParams[0] = float(bell);
-        u.uParams[1] = float(c.dir);
-        u.uParams[2] = pal.dark ? 1.0f : 0.0f;
-        u.uParams[3] = 1.0f;
-        u.uShadowCol[0] = float(shR) / 255.0f;
-        u.uShadowCol[1] = float(shG) / 255.0f;
-        u.uShadowCol[2] = float(shB) / 255.0f;
-        u.uShadowCol[3] = 0.0f;
-        u.uHiCol[0] = float(hiR) / 255.0f;
-        u.uHiCol[1] = float(hiG) / 255.0f;
-        u.uHiCol[2] = float(hiB) / 255.0f;
-        u.uHiCol[3] = 0.0f;
+        pc.u.uBookLeaf[0] = float(leafOriginX);
+        pc.u.uBookLeaf[1] = float(m.leafW);
+        pc.u.uBookLeaf[2] = float(m.leafH);
+        pc.u.uBookLeaf[3] = float(R);
+        pc.u.uFold[0] = float(M.x());
+        pc.u.uFold[1] = float(M.y());
+        pc.u.uFold[2] = float(N.x());
+        pc.u.uFold[3] = float(N.y());
+        pc.u.uParams[0] = float(bell);
+        pc.u.uParams[1] = float(c.dir);
+        pc.u.uParams[2] = pal.dark ? 1.0f : 0.0f;
+        pc.u.uParams[3] = 1.0f;
+        pc.u.uShadowCol[0] = float(shR) / 255.0f;
+        pc.u.uShadowCol[1] = float(shG) / 255.0f;
+        pc.u.uShadowCol[2] = float(shB) / 255.0f;
+        pc.u.uShadowCol[3] = 0.0f;
+        pc.u.uHiCol[0] = float(hiR) / 255.0f;
+        pc.u.uHiCol[1] = float(hiG) / 255.0f;
+        pc.u.uHiCol[2] = float(hiB) / 255.0f;
+        pc.u.uHiCol[3] = 0.0f;
+        pc.frontCP = frontCP;
+        pc.backCP = backCP;
+        if (!softwareMode) {
+            pc.frontTex = root->textureFor(win, cacheKey(c.frontPage, frontSpine),
+                                           frontCP->image, frontCP->revision, curFrame);
+            pc.backTex = root->textureFor(win, cacheKey(c.backPage, backSpine),
+                                          backCP->image, backCP->revision, curFrame);
+        }
+        prepared.append(pc);
+    }
 
+    int slotIdx = 0;
+    auto emitCurlPass = [&](const PreparedCurl &pc, float passMode) {
+        if (slotIdx >= kMaxCurlNodes)
+            return;
+        CurlUniforms u = pc.u;
+        u.uShadowCol[3] = passMode;
         if (softwareMode) {
-            renderPageCurlSoftware(swFrame, dpr, m.innerRect, u, frontCP->image, backCP->image);
+            renderPageCurlSoftware(swFrame, dpr, m.innerRect, u, pc.frontCP->image, pc.backCP->image);
         } else {
-            QSGTexture *frontTex = root->textureFor(win, cacheKey(c.frontPage, frontSpine),
-                                                    frontCP->image, frontCP->revision, curFrame);
-            QSGTexture *backTex = root->textureFor(win, cacheKey(c.backPage, backSpine),
-                                                   backCP->image, backCP->revision, curFrame);
             updateCurlQuadNode(root->curlNodes[slotIdx], m.innerRect, u,
-                               frontTex, backTex, fallbackTex, true);
+                               pc.frontTex, pc.backTex, fallbackTex, true);
         }
         ++slotIdx;
+    };
+
+    if (prepared.size() == 1) {
+        // Fast single-pass when 1 page is turning!
+        emitCurlPass(prepared[0], 0.0f);
+    } else if (prepared.size() > 1) {
+        // Exact 3D physical multi-sheet ordering for wind gusts:
+        // Pass 1: all un-curled front faces + under-roll shadows from NEWEST (bottom) to OLDEST (top).
+        for (int i = prepared.size() - 1; i >= 0; --i)
+            emitCurlPass(prepared[i], 1.0f);
+        // Pass 2: all curled back flaps + cast shadows from OLDEST (landing first) to NEWEST (flying over top!).
+        for (int i = 0; i < prepared.size(); ++i)
+            emitCurlPass(prepared[i], 2.0f);
     }
 
     if (!softwareMode) {
         CurlUniforms emptyU;
-        for (int i = slotIdx; i < kMaxCurls; ++i) {
+        for (int i = slotIdx; i < kMaxCurlNodes; ++i) {
             updateCurlQuadNode(root->curlNodes[i], m.innerRect, emptyU,
                                nullptr, nullptr, fallbackTex, false);
         }

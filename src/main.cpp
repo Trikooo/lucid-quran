@@ -61,12 +61,14 @@ int main(int argc, char *argv[]) {
     QCommandLineOption selectOption("select", "Focus a verse by key.", "key");
     QCommandLineOption queryOption("query", "Initial command palette query.", "text");
     QCommandLineOption flipFrameOption("flip-frame", "Freeze a 3D page flip at progress 0..1.", "t");
+    QCommandLineOption windPreviewOption("wind-preview", "Freeze a multi-sheet wind-riffle frame.");
     QCommandLineOption themeDirOption("theme-dir", "Override Omarchy theme directory.", "dir");
     QCommandLineOption langFileOption("lang-file", "Override Omarchy language file.", "file");
     overlayOption.setFlags(QCommandLineOption::HiddenFromHelp);
     selectOption.setFlags(QCommandLineOption::HiddenFromHelp);
     queryOption.setFlags(QCommandLineOption::HiddenFromHelp);
     flipFrameOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    windPreviewOption.setFlags(QCommandLineOption::HiddenFromHelp);
     themeDirOption.setFlags(QCommandLineOption::HiddenFromHelp);
     langFileOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(pageOption);
@@ -78,6 +80,7 @@ int main(int argc, char *argv[]) {
     parser.addOption(selectOption);
     parser.addOption(queryOption);
     parser.addOption(flipFrameOption);
+    parser.addOption(windPreviewOption);
     parser.addOption(themeDirOption);
     parser.addOption(langFileOption);
     parser.process(app);
@@ -171,6 +174,12 @@ int main(int argc, char *argv[]) {
                     QMetaObject::invokeMethod(root, "previewFlip", Q_ARG(QVariant, t));
             });
         }
+    } else if (parser.isSet(windPreviewOption)) {
+        QTimer::singleShot(260, &app, [&engine] {
+            QObject *root = engine.rootObjects().value(0);
+            if (root)
+                QMetaObject::invokeMethod(root, "previewWind");
+        });
     }
 
     if (!screenshot.isEmpty()) {

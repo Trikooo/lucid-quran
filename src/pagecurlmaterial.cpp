@@ -125,7 +125,10 @@ void main() {
     float opac   = ubuf.uParams.w;
 
     vec3 shCol   = ubuf.uShadowCol.rgb;
+    float passMode = ubuf.uShadowCol.a;
     vec3 hiCol   = ubuf.uHiCol.rgb;
+    bool drawFronts = (passMode < 1.5);
+    bool drawBacks  = (passMode < 0.5 || passMode > 1.5);
 
     vec2 P = vBookPos;
     float d = dot(P - M, N);
@@ -136,7 +139,7 @@ void main() {
     vec4 outCol = vec4(0.0);
 
     // Layer 1: Under-roll two-lobe Gaussian soft cast shadow (behind rolling cylinder).
-    if (d < -R * 0.4) {
+    if (drawFronts && d < -R * 0.4) {
         float distOut = max(0.0, -d - R);
         vec2 qSil = P - N * (d + R * HALF_PI);
         float sdSil = sdLeaf(qSil, leafX0, leafW, leafH);
@@ -151,7 +154,7 @@ void main() {
     }
 
     // Layer 2: Front turning sheet (flat remaining leaf + lower concave cylinder half).
-    if (d >= -R - 1.0) {
+    if (drawFronts && d >= -R - 1.0) {
         vec2 qFront;
         float frontAO = 0.0;
         float cylCov = 1.0;
@@ -177,7 +180,7 @@ void main() {
     }
 
     // Layer 3: Analytic SDF distance-hardening soft cast shadow from elevated curled flap.
-    {
+    if (drawBacks) {
         float zEst;
         if (d <= 0.0) {
             float uCyl = clamp(-d / R, 0.0, 1.0);
@@ -214,7 +217,7 @@ void main() {
     }
 
     // Layer 4: Curled back sheet (upper cylinder roll + flat flipped flap) with C1 PBR lighting & translucency.
-    if (d >= -R - 1.0) {
+    if (drawBacks && d >= -R - 1.0) {
         vec2 qBack;
         float nN = 0.0;
         float nZ = 1.0;
@@ -513,6 +516,9 @@ void renderPageCurlSoftware(QImage &dst,
     const float bell = u.uParams[0];
     const float isDark = u.uParams[2];
     const Vec3 shCol{u.uShadowCol[0], u.uShadowCol[1], u.uShadowCol[2]};
+    const float passMode = u.uShadowCol[3];
+    const bool drawFronts = (passMode < 1.5f);
+    const bool drawBacks = (passMode < 0.5f || passMode > 1.5f);
     const Vec3 hiCol{u.uHiCol[0], u.uHiCol[1], u.uHiCol[2]};
 
     const float lLen = std::hypot(-0.34f, 0.94f);
@@ -546,7 +552,7 @@ void renderPageCurlSoftware(QImage &dst,
             Vec4 outCol{0.0f, 0.0f, 0.0f, 0.0f};
 
             // Layer 1: Under-roll shadow
-            if (d < -R * 0.4f) {
+            if (drawFronts && d < -R * 0.4f) {
                 const float distOut = std::max(0.0f, -d - R);
                 const Vec2 qSil = P - N * (d + R * kHalfPi);
                 const float sdSil = sdLeafSw(qSil, leafX0, leafW, leafH);
@@ -559,7 +565,7 @@ void renderPageCurlSoftware(QImage &dst,
             }
 
             // Layer 2: Front turning sheet
-            if (d >= -R - 1.0f) {
+            if (drawFronts && d >= -R - 1.0f) {
                 Vec2 qFront;
                 float frontAO = 0.0f;
                 float cylCov = 1.0f;
@@ -583,7 +589,7 @@ void renderPageCurlSoftware(QImage &dst,
             }
 
             // Layer 3: Analytic SDF flap cast shadow
-            {
+            if (drawBacks) {
                 float zEst;
                 if (d <= 0.0f) {
                     const float uCyl = clampf(-d / R, 0.0f, 1.0f);
@@ -615,7 +621,7 @@ void renderPageCurlSoftware(QImage &dst,
             }
 
             // Layer 4: Curled back sheet
-            if (d >= -R - 1.0f) {
+            if (drawBacks && d >= -R - 1.0f) {
                 Vec2 qBack;
                 float nN = 0.0f, nZ = 1.0f, cylCov = 1.0f, valleyDecay = 1.0f;
                 if (d >= 0.0f) {
