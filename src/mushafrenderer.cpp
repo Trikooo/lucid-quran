@@ -709,6 +709,9 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
     for (const QString &k : bookmarkKeys)
         bookmarkedSet.insert(k);
 
+    const qreal standardLineH = bodyH / 15.0;
+    const qreal standardScale = qMin(targetW / 805.0, (standardLineH * 0.68) / renderPx);
+
     if (opening) {
         QVariantList visibleLines;
         for (const QVariant &lv : lines) {
@@ -749,13 +752,14 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
             if (kind == "heading") {
                 const QString txt = lo.value("text").toString();
                 const int surahNum = lo.value("surah").toInt();
-                paintSurahBanner(p, padX, yCenter, targetW, lineH * 0.94, surahNum, txt,
-                                 baseFont, baseFm, openScale * 1.10, palette);
+                // Match the exact same banner height & calligraphy size as every other Surah!
+                paintSurahBanner(p, padX, yCenter, targetW, standardLineH * 0.92, surahNum, txt,
+                                 baseFont, baseFm, standardScale * 1.02, palette);
                 continue;
             }
             if (kind == "basmala") {
-                paintCalligraphicBasmala(p, padX + targetW * 0.5, yCenter, targetW, lineH,
-                                         openScale * 0.95, fontFamily, palette.ink);
+                paintCalligraphicBasmala(p, padX + targetW * 0.5, yCenter, targetW, standardLineH,
+                                         standardScale, fontFamily, palette.ink);
                 continue;
             }
 
@@ -768,6 +772,78 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 ParsedWord pwItem = parseWord(wv.toMap());
                 tokens.append(pwItem.text);
                 parsed.append(pwItem);
+            }
+
+            // Al-Fatihah 1:1 is marked as an ayah with ۝١ — render it with the EXACT same
+            // Madinah calligraphic Basmalah drawing (`basm=1`) as Surahs 2–114 while keeping
+            // the ۝١ ayah medallion, selection highlight, bookmark bar, and click hitbox!
+            const bool isFatihahBasmala = (pageNum == 1 && !parsed.isEmpty()
+                                           && parsed.first().key == QLatin1String("1:1")
+                                           && parsed.last().end);
+            if (isFatihahBasmala) {
+                static const QString kMadinaBasmala = QStringLiteral("بِسۡمِ اللَّهِ الرَّحۡمَٰنِ الرَّحِيمِ");
+                const QString endMark = parsed.last().text; // ۝١
+
+                QFont basmFont(fontFamily);
+                basmFont.setPixelSize(int(renderPx));
+                basmFont.setHintingPreference(QFont::PreferNoHinting);
+                basmFont.setFeature(QFont::Tag("basm"), 1);
+                const QFontMetricsF bfm(basmFont);
+
+                const qreal basmW = bfm.horizontalAdvance(kMadinaBasmala);
+                const QRectF tight = bfm.tightBoundingRect(kMadinaBasmala);
+                const qreal markW = baseFm.horizontalAdvance(endMark);
+                const qreal gapPx = renderPx * 0.22;
+                const qreal totalRawW = basmW + gapPx + markW;
+
+                qreal sc = standardScale * 1.03;
+                if (basmW > 1.0 && basmW * sc > targetW * 0.72)
+                    sc = (targetW * 0.72) / basmW;
+                if (totalRawW > 1.0 && totalRawW * sc > targetW * 0.90)
+                    sc = (targetW * 0.90) / totalRawW;
+                if (tight.height() > 1.0 && tight.height() * sc > standardLineH * 0.90)
+                    sc = (standardLineH * 0.90) / tight.height();
+
+                const qreal fullW = totalRawW * sc;
+                const qreal cx = padX + targetW * 0.5;
+                const qreal leftX = cx - fullW * 0.5;
+                const qreal basmStartX = leftX + (markW + gapPx) * sc;
+                const qreal opticalDy = -(tight.top() + tight.bottom()) * 0.5 * sc;
+
+                const QRectF box(leftX - 4, yCenter - lineH * 0.42, fullW + 8, lineH * 0.84);
+                if (outHitBoxes)
+                    outHitBoxes->append({box, QStringLiteral("1:1")});
+                if (selectedKey == QLatin1String("1:1")) {
+                    QColor hl = palette.accent;
+                    hl.setAlphaF(0.16);
+                    p->fillRect(box, hl);
+                }
+                if (bookmarkedSet.contains(QStringLiteral("1:1"))) {
+                    QColor bm = palette.accent;
+                    bm.setAlphaF(0.82);
+                    const qreal mw = markW * sc;
+                    p->fillRect(QRectF(leftX + mw * 0.22, yCenter + lineH * 0.34, mw * 0.56, 2.0), bm);
+                }
+
+                // Draw exact calligraphic Basmalah (`basm=1`)
+                p->save();
+                p->translate(basmStartX, yCenter + opticalDy);
+                p->scale(sc, sc);
+                p->setFont(basmFont);
+                p->setPen(palette.ink);
+                p->drawText(QPointF(0.0, 0.0), kMadinaBasmala);
+                p->restore();
+
+                // Draw ۝١ ayah end medallion cleanly to the left of the Basmalah
+                p->save();
+                p->translate(leftX + markW * sc * 0.5, yCenter);
+                p->scale(openScale, openScale);
+                p->setFont(baseFont);
+                p->setPen(palette.ink);
+                p->drawText(QRectF(-markW * 0.5 - 12, -baseFmH * 0.55, markW + 24, baseFmH * 1.1),
+                            Qt::AlignCenter, endMark);
+                p->restore();
+                continue;
             }
 
             const QString fullTxt = tokens.join(QChar(0x0020));
