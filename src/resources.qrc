@@ -11,6 +11,7 @@
         <file>i18n/da.json</file>
         <file>fonts/madina.otf</file>
         <file>fonts/Amiri-Regular.ttf</file>
+        <file>fonts/surah-name-v2.ttf</file>
         <file>data/mushaf.json</file>
         <file>shaders/pagecurl.vert.spv</file>
         <file>shaders/pagecurl.frag.spv</file>

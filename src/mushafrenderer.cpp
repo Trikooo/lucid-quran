@@ -1,11 +1,15 @@
 #include "mushafrenderer.h"
 
 #include <QFont>
+#include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QLinearGradient>
 #include <QPainter>
+#include <QPainterPath>
 #include <QSet>
 #include <QVariantList>
+#include <cmath>
+#include <mutex>
 
 namespace {
 
@@ -170,6 +174,394 @@ void paintWaqfMark(QPainter *p,
     p->setPen(ink);
     p->drawText(QRectF(-mw * 0.5 - 12, -baseFm.height() * 0.55, mw + 24, baseFm.height() * 1.1),
                 Qt::AlignCenter, wq.mark);
+    p->restore();
+}
+
+// Lazily ensures the bundled Madinah Thuluth surah-name calligraphy font is loaded
+// (covers both app startup and headless unit tests).
+QString surahNameFontFamily() {
+    static std::once_flag s_once;
+    static QString s_family;
+    std::call_once(s_once, []() {
+        const QStringList loaded = QFontDatabase::families();
+        if (loaded.contains(QStringLiteral("surah-name-v2"))) {
+            s_family = QStringLiteral("surah-name-v2");
+            return;
+        }
+        const int id = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/surah-name-v2.ttf"));
+        if (id >= 0)
+            s_family = QFontDatabase::applicationFontFamilies(id).value(0);
+    });
+    return s_family;
+}
+
+// Builds the authentic Madinah Mushaf illuminated Surah header banner (double golden-ochre
+// rectangular frame, symmetrical arabesque floral medallions & vine scrolls in both wings,
+// scalloped outer end-caps, and a pointed-ogee central cartouche) and paints the Thuluth
+// calligraphic Surah title dead-center inside it.
+void paintSurahBanner(QPainter *p,
+                      qreal x,
+                      qreal yCenter,
+                      qreal W,
+                      qreal H,
+                      int surahNum,
+                      const QString &fallbackTitle,
+                      const QFont &baseFont,
+                      const QFontMetricsF &baseFm,
+                      qreal fallbackScale,
+                      const MushafRenderer::Palette &palette) {
+    const qreal y = yCenter - H * 0.5;
+    const qreal cx = x + W * 0.5;
+    const qreal cy = yCenter;
+    const qreal gap = qBound(1.8, H * 0.056, 3.6);
+    const qreal penMain = qBound(0.85, H * 0.022, 1.55);
+    const qreal penFine = qBound(0.60, H * 0.015, 1.05);
+
+    // Harmonious Madinah ochre-bronze palette (Day / Sepia / Night).
+    const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
+    const QColor strokeCol = palette.dark
+        ? QColor(192, 152, 92, 224)
+        : (isSepia ? QColor(138, 92, 36) : QColor(152, 102, 42));
+    const QColor strokeSoft = palette.dark
+        ? QColor(168, 130, 74, 150)
+        : (isSepia ? QColor(162, 114, 54, 195) : QColor(178, 126, 62, 195));
+    const QColor wingFill = palette.dark
+        ? QColor(38, 32, 24)
+        : (isSepia ? QColor(232, 212, 178) : QColor(242, 226, 200));
+    const QColor petalHi = palette.dark
+        ? QColor(56, 47, 35)
+        : (isSepia ? QColor(244, 233, 212) : QColor(251, 244, 232));
+    const QColor centerFill = palette.paper;
+
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
+
+    // 1. Outer & inner double rectangular frame + warm parchment-gold wing wash.
+    const QRectF outerRect(x, y, W, H);
+    const QRectF innerRect(x + gap, y + gap, W - 2.0 * gap, H - 2.0 * gap);
+
+    p->setPen(Qt::NoPen);
+    p->setBrush(centerFill);
+    p->drawRect(outerRect);
+
+    p->setBrush(wingFill);
+    p->drawRect(innerRect);
+
+    // Subtle vertical warm sheen across the ornamental wing band.
+    QLinearGradient wingSheen(x, innerRect.top(), x, innerRect.bottom());
+    wingSheen.setColorAt(0.0, QColor(strokeCol.red(), strokeCol.green(), strokeCol.blue(), palette.dark ? 28 : 26));
+    wingSheen.setColorAt(0.5, QColor(petalHi.red(), petalHi.green(), petalHi.blue(), palette.dark ? 18 : 34));
+    wingSheen.setColorAt(1.0, QColor(strokeCol.red(), strokeCol.green(), strokeCol.blue(), palette.dark ? 28 : 26));
+    p->fillRect(innerRect, wingSheen);
+
+    // Clip all interior arabesque ornaments cleanly inside the inner border.
+    p->save();
+    p->setClipRect(innerRect);
+
+    const qreal iW = innerRect.width();
+    const qreal iH = innerRect.height();
+    const qreal halfCartouche = iW * 0.308; // Central pointed cartouche occupies ~61.6% width
+
+    // 2. Symmetrical Left & Right arabesque wings (drawn once for the left wing, mirrored for right!).
+    auto drawWing = [&](qreal sign) {
+        p->save();
+        p->translate(cx, cy);
+        p->scale(sign, 1.0); // sign = +1 draws right wing (+x), -1 mirrors onto left wing (-x)
+
+        const qreal edgeX = iW * 0.5;          // outer vertical border of wing
+        const qreal tipX = halfCartouche;      // pointed cusp tip of central cartouche
+        const qreal wingSpan = edgeX - tipX;
+        const qreal rx = tipX + wingSpan * 0.45; // horizontal center of the floral rosette
+        const qreal halfH = iH * 0.5;
+
+        // 2a. Delicate scalloped border trefoils & curling corner tendrils along top & bottom rails.
+        auto drawRailFlourishes = [&](qreal ySign) {
+            p->save();
+            p->scale(1.0, ySign);
+            const qreal railY = halfH;
+
+            // Symmetrical twin curling leaf-scrolls arching from the rosette toward the rails.
+            QPainterPath scroll;
+            const qreal sx0 = rx - wingSpan * 0.25;
+            const qreal sx1 = rx + wingSpan * 0.26;
+            scroll.moveTo(rx, railY * 0.56);
+            scroll.cubicTo(rx - wingSpan * 0.08, railY * 0.94,
+                           sx0 + wingSpan * 0.06, railY * 0.95,
+                           sx0, railY * 0.70);
+            scroll.cubicTo(sx0 - wingSpan * 0.04, railY * 0.54,
+                           sx0 + wingSpan * 0.05, railY * 0.56,
+                           sx0 + wingSpan * 0.03, railY * 0.68);
+
+            scroll.moveTo(rx, railY * 0.56);
+            scroll.cubicTo(rx + wingSpan * 0.08, railY * 0.94,
+                           sx1 - wingSpan * 0.06, railY * 0.95,
+                           sx1, railY * 0.70);
+            scroll.cubicTo(sx1 + wingSpan * 0.04, railY * 0.54,
+                           sx1 - wingSpan * 0.05, railY * 0.56,
+                           sx1 - wingSpan * 0.03, railY * 0.68);
+
+            // Graceful inner vine curling into the concave shoulder of the central cartouche.
+            scroll.moveTo(tipX + wingSpan * 0.05, railY * 0.28);
+            scroll.cubicTo(tipX + wingSpan * 0.12, railY * 0.72,
+                           tipX - wingSpan * 0.06, railY * 0.88,
+                           tipX - wingSpan * 0.14, railY * 0.84);
+
+            p->setPen(QPen(strokeSoft, penFine, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p->setBrush(Qt::NoBrush);
+            p->drawPath(scroll);
+
+            // Little scalloped arabesque crest arches perched along the top/bottom border above the rosette.
+            QPainterPath railCrest;
+            const qreal cw = wingSpan * 0.16;
+            railCrest.moveTo(rx - cw, railY);
+            railCrest.quadTo(rx - cw * 0.55, railY * 0.72, rx - cw * 0.22, railY * 0.86);
+            railCrest.quadTo(rx, railY * 0.62, rx + cw * 0.22, railY * 0.86);
+            railCrest.quadTo(rx + cw * 0.55, railY * 0.72, rx + cw, railY);
+            p->setPen(QPen(strokeCol, penFine * 0.92, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p->setBrush(petalHi);
+            p->drawPath(railCrest);
+
+            // Small golden pearl accents tucked beside the rosette shoulders.
+            p->setPen(Qt::NoPen);
+            p->setBrush(strokeCol);
+            const qreal dotR = qBound(0.9, iH * 0.026, 1.8);
+            p->drawEllipse(QPointF(rx - wingSpan * 0.16, railY * 0.78), dotR, dotR);
+            p->drawEllipse(QPointF(rx + wingSpan * 0.16, railY * 0.78), dotR, dotR);
+            p->restore();
+        };
+        drawRailFlourishes(1.0);
+        drawRailFlourishes(-1.0);
+
+        // 2b. Flanking horizontal palmette / lotus buds pointing toward cartouche tip & outer end-cap.
+        auto drawSideBud = [&](qreal bx, qreal dirX, qreal budLen, qreal budH) {
+            QPainterPath bud;
+            bud.moveTo(bx, 0.0);
+            bud.cubicTo(bx + dirX * budLen * 0.35, -budH,
+                        bx + dirX * budLen * 0.75, -budH * 0.72,
+                        bx + dirX * budLen, 0.0);
+            bud.cubicTo(bx + dirX * budLen * 0.75, budH * 0.72,
+                        bx + dirX * budLen * 0.35, budH,
+                        bx, 0.0);
+            bud.closeSubpath();
+            p->setPen(QPen(strokeCol, penFine, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p->setBrush(petalHi);
+            p->drawPath(bud);
+
+            // Inner leaf vein dot.
+            p->setPen(Qt::NoPen);
+            p->setBrush(strokeCol);
+            const qreal dr = qBound(0.9, budH * 0.22, 1.9);
+            p->drawEllipse(QPointF(bx + dirX * budLen * 0.45, 0.0), dr, dr);
+        };
+        const qreal medR = qMin(iH * 0.30, wingSpan * 0.22);
+        drawSideBud(rx - medR * 0.92, -1.0, wingSpan * 0.20, medR * 0.56);
+        drawSideBud(rx + medR * 0.92,  1.0, wingSpan * 0.20, medR * 0.56);
+
+        // 2c. Intricate 8-petal Islamic floral medallion (rosette) centered in the wing.
+        QPainterPath rosette;
+        constexpr int kPetals = 8;
+        constexpr qreal kTwoPi = 6.283185307179586;
+        for (int k = 0; k < kPetals; ++k) {
+            const qreal a0 = (kTwoPi * k) / kPetals;
+            const qreal aMid = (kTwoPi * (k + 0.5)) / kPetals;
+            const qreal a1 = (kTwoPi * (k + 1)) / kPetals;
+            const qreal rIn = medR * 0.62;
+            const qreal rOut = medR * 1.06;
+            const QPointF p0(rx + std::cos(a0) * rIn, std::sin(a0) * rIn);
+            const QPointF pTip(rx + std::cos(aMid) * rOut, std::sin(aMid) * rOut);
+            const QPointF p1(rx + std::cos(a1) * rIn, std::sin(a1) * rIn);
+            const QPointF c0(rx + std::cos(a0 + 0.16) * (rOut * 0.92), std::sin(a0 + 0.16) * (rOut * 0.92));
+            const QPointF c1(rx + std::cos(a1 - 0.16) * (rOut * 0.92), std::sin(a1 - 0.16) * (rOut * 0.92));
+            if (k == 0)
+                rosette.moveTo(p0);
+            rosette.quadTo(c0, pTip);
+            rosette.quadTo(c1, p1);
+        }
+        rosette.closeSubpath();
+
+        p->setPen(QPen(strokeCol, penFine * 1.05, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->setBrush(petalHi);
+        p->drawPath(rosette);
+
+        // Inner circular ring & golden core jewel.
+        p->setBrush(centerFill);
+        p->setPen(QPen(strokeCol, penFine * 0.95));
+        p->drawEllipse(QPointF(rx, 0.0), medR * 0.50, medR * 0.50);
+
+        p->setBrush(wingFill);
+        p->setPen(QPen(strokeCol, penFine * 0.85));
+        p->drawEllipse(QPointF(rx, 0.0), medR * 0.26, medR * 0.26);
+
+        p->setPen(Qt::NoPen);
+        p->setBrush(strokeCol);
+        p->drawEllipse(QPointF(rx, 0.0), qMax(1.1, medR * 0.11), qMax(1.1, medR * 0.11));
+
+        // 2d. Outer scalloped ogee end-cap anchored cleanly to the vertical frame border.
+        const qreal capDepth = qMin(wingSpan * 0.26, iH * 0.44);
+        QPainterPath endCap;
+        endCap.moveTo(edgeX + 1.0, -halfH * 0.82);
+        endCap.cubicTo(edgeX - capDepth * 0.22, -halfH * 0.72,
+                       edgeX - capDepth * 0.30, -halfH * 0.34,
+                       edgeX - capDepth, 0.0);
+        endCap.cubicTo(edgeX - capDepth * 0.30, halfH * 0.34,
+                       edgeX - capDepth * 0.22, halfH * 0.72,
+                       edgeX + 1.0, halfH * 0.82);
+        endCap.closeSubpath();
+
+        p->setPen(QPen(strokeCol, penMain * 0.92, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->setBrush(centerFill);
+        p->drawPath(endCap);
+
+        // Delicate inner echo line inside the outer end-cap.
+        QPainterPath endCapIn;
+        const qreal inDepth = capDepth * 0.68;
+        endCapIn.moveTo(edgeX + 1.0, -halfH * 0.58);
+        endCapIn.cubicTo(edgeX - inDepth * 0.22, -halfH * 0.48,
+                         edgeX - inDepth * 0.32, -halfH * 0.22,
+                         edgeX - inDepth, 0.0);
+        endCapIn.cubicTo(edgeX - inDepth * 0.32, halfH * 0.22,
+                         edgeX - inDepth * 0.22, halfH * 0.48,
+                         edgeX + 1.0, halfH * 0.58);
+        p->setPen(QPen(strokeSoft, penFine * 0.85));
+        p->setBrush(Qt::NoBrush);
+        p->drawPath(endCapIn);
+
+        p->restore();
+    };
+
+    drawWing(1.0);
+    drawWing(-1.0);
+
+    // 3. Central Pointed Scalloped Ogival Cartouche (Unwan) holding the Surah title.
+    auto buildCartouchePath = [&](qreal halfW, qreal halfH) -> QPainterPath {
+        const qreal shoulder = qMin(halfW * 0.22, halfH * 0.92);
+        const qreal flatX = halfW - shoulder;
+        QPainterPath path;
+        // Start top-left flat corner -> top-right flat corner
+        path.moveTo(cx - flatX, cy - halfH);
+        path.lineTo(cx + flatX, cy - halfH);
+        // Right graceful S-ogee scalloped cusp
+        path.cubicTo(cx + flatX + shoulder * 0.44, cy - halfH,
+                     cx + flatX + shoulder * 0.48, cy - halfH * 0.28,
+                     cx + halfW, cy);
+        path.cubicTo(cx + flatX + shoulder * 0.48, cy + halfH * 0.28,
+                     cx + flatX + shoulder * 0.44, cy + halfH,
+                     cx + flatX, cy + halfH);
+        // Bottom rail right -> left
+        path.lineTo(cx - flatX, cy + halfH);
+        // Left graceful S-ogee scalloped cusp
+        path.cubicTo(cx - flatX - shoulder * 0.44, cy + halfH,
+                     cx - flatX - shoulder * 0.48, cy + halfH * 0.28,
+                     cx - halfW, cy);
+        path.cubicTo(cx - flatX - shoulder * 0.48, cy - halfH * 0.28,
+                     cx - flatX - shoulder * 0.44, cy - halfH,
+                     cx - flatX, cy - halfH);
+        path.closeSubpath();
+        return path;
+    };
+
+    const qreal cartHalfH = iH * 0.455;
+    const QPainterPath cartOuter = buildCartouchePath(halfCartouche, cartHalfH);
+    const QPainterPath cartInner = buildCartouchePath(halfCartouche - gap * 1.15, cartHalfH - gap * 0.62);
+
+    p->setPen(QPen(strokeCol, penMain, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->setBrush(centerFill);
+    p->drawPath(cartOuter);
+
+    p->setPen(QPen(strokeSoft, penFine * 0.82, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->setBrush(Qt::NoBrush);
+    p->drawPath(cartInner);
+
+    p->restore(); // unclip innerRect
+
+    // 4. Crisp double rectangular outer borders drawn cleanly on top.
+    p->setBrush(Qt::NoBrush);
+    p->setPen(QPen(strokeCol, penFine, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    p->drawRect(innerRect);
+    p->setPen(QPen(strokeCol, penMain, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    p->drawRect(outerRect);
+
+    // 5. Authentic King Fahd Complex Madinah Thuluth Surah Calligraphy dead-center in the cartouche!
+    const QString surahFam = surahNameFontFamily();
+    bool drewCalligraphicTitle = false;
+    if (!surahFam.isEmpty() && surahNum >= 1 && surahNum <= 114) {
+        QFont sf(surahFam);
+        sf.setPixelSize(64);
+        sf.setHintingPreference(QFont::PreferNoHinting);
+        const QString ligCode = QStringLiteral("surah%1").arg(surahNum, 3, 10, QChar('0'));
+        QPainterPath glyphPath;
+        glyphPath.addText(0.0, 0.0, sf, ligCode);
+        const QRectF br = glyphPath.boundingRect();
+        if (br.width() > 2.0 && br.height() > 2.0) {
+            const qreal maxTitleH = cartHalfH * 1.72;
+            const qreal maxTitleW = (halfCartouche - cartHalfH * 0.85) * 1.78;
+            const qreal sc = qMin(maxTitleH / br.height(), maxTitleW / br.width());
+            p->save();
+            p->translate(cx, cy);
+            p->scale(sc, sc);
+            p->translate(-br.center());
+            p->setPen(Qt::NoPen);
+            p->setBrush(palette.ink);
+            p->drawPath(glyphPath);
+            p->restore();
+            drewCalligraphicTitle = true;
+        }
+    }
+
+    if (!drewCalligraphicTitle) {
+        const qreal tw = baseFm.horizontalAdvance(fallbackTitle);
+        p->save();
+        p->translate(cx, cy);
+        p->scale(fallbackScale, fallbackScale);
+        p->setFont(baseFont);
+        p->setPen(palette.ink);
+        p->drawText(QRectF(-tw * 0.5 - 20, -baseFm.height() * 0.55, tw + 40, baseFm.height() * 1.1),
+                    Qt::AlignCenter, fallbackTitle);
+        p->restore();
+    }
+
+    p->restore();
+}
+
+// Renders the exact Uthman Taha Madinah Mushaf standalone Basmalah drawing via
+// DigitalKhatt New Madina's built-in OpenType `basm` calligraphic feature!
+void paintCalligraphicBasmala(QPainter *p,
+                              qreal cx,
+                              qreal yCenter,
+                              qreal targetW,
+                              qreal lineH,
+                              qreal refScale,
+                              const QString &fontFamily,
+                              const QColor &ink) {
+    // Authentic standalone Madinah Mushaf Basmalah (plain alifs without wasl hook, Quranic sukun)
+    // shaped through DigitalKhatt New Madina's `basm=1` feature for the exact sweeping calligraphy.
+    static const QString kMadinaBasmala = QStringLiteral("بِسۡمِ اللَّهِ الرَّحۡمَٰنِ الرَّحِيمِ");
+    constexpr qreal kRenderPx = 48.0;
+    QFont basmFont(fontFamily);
+    basmFont.setPixelSize(int(kRenderPx));
+    basmFont.setHintingPreference(QFont::PreferNoHinting);
+    basmFont.setFeature(QFont::Tag("basm"), 1);
+
+    const QFontMetricsF bfm(basmFont);
+    const qreal rawW = bfm.horizontalAdvance(kMadinaBasmala);
+    const QRectF tight = bfm.tightBoundingRect(kMadinaBasmala);
+
+    // Match the classic Madinah Mushaf Basmalah span (~58-64% of column width) with clean vertical fit.
+    qreal sc = refScale * 1.03;
+    if (rawW > 1.0 && rawW * sc > targetW * 0.72)
+        sc = (targetW * 0.72) / rawW;
+    if (tight.height() > 1.0 && tight.height() * sc > lineH * 0.90)
+        sc = (lineH * 0.90) / tight.height();
+
+    // Optically center using tight ink bounds so the sweeping nun bowl never looks too low.
+    const qreal opticalDy = -(tight.top() + tight.bottom()) * 0.5 * sc;
+
+    p->save();
+    p->translate(cx, yCenter + opticalDy);
+    p->scale(sc, sc);
+    p->setFont(basmFont);
+    p->setPen(ink);
+    p->drawText(QPointF(-rawW * 0.5, 0.0), kMadinaBasmala);
     p->restore();
 }
 
@@ -354,18 +746,16 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
             const QString kind = lo.value("kind").toString();
             const qreal yCenter = startY + i * lineH + lineH * 0.5;
 
-            if (kind == "heading" || kind == "basmala") {
+            if (kind == "heading") {
                 const QString txt = lo.value("text").toString();
-                const qreal s = openScale * (kind == "heading" ? 1.15 : 0.92);
-                const qreal tw = baseFm.horizontalAdvance(txt);
-                p->save();
-                p->translate(padX + targetW * 0.5, yCenter);
-                p->scale(s, s);
-                p->setFont(baseFont);
-                p->setPen(palette.ink);
-                p->drawText(QRectF(-tw * 0.5 - 20, -baseFm.height() * 0.55, tw + 40, baseFm.height() * 1.1),
-                            Qt::AlignCenter, txt);
-                p->restore();
+                const int surahNum = lo.value("surah").toInt();
+                paintSurahBanner(p, padX, yCenter, targetW, lineH * 0.94, surahNum, txt,
+                                 baseFont, baseFm, openScale * 1.10, palette);
+                continue;
+            }
+            if (kind == "basmala") {
+                paintCalligraphicBasmala(p, padX + targetW * 0.5, yCenter, targetW, lineH,
+                                         openScale * 0.95, fontFamily, palette.ink);
                 continue;
             }
 
@@ -444,18 +834,16 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
             if (kind == "empty")
                 continue;
 
-            if (kind == "heading" || kind == "basmala") {
+            if (kind == "heading") {
                 const QString txt = lo.value("text").toString();
-                const qreal s = uniformScale * (kind == "heading" ? 1.02 : 0.90);
-                const qreal tw = baseFm.horizontalAdvance(txt);
-                p->save();
-                p->translate(padX + targetW * 0.5, yCenter);
-                p->scale(s, s);
-                p->setFont(baseFont);
-                p->setPen(palette.ink);
-                p->drawText(QRectF(-tw * 0.5 - 20, -baseFm.height() * 0.55, tw + 40, baseFm.height() * 1.1),
-                            Qt::AlignCenter, txt);
-                p->restore();
+                const int surahNum = lo.value("surah").toInt();
+                paintSurahBanner(p, padX, yCenter, targetW, lineH * 0.92, surahNum, txt,
+                                 baseFont, baseFm, uniformScale * 1.02, palette);
+                continue;
+            }
+            if (kind == "basmala") {
+                paintCalligraphicBasmala(p, padX + targetW * 0.5, yCenter, targetW, lineH,
+                                         uniformScale, fontFamily, palette.ink);
                 continue;
             }
 

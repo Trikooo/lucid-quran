@@ -106,6 +106,7 @@ int main(int argc, char *argv[]) {
         ? QFontDatabase::applicationFontFamilies(madinaId).value(0, "DigitalKhatt New Madina")
         : QStringLiteral("DigitalKhatt New Madina");
     QFontDatabase::addApplicationFont(":/fonts/Amiri-Regular.ttf");
+    QFontDatabase::addApplicationFont(":/fonts/surah-name-v2.ttf");
 
     qmlRegisterType<BookCurlItem>("Quran", 1, 0, "BookCurlView");
 
