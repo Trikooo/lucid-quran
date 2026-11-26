@@ -1,7 +1,6 @@
 #include "mushafrenderer.h"
 
 #include <QFont>
-#include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QLinearGradient>
 #include <QPainter>
@@ -9,7 +8,6 @@
 #include <QSet>
 #include <QVariantList>
 #include <cmath>
-#include <mutex>
 
 namespace {
 
@@ -177,39 +175,174 @@ void paintWaqfMark(QPainter *p,
     p->restore();
 }
 
-// Lazily ensures the bundled Madinah Thuluth surah-name calligraphy font is loaded
-// (covers both app startup and headless unit tests).
-QString surahNameFontFamily() {
-    static std::once_flag s_once;
-    static QString s_family;
-    std::call_once(s_once, []() {
-        const QStringList loaded = QFontDatabase::families();
-        if (loaded.contains(QStringLiteral("surah-name-v2"))) {
-            s_family = QStringLiteral("surah-name-v2");
-            return;
+// Shared Madinah bronze-gold ornament palette used by both the Surah header banner
+// and the illuminated gold Ayah end rosettes across Cream, Sepia, and Night modes.
+struct OrnamentColors {
+    QColor stroke;
+    QColor strokeSoft;
+    QColor wingFill;
+    QColor petalHi;
+};
+
+OrnamentColors ornamentColorsFor(const MushafRenderer::Palette &palette) {
+    const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
+    OrnamentColors c;
+    c.stroke = palette.dark
+        ? QColor(198, 158, 96, 232)
+        : (isSepia ? QColor(138, 92, 36) : QColor(152, 102, 42));
+    c.strokeSoft = palette.dark
+        ? QColor(168, 130, 74, 150)
+        : (isSepia ? QColor(162, 114, 54, 195) : QColor(178, 126, 62, 195));
+    c.wingFill = palette.dark
+        ? QColor(38, 32, 24)
+        : (isSepia ? QColor(232, 212, 178) : QColor(242, 226, 200));
+    c.petalHi = palette.dark
+        ? QColor(56, 47, 35)
+        : (isSepia ? QColor(244, 233, 212) : QColor(251, 244, 232));
+    return c;
+}
+
+// Paints a single illuminated gold Ayah end-marker rosette (۝١) centered at (xCenter, yCenter)
+// matching the Surah header banner's bronze-gold palette across Day, Sepia, and Night modes.
+void paintGoldAyahMarker(QPainter *p,
+                         qreal xRight,
+                         qreal yCenter,
+                         qreal rawW,
+                         qreal scale,
+                         const QFont &font,
+                         qreal fmH,
+                         const QString &markText,
+                         const MushafRenderer::Palette &palette) {
+    const OrnamentColors oc = ornamentColorsFor(palette);
+    const qreal dispW = rawW * scale;
+    const qreal cx = xRight - dispW * 0.5;
+    const qreal rx = dispW * 0.34;
+    const qreal ry = dispW * 0.37;
+
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
+    QColor halo = oc.wingFill;
+    halo.setAlphaF(palette.dark ? 0.72 : 0.78);
+    p->setPen(Qt::NoPen);
+    p->setBrush(halo);
+    p->drawEllipse(QPointF(cx, yCenter + dispW * 0.02), rx, ry);
+    p->restore();
+
+    p->save();
+    p->translate(xRight, yCenter);
+    p->scale(scale, scale);
+    p->setFont(font);
+    p->setPen(oc.stroke);
+    p->drawText(QRectF(-rawW - 12, -fmH * 0.55, rawW + 12, fmH * 1.1),
+                Qt::AlignRight | Qt::AlignVCenter, markText);
+    p->restore();
+}
+
+// Draws an RTL Arabic line with flush-exact width, painting regular Quranic text in `palette.ink`
+// and every Ayah end-marker (`parsed[i].end`) in matching Madinah gold with a subtle warm rosette fill!
+void drawLineWithGoldAyahMarkers(QPainter *p,
+                                 const QVector<ParsedWord> &parsed,
+                                 const QStringList &words,
+                                 const QString &fullTxt,
+                                 qreal finalW,
+                                 qreal lineRight,
+                                 qreal yCenter,
+                                 qreal scale,
+                                 const QFont &lineFont,
+                                 const QFontMetricsF &fm,
+                                 qreal fmH,
+                                 const MushafRenderer::Palette &palette) {
+    bool hasEnd = false;
+    for (const auto &pw : parsed) {
+        if (pw.end) {
+            hasEnd = true;
+            break;
         }
-        const int id = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/surah-name-v2.ttf"));
-        if (id >= 0)
-            s_family = QFontDatabase::applicationFontFamilies(id).value(0);
-    });
-    return s_family;
+    }
+    if (!hasEnd) {
+        p->save();
+        p->translate(lineRight, yCenter);
+        p->scale(scale, scale);
+        p->setFont(lineFont);
+        p->setPen(palette.ink);
+        p->drawText(QRectF(-finalW - 24, -fmH * 0.55, finalW + 24, fmH * 1.1),
+                    Qt::AlignRight | Qt::AlignVCenter, fullTxt);
+        p->restore();
+        return;
+    }
+
+    struct Segment {
+        QString text;
+        qreal rawW = 0.0;
+        bool isEnd = false;
+    };
+    QVector<Segment> segs;
+    segs.reserve(6);
+
+    int i = 0;
+    const int n = qMin(parsed.size(), words.size());
+    while (i < n) {
+        if (parsed[i].end) {
+            Segment s;
+            s.text = words[i];
+            s.rawW = fm.horizontalAdvance(s.text);
+            s.isEnd = true;
+            segs.append(s);
+            ++i;
+        } else {
+            int j = i + 1;
+            while (j < n && !parsed[j].end)
+                ++j;
+            Segment s;
+            s.text = (j - i == 1) ? words[i] : words.mid(i, j - i).join(QChar(0x0020));
+            s.rawW = fm.horizontalAdvance(s.text);
+            s.isEnd = false;
+            segs.append(s);
+            i = j;
+        }
+    }
+
+    qreal sumW = 0.0;
+    for (const auto &s : segs)
+        sumW += s.rawW;
+    const qreal gapRaw = (segs.size() > 1) ? (finalW - sumW) / qreal(segs.size() - 1) : 0.0;
+
+    qreal cursor = lineRight;
+    for (const auto &s : segs) {
+        if (s.isEnd) {
+            paintGoldAyahMarker(p, cursor, yCenter, s.rawW, scale, lineFont, fmH, s.text, palette);
+        } else {
+            p->save();
+            p->translate(cursor, yCenter);
+            p->scale(scale, scale);
+            p->setFont(lineFont);
+            p->setPen(palette.ink);
+            p->drawText(QRectF(-s.rawW - 20, -fmH * 0.55, s.rawW + 20, fmH * 1.1),
+                        Qt::AlignRight | Qt::AlignVCenter, s.text);
+            p->restore();
+        }
+        cursor -= (s.rawW + gapRaw) * scale;
+    }
 }
 
 // Builds the authentic Madinah Mushaf illuminated Surah header banner (double golden-ochre
 // rectangular frame, symmetrical arabesque floral medallions & vine scrolls in both wings,
-// scalloped outer end-caps, and a pointed-ogee central cartouche) and paints the Thuluth
-// calligraphic Surah title dead-center inside it.
+// scalloped outer end-caps, and a pointed-ogee central cartouche) and paints a crisp,
+// modern calligraphic Surah title dead-center inside it.
 void paintSurahBanner(QPainter *p,
                       qreal x,
                       qreal yCenter,
                       qreal W,
                       qreal H,
                       int surahNum,
-                      const QString &fallbackTitle,
+                      const QString &titleText,
                       const QFont &baseFont,
                       const QFontMetricsF &baseFm,
                       qreal fallbackScale,
                       const MushafRenderer::Palette &palette) {
+    Q_UNUSED(surahNum);
+    Q_UNUSED(baseFm);
+    Q_UNUSED(fallbackScale);
     const qreal y = yCenter - H * 0.5;
     const qreal cx = x + W * 0.5;
     const qreal cy = yCenter;
@@ -217,20 +350,11 @@ void paintSurahBanner(QPainter *p,
     const qreal penMain = qBound(0.85, H * 0.022, 1.55);
     const qreal penFine = qBound(0.60, H * 0.015, 1.05);
 
-    // Harmonious Madinah ochre-bronze palette (Day / Sepia / Night).
-    const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
-    const QColor strokeCol = palette.dark
-        ? QColor(192, 152, 92, 224)
-        : (isSepia ? QColor(138, 92, 36) : QColor(152, 102, 42));
-    const QColor strokeSoft = palette.dark
-        ? QColor(168, 130, 74, 150)
-        : (isSepia ? QColor(162, 114, 54, 195) : QColor(178, 126, 62, 195));
-    const QColor wingFill = palette.dark
-        ? QColor(38, 32, 24)
-        : (isSepia ? QColor(232, 212, 178) : QColor(242, 226, 200));
-    const QColor petalHi = palette.dark
-        ? QColor(56, 47, 35)
-        : (isSepia ? QColor(244, 233, 212) : QColor(251, 244, 232));
+    const OrnamentColors oc = ornamentColorsFor(palette);
+    const QColor strokeCol = oc.stroke;
+    const QColor strokeSoft = oc.strokeSoft;
+    const QColor wingFill = oc.wingFill;
+    const QColor petalHi = oc.petalHi;
     const QColor centerFill = palette.paper;
 
     p->save();
@@ -481,42 +605,28 @@ void paintSurahBanner(QPainter *p,
     p->setPen(QPen(strokeCol, penMain, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
     p->drawRect(outerRect);
 
-    // 5. Authentic King Fahd Complex Madinah Thuluth Surah Calligraphy dead-center in the cartouche!
-    const QString surahFam = surahNameFontFamily();
-    bool drewCalligraphicTitle = false;
-    if (!surahFam.isEmpty() && surahNum >= 1 && surahNum <= 114) {
-        QFont sf(surahFam);
-        sf.setPixelSize(64);
-        sf.setHintingPreference(QFont::PreferNoHinting);
-        const QString ligCode = QStringLiteral("surah%1").arg(surahNum, 3, 10, QChar('0'));
-        QPainterPath glyphPath;
-        glyphPath.addText(0.0, 0.0, sf, ligCode);
-        const QRectF br = glyphPath.boundingRect();
-        if (br.width() > 2.0 && br.height() > 2.0) {
-            const qreal maxTitleH = cartHalfH * 1.72;
-            const qreal maxTitleW = (halfCartouche - cartHalfH * 0.85) * 1.78;
-            const qreal sc = qMin(maxTitleH / br.height(), maxTitleW / br.width());
-            p->save();
-            p->translate(cx, cy);
-            p->scale(sc, sc);
-            p->translate(-br.center());
-            p->setPen(Qt::NoPen);
-            p->setBrush(palette.ink);
-            p->drawPath(glyphPath);
-            p->restore();
-            drewCalligraphicTitle = true;
-        }
-    }
+    // 5. Clean modern calligraphic Surah title (DigitalKhatt New Madina, unified plain alifs)
+    // optically centered inside the golden cartouche via exact vector ink bounds.
+    QString cleanTitle = titleText;
+    cleanTitle.replace(QChar(0x0671), QChar(0x0627));
+    QFont titleFont = baseFont;
+    titleFont.setPixelSize(64);
+    titleFont.setHintingPreference(QFont::PreferNoHinting);
 
-    if (!drewCalligraphicTitle) {
-        const qreal tw = baseFm.horizontalAdvance(fallbackTitle);
+    QPainterPath titlePath;
+    titlePath.addText(0.0, 0.0, titleFont, cleanTitle);
+    const QRectF br = titlePath.boundingRect();
+    if (br.width() > 2.0 && br.height() > 2.0) {
+        const qreal maxTitleH = cartHalfH * 1.48;
+        const qreal maxTitleW = (halfCartouche - cartHalfH * 0.85) * 1.82;
+        const qreal sc = qMin(maxTitleH / br.height(), maxTitleW / br.width());
         p->save();
         p->translate(cx, cy);
-        p->scale(fallbackScale, fallbackScale);
-        p->setFont(baseFont);
-        p->setPen(palette.ink);
-        p->drawText(QRectF(-tw * 0.5 - 20, -baseFm.height() * 0.55, tw + 40, baseFm.height() * 1.1),
-                    Qt::AlignCenter, fallbackTitle);
+        p->scale(sc, sc);
+        p->translate(-br.center());
+        p->setPen(Qt::NoPen);
+        p->setBrush(palette.ink);
+        p->drawPath(titlePath);
         p->restore();
     }
 
@@ -719,11 +829,13 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 visibleLines.append(lv);
         }
         const int count = visibleLines.size();
-        const qreal lineH = qMin(bodyH / qMax(1, count + 1), bodyH * 0.112);
+        // Tightened, harmonious opening line rhythm (still airier than 15-line pages without
+        // excessive vertical gaps) centered cleanly on the page.
+        const qreal lineH = qMin(bodyH / qMax(1, count + 1), bodyH * 0.084);
         const qreal totalH = lineH * count;
         const qreal startY = topY + (bodyH - totalH) * 0.5;
         // Identical harmonious font scale for both Page 1 (Al-Fatihah) and Page 2 (Al-Baqarah).
-        qreal openScale = qMin(targetW / 740.0, (lineH * 0.62) / renderPx);
+        qreal openScale = qMin(targetW / 740.0, (lineH * 0.72) / renderPx);
 
         for (const QVariant &lv : visibleLines) {
             const QVariantMap lo = lv.toMap();
@@ -793,24 +905,25 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 const qreal basmW = bfm.horizontalAdvance(kMadinaBasmala);
                 const QRectF tight = bfm.tightBoundingRect(kMadinaBasmala);
                 const qreal markW = baseFm.horizontalAdvance(endMark);
-                const qreal gapPx = renderPx * 0.22;
-                const qreal totalRawW = basmW + gapPx + markW;
+                const qreal markDispW = markW * openScale;
+                const qreal gapDisp = renderPx * 0.24 * openScale;
 
                 qreal sc = standardScale * 1.03;
                 if (basmW > 1.0 && basmW * sc > targetW * 0.72)
                     sc = (targetW * 0.72) / basmW;
-                if (totalRawW > 1.0 && totalRawW * sc > targetW * 0.90)
-                    sc = (targetW * 0.90) / totalRawW;
+                if (basmW * sc + gapDisp + markDispW > targetW * 0.92)
+                    sc = (targetW * 0.92 - gapDisp - markDispW) / qMax(1.0, basmW);
                 if (tight.height() > 1.0 && tight.height() * sc > standardLineH * 0.90)
                     sc = (standardLineH * 0.90) / tight.height();
 
-                const qreal fullW = totalRawW * sc;
+                const qreal basmDispW = basmW * sc;
+                const qreal fullW = markDispW + gapDisp + basmDispW;
                 const qreal cx = padX + targetW * 0.5;
                 const qreal leftX = cx - fullW * 0.5;
-                const qreal basmStartX = leftX + (markW + gapPx) * sc;
+                const qreal basmStartX = leftX + markDispW + gapDisp;
                 const qreal opticalDy = -(tight.top() + tight.bottom()) * 0.5 * sc;
 
-                const QRectF box(leftX - 4, yCenter - lineH * 0.42, fullW + 8, lineH * 0.84);
+                const QRectF box(leftX - 4, yCenter - lineH * 0.44, fullW + 8, lineH * 0.88);
                 if (outHitBoxes)
                     outHitBoxes->append({box, QStringLiteral("1:1")});
                 if (selectedKey == QLatin1String("1:1")) {
@@ -821,8 +934,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 if (bookmarkedSet.contains(QStringLiteral("1:1"))) {
                     QColor bm = palette.accent;
                     bm.setAlphaF(0.82);
-                    const qreal mw = markW * sc;
-                    p->fillRect(QRectF(leftX + mw * 0.22, yCenter + lineH * 0.34, mw * 0.56, 2.0), bm);
+                    p->fillRect(QRectF(leftX + markDispW * 0.22, yCenter + lineH * 0.36, markDispW * 0.56, 2.0), bm);
                 }
 
                 // Draw exact calligraphic Basmalah (`basm=1`)
@@ -834,15 +946,9 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 p->drawText(QPointF(0.0, 0.0), kMadinaBasmala);
                 p->restore();
 
-                // Draw ۝١ ayah end medallion cleanly to the left of the Basmalah
-                p->save();
-                p->translate(leftX + markW * sc * 0.5, yCenter);
-                p->scale(openScale, openScale);
-                p->setFont(baseFont);
-                p->setPen(palette.ink);
-                p->drawText(QRectF(-markW * 0.5 - 12, -baseFmH * 0.55, markW + 24, baseFmH * 1.1),
-                            Qt::AlignCenter, endMark);
-                p->restore();
+                // Draw illuminated gold ۝١ ayah end medallion cleanly to the left of the Basmalah
+                paintGoldAyahMarker(p, leftX + markDispW, yCenter, markW, openScale,
+                                    baseFont, baseFmH, endMark, palette);
                 continue;
             }
 
@@ -886,14 +992,8 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 cursor -= (ww + spAdv);
             }
 
-            p->save();
-            p->translate(lineRight, yCenter);
-            p->scale(openScale, openScale);
-            p->setFont(openFont);
-            p->setPen(palette.ink);
-            p->drawText(QRectF(-rawW - 20, -openFm.height() * 0.55, rawW + 20, openFm.height() * 1.1),
-                        Qt::AlignRight | Qt::AlignVCenter, fullTxt);
-            p->restore();
+            drawLineWithGoldAyahMarkers(p, parsed, tokens, fullTxt, rawW, lineRight, yCenter,
+                                        openScale, openFont, openFm, openFm.height(), palette);
 
             for (const auto &wq : waqfs)
                 paintWaqfMark(p, wq, yCenter, lineH, openScale, baseFont, baseFm, palette.ink);
@@ -966,14 +1066,8 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                         waqfs.append({parsed[wi].waqf, cursor - ww - qMax(spaceW * 0.40, 3.0), needsExtraWaqfLift(parsed[wi].text)});
                     cursor -= (ww + spaceW);
                 }
-                p->save();
-                p->translate(lineRight, yCenter);
-                p->scale(uniformScale, uniformScale);
-                p->setFont(baseFont);
-                p->setPen(palette.ink);
-                p->drawText(QRectF(-curW - 20, -baseFm.height() * 0.55, curW + 20, baseFm.height() * 1.1),
-                            Qt::AlignRight | Qt::AlignVCenter, txt);
-                p->restore();
+                drawLineWithGoldAyahMarkers(p, parsed, words, txt, curW, lineRight, yCenter,
+                                            uniformScale, baseFont, baseFm, baseFmH, palette);
                 for (const auto &wq : waqfs)
                     paintWaqfMark(p, wq, yCenter, lineH, uniformScale, baseFont, baseFm, palette.ink);
                 continue;
@@ -1078,14 +1172,9 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 }
             }
 
-            p->save();
-            p->translate(rightX, yCenter);
-            p->scale(lineScale, lineScale);
-            p->setFont(lineFont);
-            p->setPen(palette.ink);
-            p->drawText(QRectF(-finalW - 24, -baseFmH * 0.55, finalW + 24, baseFmH * 1.1),
-                        Qt::AlignRight | Qt::AlignVCenter, txt);
-            p->restore();
+            const QFontMetricsF lineFm = (ws > 0.0) ? QFontMetricsF(lineFont) : baseFm;
+            drawLineWithGoldAyahMarkers(p, parsed, words, txt, finalW, rightX, yCenter,
+                                        lineScale, lineFont, lineFm, baseFmH, palette);
 
             for (const auto &wq : waqfs)
                 paintWaqfMark(p, wq, yCenter, lineH, lineScale, baseFont, baseFm, palette.ink);
