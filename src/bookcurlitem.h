@@ -29,6 +29,7 @@ class BookCurlItem : public QQuickItem {
     Q_PROPERTY(QObject *appTheme READ themeObject WRITE setThemeObject NOTIFY themeChanged)
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY appearanceChanged)
     Q_PROPERTY(bool flipping READ flipping NOTIFY flippingChanged)
+    Q_PROPERTY(bool animating READ animating NOTIFY animatingChanged)
     Q_PROPERTY(int fps READ fps NOTIFY perfChanged)
     Q_PROPERTY(double frameMs READ frameMs NOTIFY perfChanged)
     Q_PROPERTY(double renderMs READ renderMs NOTIFY perfChanged)
@@ -55,6 +56,7 @@ public:
     void setFontFamily(const QString &family);
 
     bool flipping() const { return !m_curls.isEmpty() || !m_pendingLaunches.isEmpty() || m_dragging; }
+    bool animating() const { return m_animActive; }
     int fps() const { return m_fps; }
     double frameMs() const { return m_frameMs; }
     double renderMs() const { return m_renderMs; }
@@ -67,6 +69,7 @@ public:
     bool benchReportVisible() const { return m_benchReportVisible; }
     QVariantMap benchReport() const { return m_benchReport; }
 
+    Q_INVOKABLE void stepFrame();
     Q_INVOKABLE void previewCurl(qreal progress, qreal grabYRatio = 0.78);
     Q_INVOKABLE void previewWind();
     Q_INVOKABLE void dismissBenchReport();
@@ -78,6 +81,7 @@ signals:
     void themeChanged();
     void appearanceChanged();
     void flippingChanged();
+    void animatingChanged();
     void perfChanged();
     void benchChanged();
     void verseClicked(const QString &key);

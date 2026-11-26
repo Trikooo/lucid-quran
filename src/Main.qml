@@ -222,6 +222,13 @@ ApplicationWindow {
             }
         }
 
+        // Native Qt 6 VSync-locked animation driver: ticks directly inside QSGThreadedRenderLoop's
+        // polishAndSync() pass at native display Hz (60/120/144Hz) with zero post-swap round-trip!
+        FrameAnimation {
+            running: mushafBook.animating
+            onTriggered: mushafBook.stepFrame()
+        }
+
         // Smooth wheel turning with light debounce for trackpads.
         WheelHandler {
             enabled: !win.overlayOpen
