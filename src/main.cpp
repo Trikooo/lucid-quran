@@ -101,10 +101,10 @@ int main(int argc, char *argv[]) {
 
     const QString screenshot = parser.value(screenshotOption);
 
-    const int madinaId = QFontDatabase::addApplicationFont(":/fonts/madina.otf");
+    const int madinaId = QFontDatabase::addApplicationFont(":/fonts/oldmadina.otf");
     const QString quranFontFamily = madinaId >= 0
-        ? QFontDatabase::applicationFontFamilies(madinaId).value(0, "DigitalKhatt New Madina")
-        : QStringLiteral("DigitalKhatt New Madina");
+        ? QFontDatabase::applicationFontFamilies(madinaId).value(0, "DigitalKhatt Madina Quranic")
+        : QStringLiteral("DigitalKhatt Madina Quranic");
     QFontDatabase::addApplicationFont(":/fonts/Amiri-Regular.ttf");
     QFontDatabase::addApplicationFont(":/fonts/surah-name-v2.ttf");
 

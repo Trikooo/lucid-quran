@@ -198,7 +198,7 @@ private:
 
     Backend *m_backend = nullptr;
     Theme *m_theme = nullptr;
-    QString m_fontFamily = QStringLiteral("DigitalKhatt New Madina");
+    QString m_fontFamily = QStringLiteral("DigitalKhatt Madina Quranic");
 
     int m_displayPage = 1;
     qreal m_visualPage = 1.0;     // smoothly animated page position for dynamic outer stacked edges

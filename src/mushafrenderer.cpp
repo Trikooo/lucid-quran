@@ -737,12 +737,27 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 openScale = (targetW * 0.94) / tw;
         }
 
-        // Keep word spacing tight and natural on the special opening spread.
+        // Keep word spacing tight and natural on the special opening spread, and enable
+        // Classic 1405H sweeping final letterforms (`jt01=1`, e.g. curved ن in العالمين / الضالين).
         QFont openFont(fontFamily);
         openFont.setPixelSize(int(renderPx));
         openFont.setHintingPreference(QFont::PreferNoHinting);
         openFont.setWordSpacing(-renderPx * 0.04);
+        openFont.setFeature(QFont::Tag("jt01"), 1);
         const QFontMetricsF openFm(openFont);
+
+        // Re-check openScale with jt01 sweeping letterforms so widest lines stay cleanly inside margins.
+        for (const QVariant &lv : visibleLines) {
+            const QVariantMap lo = lv.toMap();
+            if (lo.value("kind").toString() != "text")
+                continue;
+            QStringList tokens;
+            for (const QVariant &wv : lo.value("words").toList())
+                tokens.append(parseWord(wv.toMap()).text);
+            const qreal tw = openFm.horizontalAdvance(tokens.join(QChar(0x0020)));
+            if (tw * openScale > targetW * 0.94)
+                openScale = (targetW * 0.94) / tw;
+        }
 
         for (int i = 0; i < count; ++i) {
             const QVariantMap lo = visibleLines[i].toMap();
@@ -793,21 +808,24 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 const qreal basmW = bfm.horizontalAdvance(kMadinaBasmala);
                 const QRectF tight = bfm.tightBoundingRect(kMadinaBasmala);
                 const qreal markW = baseFm.horizontalAdvance(endMark);
-                const qreal gapPx = renderPx * 0.22;
-                const qreal totalRawW = basmW + gapPx + markW;
+                const qreal markDispW = markW * openScale;
+                const qreal gapDisp = renderPx * 0.24 * openScale;
 
+                // Exact same height, stroke weight, and grandeur as Al-Baqarah's Basmalah
+                // right across the spine (and every other Surah in the Mushaf)!
                 qreal sc = standardScale * 1.03;
                 if (basmW > 1.0 && basmW * sc > targetW * 0.72)
                     sc = (targetW * 0.72) / basmW;
-                if (totalRawW > 1.0 && totalRawW * sc > targetW * 0.90)
-                    sc = (targetW * 0.90) / totalRawW;
+                if (basmW * sc + gapDisp + markDispW > targetW * 0.92)
+                    sc = (targetW * 0.92 - gapDisp - markDispW) / qMax(1.0, basmW);
                 if (tight.height() > 1.0 && tight.height() * sc > standardLineH * 0.90)
                     sc = (standardLineH * 0.90) / tight.height();
 
-                const qreal fullW = totalRawW * sc;
+                const qreal basmDispW = basmW * sc;
+                const qreal fullW = markDispW + gapDisp + basmDispW;
                 const qreal cx = padX + targetW * 0.5;
                 const qreal leftX = cx - fullW * 0.5;
-                const qreal basmStartX = leftX + (markW + gapPx) * sc;
+                const qreal basmStartX = leftX + markDispW + gapDisp;
                 const qreal opticalDy = -(tight.top() + tight.bottom()) * 0.5 * sc;
 
                 const QRectF box(leftX - 4, yCenter - lineH * 0.42, fullW + 8, lineH * 0.84);
@@ -821,8 +839,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 if (bookmarkedSet.contains(QStringLiteral("1:1"))) {
                     QColor bm = palette.accent;
                     bm.setAlphaF(0.82);
-                    const qreal mw = markW * sc;
-                    p->fillRect(QRectF(leftX + mw * 0.22, yCenter + lineH * 0.34, mw * 0.56, 2.0), bm);
+                    p->fillRect(QRectF(leftX + markDispW * 0.22, yCenter + lineH * 0.34, markDispW * 0.56, 2.0), bm);
                 }
 
                 // Draw exact calligraphic Basmalah (`basm=1`)
@@ -836,7 +853,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
 
                 // Draw ۝١ ayah end medallion cleanly to the left of the Basmalah
                 p->save();
-                p->translate(leftX + markW * sc * 0.5, yCenter);
+                p->translate(leftX + markDispW * 0.5, yCenter);
                 p->scale(openScale, openScale);
                 p->setFont(baseFont);
                 p->setPen(palette.ink);
