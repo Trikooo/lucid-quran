@@ -595,6 +595,12 @@ ApplicationWindow {
                                            + "  |  max " + Number(benchOverlay.rep.sgCleanMaxMs || 0).toFixed(2) + "ms"
                                     },
                                     {
+                                        k: "GPU Render Pass",
+                                        v: "avg " + Number(benchOverlay.rep.gpuAvgMs || 0).toFixed(2) + "ms"
+                                           + "  |  P99 " + Number(benchOverlay.rep.gpuP99Ms || 0).toFixed(2) + "ms"
+                                           + "  |  max " + Number(benchOverlay.rep.gpuMaxMs || 0).toFixed(2) + "ms"
+                                    },
+                                    {
                                         k: "GPU Texture Uploads",
                                         v: "pre-uploaded (idle): " + (benchOverlay.rep.preGpuUploads || 0)
                                            + "  |  on-demand: " + (benchOverlay.rep.demandGpuUploads || 0)

@@ -179,94 +179,109 @@ void main() {
         }
     }
 
-    // Layer 3: Analytic SDF distance-hardening soft cast shadow from elevated curled flap.
+    // Layers 3 & 4: Curled back sheet + analytic SDF cast shadow.
+    // Evaluate back-flap coverage FIRST so opaque flap pixels skip the shadow SDF completely!
     if (drawBacks) {
-        float zEst;
-        if (d <= 0.0) {
-            float uCyl = clamp(-d / R, 0.0, 1.0);
-            zEst = R * (1.0 + sqrt(max(0.0, 1.0 - uCyl * uCyl)));
-        } else {
-            zEst = 2.0 * R * exp(-d / max(1.0, leafW * 0.34));
+        vec4 backCol = vec4(0.0);
+        float covB = 0.0;
+
+        if (d >= -R - 1.0) {
+            vec2 qBack;
+            float nN = 0.0;
+            float nZ = 1.0;
+            float cylCov = 1.0;
+            float valleyDecay = 1.0;
+
+            if (d >= 0.0) {
+                qBack = P - N * (2.0 * d + PI * R);
+                valleyDecay = exp(-d / max(6.0, R * 0.95));
+            } else {
+                float uCyl = clamp(-d / R, 0.0, 1.0);
+                float alpha = asin(uCyl);
+                qBack = P - N * (d + R * (PI - alpha));
+                nN = -uCyl;
+                nZ = sqrt(max(0.0, 1.0 - uCyl * uCyl));
+                cylCov = smoothstep(R + 0.70, R - 0.70, -d);
+                valleyDecay = exp(-uCyl * 2.1);
+            }
+
+            float sdB = sdLeaf(qBack, leafX0, leafW, leafH);
+            covB = smoothstep(0.65, -0.65, sdB) * cylCov;
+            if (covB > 0.001) {
+                vec2 uvF = leafUV(qBack, leafX0, leafW, leafH);
+                vec2 uvB = vec2(1.0 - uvF.x, uvF.y);
+
+                vec3 bTex = TEX_SAMPLE(uBackTex, uvB).rgb;
+                vec3 fBleed = TEX_SAMPLE(uFrontTex, uvF).rgb;
+                vec3 paperCol = mix(bTex, fBleed, (isDark > 0.5 ? 0.025 : 0.055) * bell);
+
+                float shadeAmt;
+                float hiAmt;
+                if (d >= 0.0) {
+                    float diffDark = (1.0 - lightDir.y) * (isDark > 0.5 ? 0.26 : 0.14) * valleyDecay;
+                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.20 : 0.12);
+                    shadeAmt = clamp((diffDark + valleyAO) * bell, 0.0, 0.52);
+                    hiAmt = 0.822 * (isDark > 0.5 ? 0.12 : 0.30) * valleyDecay * bell;
+                } else {
+                    float ndotl = max(0.0, nN * lightDir.x + nZ * lightDir.y);
+                    float spec  = pow(max(0.0, nN * halfVec.x + nZ * halfVec.y), 13.0);
+                    float fresnel = pow(1.0 - nZ, 2.8) * smoothstep(0.0, 0.28, nZ);
+
+                    float lipDark  = (1.0 - smoothstep(0.0, 0.34, nZ)) * (isDark > 0.5 ? 0.34 : 0.22);
+                    float diffDark = (1.0 - ndotl) * (isDark > 0.5 ? 0.26 : 0.14);
+                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.20 : 0.12);
+                    shadeAmt = clamp((lipDark + diffDark + valleyAO) * bell, 0.0, 0.52);
+                    hiAmt = (spec * (isDark > 0.5 ? 0.12 : 0.30)
+                           + fresnel * (isDark > 0.5 ? 0.06 : 0.13)) * bell;
+                }
+
+                vec3 litCol = mix(paperCol, shCol, shadeAmt);
+                litCol = mix(litCol, hiCol, clamp(hiAmt, 0.0, 0.38));
+
+                float rimCatch = smoothstep(1.3, 0.0, abs(sdB)) * (isDark > 0.5 ? 0.12 : 0.26) * bell;
+                litCol = mix(litCol, hiCol, rimCatch);
+                backCol = vec4(litCol * covB, covB);
+            }
         }
-        float zNorm = clamp(zEst / max(1.0, 2.0 * R), 0.0, 1.0);
 
-        vec2 shOffset = (N * 0.26 + vec2(0.0, 0.11)) * zEst * (0.45 + 0.55 * bell);
-        vec2 pSh = P - shOffset;
-        float dSh = dot(pSh - M, N);
+        if (covB < 0.995 && d > -R * 1.45) {
+            float zEst;
+            if (d <= 0.0) {
+                float uCyl = clamp(-d / R, 0.0, 1.0);
+                zEst = R * (1.0 + sqrt(max(0.0, 1.0 - uCyl * uCyl)));
+            } else {
+                zEst = 2.0 * R * exp(-d / max(1.0, leafW * 0.34));
+            }
+            float zNorm = clamp(zEst / max(1.0, 2.0 * R), 0.0, 1.0);
 
-        float sdSh;
-        if (dSh >= 0.0) {
-            vec2 qSh = pSh - N * (2.0 * dSh + PI * R);
-            sdSh = sdLeaf(qSh, leafX0, leafW, leafH);
-        } else {
-            float uSh = clamp(-dSh / R, 0.0, 1.0);
-            float aSh = asin(uSh);
-            vec2 qSh = pSh - N * (dSh + R * (PI - aSh));
-            float beyondRoll = max(0.0, -dSh - R);
-            sdSh = sdLeaf(qSh, leafX0, leafW, leafH) + beyondRoll;
+            vec2 shOffset = (N * 0.26 + vec2(0.0, 0.11)) * zEst * (0.45 + 0.55 * bell);
+            vec2 pSh = P - shOffset;
+            float dSh = dot(pSh - M, N);
+
+            float sdSh;
+            if (dSh >= 0.0) {
+                vec2 qSh = pSh - N * (2.0 * dSh + PI * R);
+                sdSh = sdLeaf(qSh, leafX0, leafW, leafH);
+            } else {
+                float uSh = clamp(-dSh / R, 0.0, 1.0);
+                float aSh = asin(uSh);
+                vec2 qSh = pSh - N * (dSh + R * (PI - aSh));
+                float beyondRoll = max(0.0, -dSh - R);
+                sdSh = sdLeaf(qSh, leafX0, leafW, leafH) + beyondRoll;
+            }
+
+            float blurFlap = mix(6.0, max(22.0, R * 0.85), pow(zNorm, 0.72));
+            float shT = clamp((sdSh + blurFlap * 0.30) / max(1.0, blurFlap * 1.65), 0.0, 1.0);
+            float shCurve = 1.0 - shT * shT * (3.0 - 2.0 * shT);
+            float flapStr = (isDark > 0.5 ? 0.44 : 0.24) * smoothstep(0.0, 0.15, bell);
+            float flapShA = shCurve * shCurve * (0.28 + 0.72 * zNorm) * flapStr;
+            if (flapShA > 0.002) {
+                outCol = overPremul(vec4(shCol * flapShA, flapShA), outCol);
+            }
         }
 
-        float blurFlap = mix(6.0, max(22.0, R * 0.85), pow(zNorm, 0.72));
-        float shT = clamp((sdSh + blurFlap * 0.30) / max(1.0, blurFlap * 1.65), 0.0, 1.0);
-        float shCurve = 1.0 - shT * shT * (3.0 - 2.0 * shT);
-        float flapStr = (isDark > 0.5 ? 0.44 : 0.24) * smoothstep(0.0, 0.15, bell);
-        float flapShA = shCurve * shCurve * (0.28 + 0.72 * zNorm) * flapStr;
-        if (flapShA > 0.002) {
-            outCol = overPremul(vec4(shCol * flapShA, flapShA), outCol);
-        }
-    }
-
-    // Layer 4: Curled back sheet (upper cylinder roll + flat flipped flap) with C1 PBR lighting & translucency.
-    if (drawBacks && d >= -R - 1.0) {
-        vec2 qBack;
-        float nN = 0.0;
-        float nZ = 1.0;
-        float cylCov = 1.0;
-        float valleyDecay = 1.0;
-
-        if (d >= 0.0) {
-            qBack = P - N * (2.0 * d + PI * R);
-            valleyDecay = exp(-d / max(6.0, R * 0.95));
-        } else {
-            float uCyl = clamp(-d / R, 0.0, 1.0);
-            float alpha = asin(uCyl);
-            qBack = P - N * (d + R * (PI - alpha));
-            nN = -uCyl;
-            nZ = sqrt(max(0.0, 1.0 - uCyl * uCyl));
-            cylCov = smoothstep(R + 0.70, R - 0.70, -d);
-            valleyDecay = exp(-uCyl * 2.1);
-        }
-
-        float sdB = sdLeaf(qBack, leafX0, leafW, leafH);
-        float covB = smoothstep(0.65, -0.65, sdB) * cylCov;
         if (covB > 0.001) {
-            vec2 uvF = leafUV(qBack, leafX0, leafW, leafH);
-            vec2 uvB = vec2(1.0 - uvF.x, uvF.y);
-
-            vec3 bTex = TEX_SAMPLE(uBackTex, uvB).rgb;
-            vec3 fBleed = TEX_SAMPLE(uFrontTex, uvF).rgb;
-            vec3 paperCol = mix(bTex, fBleed, (isDark > 0.5 ? 0.025 : 0.055) * bell);
-
-            float ndotl = max(0.0, nN * lightDir.x + nZ * lightDir.y);
-            float spec  = pow(max(0.0, nN * halfVec.x + nZ * halfVec.y), 13.0);
-            float fresnel = pow(1.0 - nZ, 2.8) * smoothstep(0.0, 0.28, nZ);
-
-            float flatFade = (d >= 0.0) ? valleyDecay : 1.0;
-            float lipDark  = (1.0 - smoothstep(0.0, 0.34, nZ)) * (isDark > 0.5 ? 0.34 : 0.22);
-            float diffDark = (1.0 - ndotl) * (isDark > 0.5 ? 0.26 : 0.14) * flatFade;
-            float valleyAO = valleyDecay * (isDark > 0.5 ? 0.20 : 0.12);
-
-            float shadeAmt = clamp((lipDark + diffDark + valleyAO) * bell, 0.0, 0.52);
-            vec3 litCol = mix(paperCol, shCol, shadeAmt);
-
-            float hiAmt = (spec * (isDark > 0.5 ? 0.12 : 0.30) * flatFade
-                         + fresnel * (isDark > 0.5 ? 0.06 : 0.13)) * bell;
-            litCol = mix(litCol, hiCol, clamp(hiAmt, 0.0, 0.38));
-
-            float rimCatch = smoothstep(1.3, 0.0, abs(sdB)) * (isDark > 0.5 ? 0.12 : 0.26) * bell;
-            litCol = mix(litCol, hiCol, rimCatch);
-
-            outCol = overPremul(vec4(litCol * covB, covB), outCol);
+            outCol = overPremul(backCol, outCol);
         }
     }
 

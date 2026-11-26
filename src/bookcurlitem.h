@@ -217,6 +217,8 @@ private:
     bool m_animActive = false;
     QMetaObject::Connection m_vsyncConn;
     QMetaObject::Connection m_perfSwapConn;
+    QMetaObject::Connection m_beforeRenderConn;
+    QMetaObject::Connection m_afterRenderConn;
     QTimer m_fallbackTimer;
     QTimer m_prewarmTimer;
     QTimer m_perfIdleTimer;
@@ -240,6 +242,9 @@ private:
     // Lock-free packed render-thread sample: bits 0..23 = sgUs, 24..31 = demandUploads,
     // 32..39 = preUploads, 40..51 = gpuTexCount, bit 63 = valid.
     std::atomic<quint64> m_lastSgPacked{0};
+    // Lock-free GPU render-pass timing (beforeRendering -> afterRendering on Render thread).
+    std::atomic<qint64> m_renderStartNs{0};
+    std::atomic<int> m_lastGpuRenderUs{0};
 
     // Automatic Full-Mushaf (1->604 or 604->1) zero-allocation benchmark recorder.
     struct BenchSession {
@@ -253,6 +258,7 @@ private:
         QVector<float> guiTickDts;
         QVector<float> sgUploadDts;
         QVector<float> sgCleanDts;
+        QVector<float> gpuRenderDts;
         QVector<float> workerDts;
         int turnRequests = 0;
         int sheetsLaunched = 0;

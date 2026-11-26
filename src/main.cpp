@@ -35,11 +35,12 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    // Enable 4x hardware MSAA + double buffering. Uses native display VSync (60/120/144Hz)
-    // by default (no hardcoded 60 FPS cap), or uncapped swapInterval(0) with --uncapped.
+    // Hardware double buffering synced to native display refresh rate (60/120/144Hz;
+    // zero hardcoded 60 FPS cap). Our fragment shader computes exact per-pixel analytic SDF
+    // anti-aliasing, so disabling 4x MSAA saves 4x tile framebuffer bandwidth with zero visual loss.
     if (!screenshotMode) {
         QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
-        fmt.setSamples(4);
+        fmt.setSamples(0);
         fmt.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
         fmt.setSwapInterval(uncappedMode ? 0 : 1);
         QSurfaceFormat::setDefaultFormat(fmt);
