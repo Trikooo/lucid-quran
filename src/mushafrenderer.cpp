@@ -2,10 +2,14 @@
 
 #include <QFont>
 #include <QFontMetricsF>
+#include <QGlyphRun>
+#include <QHash>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRawFont>
 #include <QSet>
+#include <QTextLayout>
 #include <QVariantList>
 #include <cmath>
 
@@ -116,41 +120,110 @@ ParsedWord parseWord(const QVariantMap &wm) {
     return out;
 }
 
-bool needsExtraWaqfLift(const QString &word) {
-    int trailingMarks = 0;
-    bool hasUpperStacked = false;
-    for (int i = word.size() - 1; i >= 0; --i) {
-        const ushort u = word[i].unicode();
-        if (isCombining(u)) {
-            // Shadda, tanween damma/fatha (including open idgham/ikhfa forms), madda, superscript alif stack tall.
-            if (u == 0x0651 || u == 0x064B || u == 0x064C || u == 0x08F0 || u == 0x08F1
-                || u == 0x0653 || u == 0x0670 || u == 0x065E)
-                hasUpperStacked = true;
-            ++trailingMarks;
-            continue;
-        }
-        if (hasUpperStacked && trailingMarks >= 2)
-            return true;
-        switch (u) {
-        case 0x0622: case 0x0623: case 0x0625: case 0x0627: case 0x0671: // alif forms
-        case 0x0644: case 0x0643: case 0x0637: case 0x0638:              // lam, kaf, ta, za
-            return true;
-        default:
-            return hasUpperStacked;
+struct WaqfGlyphBounds {
+    QString family;
+    int px = 0;
+    QRectF br[6]; // 0x06D6..0x06DB exact ink rects relative to baseline (0, 0)
+};
+
+QRectF waqfInkBounds(const QFont &baseFont, ushort u) {
+    if (u < 0x06D6 || u > 0x06DB)
+        return {};
+    thread_local WaqfGlyphBounds cache;
+    if (cache.family != baseFont.family() || cache.px != baseFont.pixelSize()) {
+        cache.family = baseFont.family();
+        cache.px = baseFont.pixelSize();
+        for (int k = 0; k < 6; ++k) {
+            QPainterPath path;
+            path.addText(0.0, 0.0, baseFont, QString(QChar(0x06D6 + k)));
+            cache.br[k] = path.boundingRect();
         }
     }
-    return false;
+    return cache.br[u - 0x06D6];
 }
+
+// Measures the highest (most negative, relative to baseline = 0) ink Y coordinate in unscaled
+// `baseFont` units for all glyphs of `text` whose horizontal ink overlaps [xMinScreen, xMaxScreen].
+// If `measureBottom` is true, instead measures the lowest (most positive, relative to baseline = 0)
+// ink Y coordinate (used to detect low descenders/kasras hanging down from the preceding line).
+qreal textInkExtentInScreenX(const QFont &font,
+                             const QString &text,
+                             qreal textLeftScreenX,
+                             qreal scale,
+                             qreal xMinScreen,
+                             qreal xMaxScreen,
+                             bool measureBottom) {
+    const qreal sentinel = measureBottom ? -1e9 : 1e9;
+    if (text.isEmpty() || scale <= 0.0)
+        return sentinel;
+    QTextLayout tl(text, font);
+    QTextOption opt;
+    opt.setTextDirection(Qt::RightToLeft);
+    opt.setAlignment(Qt::AlignLeft);
+    tl.setTextOption(opt);
+    tl.beginLayout();
+    QTextLine line = tl.createLine();
+    if (!line.isValid()) {
+        tl.endLayout();
+        return sentinel;
+    }
+    line.setLineWidth(1e6);
+    line.setPosition(QPointF(0.0, 0.0));
+    tl.endLayout();
+
+    const qreal originX = line.naturalTextRect().left();
+    const qreal lineAscent = line.ascent();
+    const qreal localMinX = (xMinScreen - textLeftScreenX) / scale;
+    const qreal localMaxX = (xMaxScreen - textLeftScreenX) / scale;
+
+    qreal bestY = sentinel;
+    const auto runs = tl.glyphRuns();
+    for (const QGlyphRun &gr : runs) {
+        const QRawFont rf = gr.rawFont();
+        const auto gids = gr.glyphIndexes();
+        const auto positions = gr.positions();
+        for (int k = 0; k < gids.size(); ++k) {
+            const QPainterPath gp = rf.pathForGlyph(gids[k]);
+            const QRectF gbr = gp.boundingRect();
+            if (gbr.isEmpty())
+                continue;
+            const qreal gx0 = (positions[k].x() - originX) + gbr.left();
+            const qreal gx1 = (positions[k].x() - originX) + gbr.right();
+            if (gx1 < localMinX || gx0 > localMaxX)
+                continue;
+            const qreal gy = (positions[k].y() - lineAscent) + (measureBottom ? gbr.bottom() : gbr.top());
+            if (measureBottom ? (gy > bestY) : (gy < bestY))
+                bestY = gy;
+        }
+    }
+    return bestY;
+}
+
+struct PrevLineGeometry {
+    bool valid = false;
+    QString text;
+    QFont font;
+    qreal leftX = 0.0;
+    qreal yCenter = 0.0;
+    qreal scale = 1.0;
+    qreal baselineOffset = 0.0;
+};
 
 struct WaqfPlacement {
     QString mark;
-    qreal anchorX = 0;
-    bool tallEnd = false;
+    qreal wordLeftX = 0.0;
+    qreal nextWordLeftX = 0.0;
+    qreal spAdv = 0.0;
+    qreal lineLeftMargin = 0.0;
+    qreal lineRightMargin = 0.0;
+    QString wordText;
+    QString nextWordText;
+    bool isLineEnd = false;
 };
 
-// Paints an elevated waqf pause mark cleanly above the trailing left edge of a word
-// so symbols like صلى (ۖ), قلى (ۗ), ج (ۚ), and the three dots (ۛ) never collide
-// with the baseline letters, tall ascenders, or stacked shadda/tanween marks.
+// Paints an ink-aware elevated waqf pause mark (ۖ ۗ ۘ ۙ ۚ ۛ) anchored by its exact glyph
+// bounding box, finding the clearest open pocket between the current word, neighboring word,
+// and preceding line so pause marks NEVER intersect tanween, shadda, saktah, or adjacent lines.
 void paintWaqfMark(QPainter *p,
                    const WaqfPlacement &wq,
                    qreal yCenter,
@@ -158,22 +231,102 @@ void paintWaqfMark(QPainter *p,
                    qreal baseScale,
                    const QFont &baseFont,
                    const QFontMetricsF &baseFm,
-                   const QColor &ink) {
+                   const QColor &ink,
+                   const PrevLineGeometry &prevLine) {
     if (wq.mark.isEmpty())
         return;
     const ushort u = wq.mark.at(0).unicode();
-    const qreal markScale = baseScale * (u == 0x06DB ? 0.92 : 0.84);
-    const qreal liftRatio = (u == 0x06DB) ? 0.37 : (wq.tallEnd ? 0.46 : 0.35);
-    const qreal liftY = lineH * liftRatio;
-    const qreal mw = baseFm.horizontalAdvance(wq.mark);
+    const QRectF markBR = waqfInkBounds(baseFont, u);
+    if (markBR.isEmpty())
+        return;
+
+    const qreal markScale = baseScale * (u == 0x06DB ? 0.90 : 0.78);
+    const qreal markDispW = markBR.width() * markScale;
+    const qreal markDispH = markBR.height() * markScale;
+
+    const qreal baseCx = wq.isLineEnd
+        ? qMax(wq.lineLeftMargin + markDispW * 0.52, wq.wordLeftX + markDispW * 0.18)
+        : (wq.wordLeftX - qBound(0.5, wq.spAdv * 0.36, 4.5));
+
+    // Exact baseline Y relative to yCenter in unscaled baseFont coordinates (measured empirically
+    // for Qt::AlignVCenter inside [-fmH*0.55, +fmH*0.55] on DigitalKhatt New Madina).
+    const qreal baselineOffset = (baseFm.ascent() - baseFm.descent()) * 0.5 - 2.0;
+    const qreal defaultBottomY = yCenter + (baselineOffset - 35.0) * baseScale;
+    const qreal minGapBelow = qMax(2.0, 4.4 * baseScale);
+    const qreal minGapAbove = qMax(1.6, 3.4 * baseScale);
+    const qreal scanHalfW = markDispW * 0.56 + qMax(0.8, 1.6 * baseScale);
+
+    // Evaluate small horizontal nudges around the natural pause boundary so if a tall diacritic
+    // (like saktah `ۜ` or `كُ`) rises underneath AND a low descender hangs from the line above,
+    // the waqf mark glides smoothly into the clearest nearby pocket.
+    static constexpr qreal kOffsets[] = {0.0, 4.0, -4.0, 8.0, -8.0, 12.0, -12.0};
+    qreal bestCx = baseCx;
+    qreal bestYBottom = defaultBottomY;
+    qreal bestScore = -1e9;
+
+    const qreal clampMinX = wq.lineLeftMargin + markDispW * 0.50;
+    const qreal clampMaxX = (wq.lineRightMargin > wq.lineLeftMargin)
+        ? (wq.lineRightMargin - markDispW * 0.50)
+        : (baseCx + 24.0);
+
+    for (const qreal dxRaw : kOffsets) {
+        if (wq.isLineEnd && dxRaw < 0.0)
+            continue;
+        const qreal cx = qBound(clampMinX, baseCx + dxRaw * baseScale, clampMaxX);
+        const qreal x0 = cx - scanHalfW;
+        const qreal x1 = cx + scanHalfW;
+
+        qreal topFontY = textInkExtentInScreenX(baseFont, wq.wordText, wq.wordLeftX, baseScale, x0, x1, false);
+        if (!wq.nextWordText.isEmpty()) {
+            const qreal nextTop = textInkExtentInScreenX(baseFont, wq.nextWordText, wq.nextWordLeftX, baseScale, x0, x1, false);
+            if (nextTop < topFontY)
+                topFontY = nextTop;
+        }
+
+        const qreal floorY = (topFontY < 1e8)
+            ? (yCenter + (baselineOffset + topFontY) * baseScale - minGapBelow)
+            : defaultBottomY;
+
+        qreal ceilingY = yCenter - lineH * 0.72;
+        if (prevLine.valid) {
+            const qreal prevBotFontY = textInkExtentInScreenX(prevLine.font, prevLine.text,
+                                                              prevLine.leftX, prevLine.scale,
+                                                              x0, x1, true);
+            if (prevBotFontY > -1e8) {
+                const qreal prevInkBotScreenY = prevLine.yCenter + (prevLine.baselineOffset + prevBotFontY) * prevLine.scale;
+                ceilingY = qMax(ceilingY, prevInkBotScreenY + minGapAbove);
+            }
+        }
+
+        const qreal room = (floorY - ceilingY) - markDispH;
+        qreal candYBottom = qMin(defaultBottomY, floorY);
+        if (candYBottom - markDispH < ceilingY) {
+            if (room >= 0.0)
+                candYBottom = ceilingY + markDispH;
+            else
+                candYBottom = (floorY + ceilingY + markDispH) * 0.5;
+        }
+
+        // Strongly prefer collision-free placements (room >= 0), and among collision-free candidates
+        // stay as close as possible to dx = 0 (the authentic pause boundary).
+        const qreal penalty = std::abs(dxRaw) * 0.35;
+        const qreal score = (room >= 0.0 ? (1000.0 + qMin(room, 8.0)) : (room * 12.0)) - penalty;
+        if (score > bestScore) {
+            bestScore = score;
+            bestCx = cx;
+            bestYBottom = candYBottom;
+            if (dxRaw == 0.0 && room >= 1.5)
+                break; // Natural spot is already completely clear — no need to test nudges!
+        }
+    }
 
     p->save();
-    p->translate(wq.anchorX, yCenter - liftY);
+    p->translate(bestCx, bestYBottom);
     p->scale(markScale, markScale);
+    p->translate(-markBR.center().x(), -markBR.bottom());
     p->setFont(baseFont);
     p->setPen(ink);
-    p->drawText(QRectF(-mw * 0.5 - 12, -baseFm.height() * 0.55, mw + 24, baseFm.height() * 1.1),
-                Qt::AlignCenter, wq.mark);
+    p->drawText(QPointF(0.0, 0.0), wq.mark);
     p->restore();
 }
 
@@ -987,10 +1140,18 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                     p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.36, ww * 0.56, 2.0), bm);
                 }
                 if (!parsed[wi].waqf.isEmpty()) {
-                    const qreal wx = (wi == parsed.size() - 1)
-                        ? (cursor - ww * 0.82)
-                        : (cursor - ww - qBound(1.0, spAdv * 0.28, 4.0));
-                    waqfs.append({parsed[wi].waqf, wx, needsExtraWaqfLift(parsed[wi].text)});
+                    const bool isEnd = (wi == parsed.size() - 1);
+                    const qreal wordLeftX = cursor - ww;
+                    const qreal nextWw = isEnd ? 0.0 : (wordWidths[wi + 1] * openScale);
+                    waqfs.append({parsed[wi].waqf,
+                                  wordLeftX,
+                                  isEnd ? 0.0 : (wordLeftX - spAdv - nextWw),
+                                  spAdv,
+                                  padX,
+                                  rightX,
+                                  parsed[wi].text,
+                                  isEnd ? QString() : parsed[wi + 1].text,
+                                  isEnd});
                 }
                 cursor -= (ww + spAdv);
             }
@@ -998,37 +1159,46 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
             drawLineWithGoldAyahMarkers(p, parsed, tokens, fullTxt, rawW, lineRight, yCenter,
                                         openScale, openFont, openFm, openFm.height(), palette);
 
+            const PrevLineGeometry noPrev;
             for (const auto &wq : waqfs)
-                paintWaqfMark(p, wq, yCenter, lineH, openScale, baseFont, baseFm, palette.ink);
+                paintWaqfMark(p, wq, yCenter, lineH, openScale, baseFont, baseFm, palette.ink, noPrev);
         }
     } else {
         const qreal lineH = bodyH / 15.0;
         const qreal uniformScale = qMin(targetW / 805.0, (lineH * 0.68) / renderPx);
+        const qreal baseLineOff = (baseFm.ascent() - baseFm.descent()) * 0.5 - 2.0;
+        PrevLineGeometry prevLine;
 
         for (int i = 0; i < lines.size(); ++i) {
             const QVariantMap lo = lines[i].toMap();
             const QString kind = lo.value("kind").toString();
             const qreal yCenter = topY + i * lineH + lineH * 0.5;
 
-            if (kind == "empty")
+            if (kind == "empty") {
+                prevLine.valid = false;
                 continue;
+            }
 
             if (kind == "heading") {
                 const QString txt = lo.value("text").toString();
                 const int surahNum = lo.value("surah").toInt();
                 paintSurahBanner(p, padX, yCenter, targetW, lineH * 0.92, surahNum, txt,
                                  baseFont, baseFm, uniformScale * 1.02, palette);
+                prevLine.valid = false;
                 continue;
             }
             if (kind == "basmala") {
                 paintCalligraphicBasmala(p, padX + targetW * 0.5, yCenter, targetW, lineH,
                                          uniformScale, fontFamily, palette.ink);
+                prevLine.valid = false;
                 continue;
             }
 
             const QVariantList wList = lo.value("words").toList();
-            if (wList.isEmpty())
+            if (wList.isEmpty()) {
+                prevLine.valid = false;
                 continue;
+            }
 
             QVector<ParsedWord> parsed;
             QStringList words;
@@ -1065,14 +1235,27 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                         hl.setAlphaF(0.16);
                         p->fillRect(box, hl);
                     }
-                    if (!parsed[wi].waqf.isEmpty())
-                        waqfs.append({parsed[wi].waqf, cursor - ww - qMax(spaceW * 0.40, 3.0), needsExtraWaqfLift(parsed[wi].text)});
+                    if (!parsed[wi].waqf.isEmpty()) {
+                        const bool isEnd = (wi == parsed.size() - 1);
+                        const qreal wordLeftX = cursor - ww;
+                        const qreal nextWw = isEnd ? 0.0 : (baseFm.horizontalAdvance(words[wi + 1]) * uniformScale);
+                        waqfs.append({parsed[wi].waqf,
+                                      wordLeftX,
+                                      isEnd ? 0.0 : (wordLeftX - spaceW - nextWw),
+                                      spaceW,
+                                      padX,
+                                      rightX,
+                                      words[wi],
+                                      isEnd ? QString() : words[wi + 1],
+                                      isEnd});
+                    }
                     cursor -= (ww + spaceW);
                 }
                 drawLineWithGoldAyahMarkers(p, parsed, words, txt, curW, lineRight, yCenter,
                                             uniformScale, baseFont, baseFm, baseFmH, palette);
                 for (const auto &wq : waqfs)
-                    paintWaqfMark(p, wq, yCenter, lineH, uniformScale, baseFont, baseFm, palette.ink);
+                    paintWaqfMark(p, wq, yCenter, lineH, uniformScale, baseFont, baseFm, palette.ink, prevLine);
+                prevLine = {true, txt, baseFont, lineRight - finalW, yCenter, uniformScale, baseLineOff};
                 continue;
             }
 
@@ -1153,25 +1336,42 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                         p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.38, ww * 0.56, 2.0), bm);
                     }
                     if (!parsed[wi].waqf.isEmpty()) {
-                        const qreal wx = (wi == parsed.size() - 1)
-                            ? (cursor - ww * 0.85)
-                            : (cursor - ww - qBound(1.0, spAdv * 0.25, 4.0));
-                        waqfs.append({parsed[wi].waqf, wx, needsExtraWaqfLift(parsed[wi].text)});
+                        const bool isEnd = (wi == parsed.size() - 1);
+                        const qreal wordLeftX = cursor - ww;
+                        const qreal nextWw = isEnd ? 0.0 : (wordWidths[wi + 1] * lineScale);
+                        waqfs.append({parsed[wi].waqf,
+                                      wordLeftX,
+                                      isEnd ? 0.0 : (wordLeftX - spAdv - nextWw),
+                                      spAdv,
+                                      padX,
+                                      rightX,
+                                      words[wi],
+                                      isEnd ? QString() : words[wi + 1],
+                                      isEnd});
                     }
                     cursor -= (ww + spAdv);
                 }
             } else {
                 // Fast wind-motion path: only shape the prefix up to actual waqf pause marks
                 // (1 HarfBuzz call per waqf mark instead of 12 per line!).
+                const qreal spAdv = (baseFm.horizontalAdvance(QStringLiteral(" ")) + ws) * lineScale;
                 for (int wi = 0; wi < parsed.size(); ++wi) {
                     if (parsed[wi].waqf.isEmpty())
                         continue;
+                    const bool isEnd = (wi == parsed.size() - 1);
                     const QString prefix = words.mid(0, wi + 1).join(QChar(0x0020));
                     const qreal prefixW = (baseFm.horizontalAdvance(prefix) + qreal(wi) * ws) * lineScale;
-                    const qreal wx = (wi == parsed.size() - 1)
-                        ? (rightX - prefixW + 6.0)
-                        : (rightX - prefixW - 2.5);
-                    waqfs.append({parsed[wi].waqf, wx, needsExtraWaqfLift(parsed[wi].text)});
+                    const qreal wordLeftX = rightX - prefixW;
+                    const qreal nextWw = isEnd ? 0.0 : (baseFm.horizontalAdvance(words[wi + 1]) * lineScale);
+                    waqfs.append({parsed[wi].waqf,
+                                  wordLeftX,
+                                  isEnd ? 0.0 : (wordLeftX - spAdv - nextWw),
+                                  spAdv,
+                                  padX,
+                                  rightX,
+                                  words[wi],
+                                  isEnd ? QString() : words[wi + 1],
+                                  isEnd});
                 }
             }
 
@@ -1180,7 +1380,9 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                                         lineScale, lineFont, lineFm, baseFmH, palette);
 
             for (const auto &wq : waqfs)
-                paintWaqfMark(p, wq, yCenter, lineH, lineScale, baseFont, baseFm, palette.ink);
+                paintWaqfMark(p, wq, yCenter, lineH, lineScale, baseFont, baseFm, palette.ink, prevLine);
+
+            prevLine = {true, txt, lineFont, rightX - finalW * lineScale, yCenter, lineScale, baseLineOff};
         }
     }
 
