@@ -14,7 +14,15 @@ ApplicationWindow {
     visibility: startFullscreen ? Window.FullScreen : Window.Windowed
     color: theme.paper
     title: backend.error ? qsTr("Quran")
-                         : qsTr("Quran — %1").arg(backend.pageLabel || "")
+                         : qsTr("Quran — %1").arg(win.settledPageLabel || "")
+    property string settledPageLabel: backend.pageLabel
+
+    Binding {
+        target: win
+        property: "settledPageLabel"
+        value: backend.pageLabel
+        when: !win.flipping
+    }
 
     Material.theme: Material.Dark
     Material.accent: theme.accent
@@ -350,11 +358,12 @@ ApplicationWindow {
             Text {
                 id: statusText
                 anchors.centerIn: parent
-                text: backend.selectedKey
-                      ? (backend.selectedVerse.reference + " · " + qsTr("page %1").arg(backend.selectedVerse.page))
-                      : (backend.spread.surahName + " · " + qsTr("Juz %1").arg(backend.spread.juz)
-                         + " · " + qsTr("Page %1 of %2").arg(backend.spread.pageLabel).arg(backend.totalPages)
-                         + " · " + Math.round(backend.progress * 100) + "%")
+                text: !statusPill.visible ? ""
+                      : (backend.selectedKey
+                         ? (backend.selectedVerse.reference + " · " + qsTr("page %1").arg(backend.selectedVerse.page))
+                         : (backend.surahName + " · " + qsTr("Juz %1").arg(backend.juz)
+                            + " · " + qsTr("Page %1 of %2").arg(backend.pageLabel).arg(backend.totalPages)
+                            + " · " + Math.round(backend.progress * 100) + "%"))
                 color: backend.selectedKey ? theme.accent : theme.uiText
                 font.pixelSize: 12
             }

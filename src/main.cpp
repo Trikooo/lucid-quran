@@ -39,6 +39,10 @@ int main(int argc, char *argv[]) {
     // zero hardcoded 60 FPS cap). Our fragment shader computes exact per-pixel analytic SDF
     // anti-aliasing, so disabling 4x MSAA saves 4x tile framebuffer bandwidth with zero visual loss.
     if (!screenshotMode) {
+        if (uncappedMode) {
+            qputenv("vblank_mode", "0");
+            qputenv("__GL_SYNC_TO_VBLANK", "0");
+        }
         QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
         fmt.setSamples(0);
         fmt.setSwapBehavior(QSurfaceFormat::DoubleBuffer);

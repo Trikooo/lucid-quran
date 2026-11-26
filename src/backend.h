@@ -14,6 +14,8 @@ class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap spread READ spread NOTIFY changed)
     Q_PROPERTY(QString pageLabel READ pageLabel NOTIFY changed)
+    Q_PROPERTY(QString surahName READ surahName NOTIFY changed)
+    Q_PROPERTY(int juz READ juz NOTIFY changed)
     Q_PROPERTY(int page READ page NOTIFY changed)
     Q_PROPERTY(int totalPages READ totalPages CONSTANT)
     Q_PROPERTY(double progress READ progress NOTIFY changed)
@@ -36,6 +38,8 @@ public:
 
     QVariantMap spread() const;
     QString pageLabel() const;
+    QString surahName() const;
+    int juz() const;
     int page() const { return m_page; }
     int totalPages() const { return m_pages.size(); }
     double progress() const { return m_pages.isEmpty() ? 0.0 : double(m_page) / double(m_pages.size()); }

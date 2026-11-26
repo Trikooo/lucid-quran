@@ -768,6 +768,10 @@ void BookCurlItem::onFrameSwapped() {
         m_perfPeakRenderMs = 0.0;
         emit perfChanged();
     }
+    // Single unified frameSwapped wakeup: records telemetry first, then advances animation
+    // on the exact same GUI turn (cuts cross-thread wakeup overhead in half!).
+    if (m_animActive && !m_fallbackTimer.isActive())
+        onVsyncTick();
 }
 
 void BookCurlItem::onPerfIdleTimeout() {
@@ -790,13 +794,8 @@ void BookCurlItem::startAnimLoop() {
     m_animActive = true;
     m_lastTickNs = m_frameClock.nsecsElapsed();
     if (QQuickWindow *win = window()) {
-        if (!m_vsyncConn) {
-            // Hardware VSync lock on the GUI thread: frameSwapped fires exactly once per
-            // compositor VSync swap (60/120/144Hz) with zero timer-vsync beat jitter!
-            m_vsyncConn = connect(win, &QQuickWindow::frameSwapped,
-                                  this, &BookCurlItem::onVsyncTick,
-                                  static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
-        }
+        // Hardware VSync is driven directly from our single unified m_perfSwapConn -> onFrameSwapped()
+        // so there is only ONE Render->GUI wakeup per frame (no duplicate queued signal!).
         const bool isSoftware = win->rendererInterface()
             && win->rendererInterface()->graphicsApi() == QSGRendererInterface::Software;
         if (isSoftware) {
@@ -1000,6 +999,7 @@ void BookCurlItem::updateActivePageWindow() {
 }
 
 void BookCurlItem::trimCache() {
+    QVector<QImage> evicted;
     while (m_cache.size() > 56) {
         int oldestKey = -1;
         quint64 oldestTick = UINT64_MAX;
@@ -1013,9 +1013,17 @@ void BookCurlItem::trimCache() {
         }
         if (oldestKey < 0)
             break;
+        evicted.append(std::move(m_cache[oldestKey].image));
         m_cache.remove(oldestKey);
         if (m_bench.active)
             m_bench.cacheEvictions++;
+    }
+    // Offload 8 MB QImage munmap() deallocations off the GUI thread so TLB shootdowns
+    // never stall GUI frame wakeups during rapid Full-Mushaf sweeps!
+    if (!evicted.isEmpty()) {
+        m_renderPool.start([garbage = std::move(evicted)]() mutable {
+            garbage.clear();
+        }, -5);
     }
 }
 

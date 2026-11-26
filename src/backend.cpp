@@ -237,6 +237,18 @@ QString Backend::pageLabel() const {
     return left ? QString("%1–%2").arg(start).arg(left) : QString::number(start);
 }
 
+QString Backend::surahName() const {
+    if (m_pages.isEmpty())
+        return {};
+    return surahFor(m_pages[m_page - 1].surah).name;
+}
+
+int Backend::juz() const {
+    if (m_pages.isEmpty())
+        return 1;
+    return m_pages[m_page - 1].juz;
+}
+
 QVariantMap Backend::spread() const {
     if (m_pages.isEmpty())
         return {};
