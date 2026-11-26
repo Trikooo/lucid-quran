@@ -14,6 +14,7 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "mushafcanvas.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -41,7 +42,7 @@ int main(int argc, char *argv[]) {
     parser.addVersionOption();
     const QCommandLineOption pageOption({"p", "page"}, "Open on a page (1-604).", "page");
     const QCommandLineOption singleOption("single", "Start in single-page mode.");
-    const QCommandLineOption windowedOption("windowed", "Start windowed instead of fullscreen.");
+    const QCommandLineOption fullscreenOption({"f", "fullscreen"}, "Start in fullscreen mode.");
     const QCommandLineOption paperOption("paper", "Paper palette: cream, night, or sepia.", "mode");
     const QCommandLineOption screenshotOption("screenshot", "Render a screenshot to PNG and exit.", "file");
     QCommandLineOption overlayOption("overlay", "Open search, surahs, bookmarks, or help.", "name");
@@ -58,7 +59,7 @@ int main(int argc, char *argv[]) {
     langFileOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(pageOption);
     parser.addOption(singleOption);
-    parser.addOption(windowedOption);
+    parser.addOption(fullscreenOption);
     parser.addOption(paperOption);
     parser.addOption(screenshotOption);
     parser.addOption(overlayOption);
@@ -76,6 +77,8 @@ int main(int argc, char *argv[]) {
         ? QFontDatabase::applicationFontFamilies(madinaId).value(0, "DigitalKhatt New Madina")
         : QStringLiteral("DigitalKhatt New Madina");
     QFontDatabase::addApplicationFont(":/fonts/Amiri-Regular.ttf");
+
+    qmlRegisterType<MushafCanvas>("Quran", 1, 0, "MushafCanvas");
 
     QQuickStyle::setStyle("Material");
 
@@ -123,7 +126,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("quranFontFamily", quranFontFamily);
     engine.rootContext()->setContextProperty("startFullscreen",
-                                             screenshot.isEmpty() && !parser.isSet(windowedOption));
+                                             screenshot.isEmpty() && parser.isSet(fullscreenOption));
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

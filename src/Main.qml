@@ -5,13 +5,13 @@ import QtQuick.Layouts
 
 ApplicationWindow {
     id: win
-    width: 1440
-    height: 920
-    minimumWidth: 820
-    minimumHeight: 620
+    width: 1380
+    height: 900
+    minimumWidth: 760
+    minimumHeight: 560
     visible: true
     visibility: startFullscreen ? Window.FullScreen : Window.Windowed
-    color: theme.desk
+    color: theme.paper
     title: backend.error ? qsTr("Quran")
                          : qsTr("Quran — %1").arg(backend.spread.pageLabel || "")
 
@@ -21,6 +21,7 @@ ApplicationWindow {
 
     readonly property bool overlayOpen: commandPalette.open || surahDrawer.open
                                         || bookmarksSheet.open || shortcutsModal.open
+    readonly property bool flipping: mushafBook.flipping
     property string toastText: ""
     property bool statusVisible: false
     property string countBuffer: ""
@@ -33,21 +34,25 @@ ApplicationWindow {
 
     function openSearch(prefix) {
         closeAllOverlays()
+        clearPendingMotion()
         commandPalette.show(prefix)
     }
 
     function openSurahs() {
         closeAllOverlays()
+        clearPendingMotion()
         surahDrawer.show()
     }
 
     function openBookmarks() {
         closeAllOverlays()
+        clearPendingMotion()
         bookmarksSheet.show()
     }
 
     function openHelp() {
         closeAllOverlays()
+        clearPendingMotion()
         shortcutsModal.show()
     }
 
@@ -62,14 +67,43 @@ ApplicationWindow {
         if (shortcutsModal.open) shortcutsModal.close()
     }
 
-    function restoreReaderFocus() {
-        Qt.callLater(function() { readerKeys.forceActiveFocus() })
-    }
-
     function clearPendingMotion() {
         countBuffer = ""
         pendingG = false
         motionTimer.stop()
+    }
+
+    function pushDigit(d) {
+        if (countBuffer.length < 3 && !(countBuffer.length === 0 && d === "0")) {
+            countBuffer += d
+            pendingG = false
+            motionTimer.restart()
+        }
+    }
+
+    function handleG() {
+        if (countBuffer.length > 0) {
+            const target = parseInt(countBuffer, 10)
+            clearPendingMotion()
+            backend.goToPage(target)
+            showToast(qsTr("Page %1").arg(backend.page))
+        } else if (pendingG) {
+            clearPendingMotion()
+            backend.goToPage(1)
+        } else {
+            pendingG = true
+            motionTimer.restart()
+        }
+    }
+
+    function handleEscape() {
+        clearPendingMotion()
+        if (overlayOpen)
+            closeAllOverlays()
+        else if (statusVisible)
+            statusVisible = false
+        else if (backend.selectedKey)
+            backend.clearSelection()
     }
 
     function toggleFullscreen() {
@@ -100,58 +134,57 @@ ApplicationWindow {
         }
     }
 
-    Shortcut {
-        sequence: "F11"
-        context: Qt.ApplicationShortcut
-        onActivated: win.toggleFullscreen()
-    }
-    Shortcut {
-        sequence: "Ctrl+K"
-        context: Qt.ApplicationShortcut
-        onActivated: win.openSearch("")
-    }
-    Shortcut {
-        sequence: "Ctrl+P"
-        context: Qt.ApplicationShortcut
-        onActivated: win.openSearch("")
-    }
-    Shortcut {
-        sequence: "Ctrl+O"
-        context: Qt.ApplicationShortcut
-        enabled: !win.overlayOpen
-        onActivated: {
-            if (backend.jumpBack())
-                win.showToast(qsTr("Page %1").arg(backend.page))
-        }
-    }
-    Shortcut {
-        sequence: "Ctrl+I"
-        context: Qt.ApplicationShortcut
-        enabled: !win.overlayOpen
-        onActivated: {
-            if (backend.jumpForward())
-                win.showToast(qsTr("Page %1").arg(backend.page))
-        }
-    }
+    // Application-wide shortcuts so keyboard navigation ALWAYS works regardless of focus.
+    Shortcut { sequences: ["Space", "Left", "H", "PageDown"]; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.nextTurn() } }
+    Shortcut { sequences: ["Shift+Space", "Right", "L", "PageUp"]; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.previousTurn() } }
+    Shortcut { sequence: "Home"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.goToPage(1) } }
+    Shortcut { sequence: "End"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.goToPage(backend.totalPages) } }
 
-    // Calm dark desk surface behind the open mushaf.
-    Rectangle {
-        anchors.fill: parent
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: theme.desk }
-            GradientStop { position: 1.0; color: theme.deskEdge }
-        }
-        Behavior on color { ColorAnimation { duration: 240 } }
-    }
+    Shortcut { sequence: "]"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); if (backend.nextSurah()) win.showToast(backend.spread.surahName + " · " + qsTr("page %1").arg(backend.page)) } }
+    Shortcut { sequence: "["; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); if (backend.previousSurah()) win.showToast(backend.spread.surahName + " · " + qsTr("page %1").arg(backend.page)) } }
+    Shortcut { sequence: "}"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); if (backend.nextJuz()) win.showToast(qsTr("Juz %1").arg(backend.spread.juz) + " · " + qsTr("page %1").arg(backend.page)) } }
+    Shortcut { sequence: "{"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); if (backend.previousJuz()) win.showToast(qsTr("Juz %1").arg(backend.spread.juz) + " · " + qsTr("page %1").arg(backend.page)) } }
 
-    // Right-to-left UI mirroring root (MushafBook keeps its own physical book orientation).
+    Shortcut { sequence: "0"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.pushDigit("0") }
+    Shortcut { sequence: "1"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.pushDigit("1") }
+    Shortcut { sequence: "2"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.pushDigit("2") }
+    Shortcut { sequence: "3"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.pushDigit("3") }
+    Shortcut { sequence: "4"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.pushDigit("4") }
+    Shortcut { sequence: "5"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.pushDigit("5") }
+    Shortcut { sequence: "6"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.pushDigit("6") }
+    Shortcut { sequence: "7"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.pushDigit("7") }
+    Shortcut { sequence: "8"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.pushDigit("8") }
+    Shortcut { sequence: "9"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.pushDigit("9") }
+    Shortcut { sequence: "G"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.handleG() }
+    Shortcut { sequence: "Shift+G"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.goToPage(backend.totalPages) } }
+
+    Shortcut { sequences: ["J", "Down"]; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.selectNextVerse() } }
+    Shortcut { sequences: ["K", "Up"]; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.selectPreviousVerse() } }
+    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); win.toggleBookmarkAction() } }
+    Shortcut { sequences: ["Y", "C"]; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); win.copyAction() } }
+
+    Shortcut { sequences: ["/", ":", "Ctrl+K", "Ctrl+P"]; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.openSearch("") }
+    Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.openSurahs() }
+    Shortcut { sequence: "B"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.openBookmarks() }
+    Shortcut { sequence: "T"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); theme.cyclePaperMode(); win.showToast(theme.paperModeName) } }
+    Shortcut { sequence: "V"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); backend.toggleViewMode(); win.showToast(backend.singlePage ? qsTr("Single page") : qsTr("Two-page spread")) } }
+    Shortcut { sequence: "I"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); win.statusVisible = !win.statusVisible; if (win.statusVisible) statusAutoHide.restart() } }
+    Shortcut { sequence: "F"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.toggleFullscreen() }
+    Shortcut { sequence: "F11"; context: Qt.ApplicationShortcut; onActivated: win.toggleFullscreen() }
+    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.openHelp() }
+    Shortcut { sequence: "Ctrl+O"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); if (backend.jumpBack()) win.showToast(qsTr("Page %1").arg(backend.page)) } }
+    Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); if (backend.jumpForward()) win.showToast(qsTr("Page %1").arg(backend.page)) } }
+    Shortcut { sequence: "Escape"; context: Qt.ApplicationShortcut; onActivated: win.handleEscape() }
+    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: Qt.quit() }
+
+    // Right-to-left UI mirroring root (MushafBook keeps its physical book orientation).
     Item {
         id: rootMirror
         anchors.fill: parent
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
-        // Fullscreen mushaf canvas — the entire window belongs to the book.
+        // Full-window mushaf spanning 100% of the window edge-to-edge.
         MushafBook {
             id: mushafBook
             anchors.fill: parent
@@ -186,152 +219,11 @@ ApplicationWindow {
             interval: 220
         }
 
-        // Primary keyboard engine (supports Vim numeric prefixes like 42g, gg, G).
-        Item {
-            id: readerKeys
-            anchors.fill: parent
-            focus: !win.overlayOpen
-
-            Component.onCompleted: forceActiveFocus()
-
-            Keys.onPressed: (event) => {
-                if (win.overlayOpen)
-                    return
-
-                const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
-                const shift = (event.modifiers & Qt.ShiftModifier) !== 0
-                const alt = (event.modifiers & Qt.AltModifier) !== 0
-                if (ctrl || alt)
-                    return
-
-                // Numeric prefix accumulation for Vim-style `<page>g` jumps (e.g. 42g).
-                if (event.key >= Qt.Key_0 && event.key <= Qt.Key_9 && !shift) {
-                    const digit = String(event.key - Qt.Key_0)
-                    if (win.countBuffer.length < 3 && !(win.countBuffer.length === 0 && digit === "0")) {
-                        win.countBuffer += digit
-                        win.pendingG = false
-                        motionTimer.restart()
-                    }
-                    event.accepted = true
-                    return
-                }
-
-                if (event.key === Qt.Key_G && !shift) {
-                    if (win.countBuffer.length > 0) {
-                        const target = parseInt(win.countBuffer, 10)
-                        win.clearPendingMotion()
-                        backend.goToPage(target)
-                        win.showToast(qsTr("Page %1").arg(backend.page))
-                    } else if (win.pendingG) {
-                        win.clearPendingMotion()
-                        backend.goToPage(1)
-                    } else {
-                        win.pendingG = true
-                        motionTimer.restart()
-                    }
-                    event.accepted = true
-                    return
-                }
-
-                if (event.key === Qt.Key_G && shift) {
-                    win.clearPendingMotion()
-                    backend.goToPage(backend.totalPages)
-                    event.accepted = true
-                    return
-                }
-
-                win.clearPendingMotion()
-
-                if (event.key === Qt.Key_Space) {
-                    if (shift) backend.previousTurn()
-                    else backend.nextTurn()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Left || event.key === Qt.Key_H || event.key === Qt.Key_PageDown) {
-                    backend.nextTurn()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Right || event.key === Qt.Key_L || event.key === Qt.Key_PageUp) {
-                    backend.previousTurn()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Home) {
-                    backend.goToPage(1)
-                    event.accepted = true
-                } else if (event.key === Qt.Key_End) {
-                    backend.goToPage(backend.totalPages)
-                    event.accepted = true
-                } else if (event.key === Qt.Key_BracketRight) {
-                    if (backend.nextSurah())
-                        win.showToast(backend.spread.surahName + " · " + qsTr("page %1").arg(backend.page))
-                    event.accepted = true
-                } else if (event.key === Qt.Key_BracketLeft) {
-                    if (backend.previousSurah())
-                        win.showToast(backend.spread.surahName + " · " + qsTr("page %1").arg(backend.page))
-                    event.accepted = true
-                } else if (event.key === Qt.Key_BraceRight) {
-                    if (backend.nextJuz())
-                        win.showToast(qsTr("Juz %1").arg(backend.spread.juz) + " · " + qsTr("page %1").arg(backend.page))
-                    event.accepted = true
-                } else if (event.key === Qt.Key_BraceLeft) {
-                    if (backend.previousJuz())
-                        win.showToast(qsTr("Juz %1").arg(backend.spread.juz) + " · " + qsTr("page %1").arg(backend.page))
-                    event.accepted = true
-                } else if (event.key === Qt.Key_J || event.key === Qt.Key_Down) {
-                    backend.selectNextVerse()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_K || event.key === Qt.Key_Up) {
-                    backend.selectPreviousVerse()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Slash || event.key === Qt.Key_Colon) {
-                    win.openSearch("")
-                    event.accepted = true
-                } else if (event.key === Qt.Key_S) {
-                    win.openSurahs()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_B) {
-                    win.openBookmarks()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_M) {
-                    win.toggleBookmarkAction()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Y || event.key === Qt.Key_C) {
-                    win.copyAction()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_T) {
-                    theme.cyclePaperMode()
-                    win.showToast(theme.paperModeName)
-                    event.accepted = true
-                } else if (event.key === Qt.Key_V) {
-                    backend.toggleViewMode()
-                    win.showToast(backend.singlePage ? qsTr("Single page") : qsTr("Two-page spread"))
-                    event.accepted = true
-                } else if (event.key === Qt.Key_I) {
-                    win.statusVisible = !win.statusVisible
-                    if (win.statusVisible)
-                        statusAutoHide.restart()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_F) {
-                    win.toggleFullscreen()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Question) {
-                    win.openHelp()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Escape) {
-                    if (win.statusVisible)
-                        win.statusVisible = false
-                    else if (backend.selectedKey)
-                        backend.clearSelection()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Q) {
-                    Qt.quit()
-                    event.accepted = true
-                }
-            }
-        }
-
-        // Ephemeral numeric prefix pill (shows e.g. "42g…" while typing a page number).
+        // Ephemeral numeric prefix pill (shows e.g. "42g" while typing a page number).
         Rectangle {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            anchors.margins: 20
+            anchors.margins: 18
             width: motionLabel.implicitWidth + 24
             height: 32
             radius: Math.max(4, Math.min(8, theme.radius))
@@ -358,7 +250,7 @@ ApplicationWindow {
             id: statusPill
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 18
+            anchors.bottomMargin: 16
             width: statusText.implicitWidth + 28
             height: 32
             radius: Math.max(4, Math.min(16, theme.radius > 0 ? theme.radius : 16))
@@ -388,7 +280,7 @@ ApplicationWindow {
             id: toast
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 18
+            anchors.bottomMargin: 16
             width: toastLabel.implicitWidth + 28
             height: 32
             radius: Math.max(4, Math.min(16, theme.radius > 0 ? theme.radius : 16))
@@ -412,28 +304,24 @@ ApplicationWindow {
         CommandPalette {
             id: commandPalette
             anchors.fill: parent
-            onClosed: win.restoreReaderFocus()
             onJumped: (msg) => win.showToast(msg)
         }
 
         SurahDrawer {
             id: surahDrawer
             anchors.fill: parent
-            onClosed: win.restoreReaderFocus()
             onJumped: (msg) => win.showToast(msg)
         }
 
         BookmarksSheet {
             id: bookmarksSheet
             anchors.fill: parent
-            onClosed: win.restoreReaderFocus()
             onJumped: (msg) => win.showToast(msg)
         }
 
         ShortcutsModal {
             id: shortcutsModal
             anchors.fill: parent
-            onClosed: win.restoreReaderFocus()
         }
 
         // Fatal data error modal.

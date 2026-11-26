@@ -4,7 +4,6 @@
         <file>MadinaText.qml</file>
         <file>MushafBook.qml</file>
         <file>MushafLeaf.qml</file>
-        <file>MushafLine.qml</file>
         <file>CommandPalette.qml</file>
         <file>SurahDrawer.qml</file>
         <file>BookmarksSheet.qml</file>

@@ -1,10 +1,16 @@
 #include <QDir>
 #include <QFile>
+#include <QFontDatabase>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickStyle>
+#include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include "backend.h"
+#include "mushafcanvas.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -23,6 +29,7 @@ private slots:
     void themeAndPaperPalettes();
     void themeFollowsHyprlandRounding();
     void translatorFollowsLanguage();
+    void qmlKeyboardFlipping();
 
 private:
     static void writeFile(const QString &path, const QByteArray &contents)
@@ -291,6 +298,61 @@ void QuranTests::translatorFollowsLanguage()
     Translator da(dir.path() + "/language", ":/i18n");
     QCOMPARE(da.language(), QString("da"));
     QCOMPARE(da.translate("Main", "Surahs"), QString("Suraer"));
+}
+
+void QuranTests::qmlKeyboardFlipping()
+{
+    QTemporaryDir state;
+    QTemporaryDir themeDir;
+    QQuickStyle::setStyle("Material");
+    qmlRegisterType<MushafCanvas>("Quran", 1, 0, "MushafCanvas");
+    QFontDatabase::addApplicationFont(":/fonts/madina.otf");
+    QFontDatabase::addApplicationFont(":/fonts/Amiri-Regular.ttf");
+
+    Translator translator(themeDir.path() + "/language", ":/i18n");
+    Theme theme(themeDir.path());
+    Backend backend(":/data/mushaf.json", state.path());
+
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty("translator", &translator);
+    engine.rootContext()->setContextProperty("theme", &theme);
+    engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("quranFontFamily", QStringLiteral("DigitalKhatt New Madina"));
+    engine.rootContext()->setContextProperty("startFullscreen", false);
+    engine.load(QUrl("qrc:/Main.qml"));
+    QVERIFY(!engine.rootObjects().isEmpty());
+
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    QVERIFY(window != nullptr);
+    QCOMPARE(window->visibility(), QWindow::Windowed);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+
+    // Space flips forward from spread 1-2 to spread 3-4 and triggers 3D flip animation.
+    QTest::keyClick(window, Qt::Key_Space);
+    QTRY_COMPARE(backend.page(), 3);
+    QVERIFY(window->property("flipping").toBool());
+
+    // Left arrow and H also flip forward; Right arrow and L flip backward.
+    QTest::keyClick(window, Qt::Key_Left);
+    QTRY_COMPARE(backend.page(), 5);
+    QTest::keyClick(window, Qt::Key_H);
+    QTRY_COMPARE(backend.page(), 7);
+    QTest::keyClick(window, Qt::Key_Right);
+    QTRY_COMPARE(backend.page(), 5);
+    QTest::keyClick(window, Qt::Key_L);
+    QTRY_COMPARE(backend.page(), 3);
+
+    // Vim-style numeric page jump: 42g -> page 42.
+    QTest::keyClick(window, Qt::Key_4);
+    QTest::keyClick(window, Qt::Key_2);
+    QTest::keyClick(window, Qt::Key_G);
+    QTRY_COMPARE(backend.page(), 42);
+
+    // Single-page toggle (V) and paper palette cycle (T).
+    QTest::keyClick(window, Qt::Key_V);
+    QTRY_VERIFY(backend.singlePage());
+    QTest::keyClick(window, Qt::Key_T);
+    QTRY_COMPARE(theme.paperMode(), int(Theme::Night));
 }
 
 QTEST_MAIN(QuranTests)

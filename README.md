@@ -2,13 +2,13 @@
 
 ![Quran fullscreen Madinah mushaf](screenshot.png)
 
-A fullscreen, keyboard-driven native C++17 and Qt 6 Quick reader for the **604-page, 15-line Madinah mushaf** in **DigitalKhatt New Madina** (Uthman Taha calligraphy), with a 3D physical page-turn animation, zero chrome, and zero page decorations.
+A keyboard-driven native C++17 and Qt 6 Quick reader for the **604-page, 15-line Madinah mushaf** in **DigitalKhatt New Madina** (Uthman Taha calligraphy) with authentic Arabic kashida justification, a 3D physical page-turn animation, zero chrome, and zero page decorations.
 
 ## Highlights
 
-- **Pure fullscreen mushaf:** Opens directly in fullscreen with zero toolbars or decorative clutter — just the surah name, the juz', the 15 calligraphic lines, and the page number.
-- **3D page-turn animation:** GPU-accelerated physical leaf flip hinged at the center spine with directional paper lighting and cast shadows in both two-page spread and single-page modes.
-- **DigitalKhatt New Madina calligraphy:** Authentic Uthman Taha Madinah script with contextual ligatures, proper Uthmanic marks, and native calligraphic ayah medallions.
+- **Edge-to-edge mushaf:** The mushaf fills the entire window with zero toolbars or decorative clutter — just the surah name, the juz', the 15 flush-justified calligraphic lines, and the page number. Toggle fullscreen anytime with `F` / `F11` (or `--fullscreen`).
+- **Authentic Madinah typesetting:** DigitalKhatt New Madina calligraphy rendered with calligraphic kashida and variable tatweel justification so all 15 lines form a crisp printed-mushaf rectangle with natural word spacing.
+- **3D page-turn animation:** Physical leaf flip hinged at the center spine with directional paper lighting and cast shadows in both two-page spread and single-page modes.
 - **Vim-inspired keyboard UX:** Numeric page jumps (`42g`), `gg`/`G`, jump history (`Ctrl+O`/`Ctrl+I`), instant omni-search (`/`), slide-in 114-surah drawer (`s`), page/verse ribbons (`m`), Khatmah progress (`b`), and three paper palettes (`t`: Mushaf Paper, Night Ink, Warm Sepia).
 - **Omarchy native:** Follows your Omarchy accent, Hyprland corner rounding, and system language (English, Arabic RTL, Danish) live.
 

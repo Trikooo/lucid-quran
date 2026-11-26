@@ -1,7 +1,7 @@
 import QtQuick
 
-// The centerpiece of the app: a fullscreen physical open-book Mushaf with a
-// GPU-accelerated 3D page-turn animation, dynamic paper lighting, and cast shadows.
+// Full-window open-book Mushaf spanning the entire window edge-to-edge, with a
+// silky 3D spine-hinged page-turn animation, dynamic paper lighting, and shadows.
 Item {
     id: book
     property string selectedKey: ""
@@ -9,20 +9,11 @@ Item {
     signal verseClicked(string key)
 
     readonly property bool singleMode: backend.singlePage
-    readonly property real pageRatio: 0.69
-    readonly property real marginV: Math.max(18, Math.round(height * 0.026))
-    readonly property real marginH: Math.max(24, Math.round(width * 0.028))
+    readonly property real leafWidth: singleMode ? width : width * 0.5
+    readonly property real leafHeight: height
 
-    readonly property real leafWidth: singleMode
-        ? Math.floor(Math.min(width - marginH * 2, (height - marginV * 2) * pageRatio))
-        : Math.floor(Math.min((width - marginH * 2) / 2, (height - marginV * 2) * pageRatio))
-    readonly property real leafHeight: Math.floor(leafWidth / pageRatio)
-
-    // Current committed pages.
     property var curRight: ({})
     property var curLeft: ({})
-
-    // Snapshot pages held during a 3D flip.
     property var oldRight: ({})
     property var oldLeft: ({})
     property var newRight: ({})
@@ -74,13 +65,12 @@ Item {
         }
 
         flipDir = direction >= 0 ? 1 : -1
-        flipDuration = rapid ? 250 : 460
+        flipDuration = rapid ? 240 : 460
         flipProgress = 0.0
         flipping = true
         flipAnim.restart()
     }
 
-    // Freeze a mid-flip frame for offscreen screenshot verification.
     function previewFlipAt(t) {
         const curStart = backend.spreadStartFor(backend.page)
         const nextStart = Math.min(backend.totalPages - 1, curStart + 2)
@@ -132,35 +122,13 @@ Item {
         }
     }
 
-    // Never mirror the physical book spread even when UI chrome is RTL:
-    // odd pages are always the right leaf, even pages are always the left leaf.
+    // Physical book layout never mirrors: odd page on right, even page on left.
     Item {
         id: stage
-        anchors.centerIn: parent
-        width: book.singleMode ? book.leafWidth : book.leafWidth * 2
-        height: book.leafHeight
+        anchors.fill: parent
+        clip: true
         LayoutMirroring.enabled: false
         LayoutMirroring.childrenInherit: true
-
-        // Soft physical desk shadow under the book.
-        Rectangle {
-            x: 0
-            y: 12
-            width: parent.width
-            height: parent.height
-            radius: 3
-            color: "#000000"
-            opacity: theme.paperMode === 1 ? 0.52 : 0.40
-        }
-        Rectangle {
-            x: -6
-            y: 18
-            width: parent.width + 12
-            height: parent.height - 4
-            radius: 6
-            color: "#000000"
-            opacity: theme.paperMode === 1 ? 0.28 : 0.18
-        }
 
         // ==================== TWO-PAGE OPEN-BOOK SPREAD ====================
         Item {
@@ -168,8 +136,6 @@ Item {
             anchors.fill: parent
             visible: !book.singleMode
 
-            // Base LEFT leaf: shows incoming left page during a forward flip,
-            // old left page during a backward flip, or current left page at rest.
             MushafLeaf {
                 id: baseLeft
                 x: 0
@@ -185,7 +151,6 @@ Item {
                 onVerseClicked: (key) => book.verseClicked(key)
             }
 
-            // Dynamic shadow cast onto the left leaf by the turning sheet.
             Rectangle {
                 id: leftShade
                 visible: book.flipping
@@ -205,8 +170,6 @@ Item {
                 }
             }
 
-            // Base RIGHT leaf: keeps old right page during a forward flip until landing,
-            // shows incoming right page during a backward flip, or current right at rest.
             MushafLeaf {
                 id: baseRight
                 x: book.leafWidth
@@ -222,7 +185,6 @@ Item {
                 onVerseClicked: (key) => book.verseClicked(key)
             }
 
-            // Dynamic shadow cast onto the right leaf by the turning sheet.
             Rectangle {
                 id: rightShade
                 visible: book.flipping
@@ -242,7 +204,7 @@ Item {
                 }
             }
 
-            // THE 3D TURNING LEAF (hinged at the center spine).
+            // 3D turning leaf hinged at the center spine.
             Item {
                 id: turningLeaf
                 visible: book.flipping
@@ -256,15 +218,12 @@ Item {
                 width: book.leafWidth
                 height: book.leafHeight
 
-                // Smooth 3D perspective lift toward the viewer across the spine.
                 readonly property real rotAngle: {
                     if (book.flipDir > 0)
                         return firstHalf ? (book.flipProgress * 180.0) : (-(1.0 - book.flipProgress) * 180.0)
                     return firstHalf ? (-book.flipProgress * 180.0) : ((1.0 - book.flipProgress) * 180.0)
                 }
 
-                // Gentle foreshortening arc so the turning sheet stays cleanly
-                // framed within the viewport as its outer edge lifts toward the viewer.
                 readonly property real liftCurve: Math.sin(book.flipProgress * Math.PI)
 
                 transform: [
@@ -294,7 +253,6 @@ Item {
                     interactive: false
                 }
 
-                // Dynamic directional paper curvature sheen & shading.
                 Rectangle {
                     id: leafSheen
                     anchors.fill: parent
@@ -320,7 +278,6 @@ Item {
                     }
                 }
 
-                // Crisp outer paper edge catching light while airborne.
                 Rectangle {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
@@ -339,21 +296,20 @@ Item {
                 height: book.leafHeight
                 z: 25
                 color: theme.spineShade
-                opacity: theme.paperMode === 1 ? 0.55 : 0.22
+                opacity: theme.paperMode === 1 ? 0.55 : 0.20
             }
         }
 
-        // ==================== SINGLE FULLSCREEN PAGE MODE ====================
+        // ==================== SINGLE FULL-WINDOW PAGE MODE ====================
         Item {
             id: singleView
             anchors.fill: parent
             visible: book.singleMode
 
-            // Underneath leaf.
             MushafLeaf {
                 id: singleBase
                 anchors.fill: parent
-                spineSide: "right"
+                spineSide: "none"
                 page: !book.flipping ? book.curRight
                     : (book.flipDir > 0 ? book.newRight : book.oldRight)
                 selectedKey: book.flipping ? "" : book.selectedKey
@@ -361,11 +317,10 @@ Item {
                 interactive: !book.flipping
                 onVerseClicked: (key) => book.verseClicked(key)
                 scale: book.flipping
-                       ? (book.flipDir > 0 ? 0.985 + 0.015 * book.flipProgress : 1.0 - 0.015 * book.flipProgress)
+                       ? (book.flipDir > 0 ? 0.988 + 0.012 * book.flipProgress : 1.0 - 0.012 * book.flipProgress)
                        : 1.0
             }
 
-            // Shadow cast onto the underneath page in single-page mode.
             Rectangle {
                 id: singleShade
                 anchors.fill: parent
@@ -381,7 +336,6 @@ Item {
                 }
             }
 
-            // 3D lifting / landing sheet hinged at the right spine.
             Item {
                 id: singleTurnLeaf
                 anchors.fill: parent
