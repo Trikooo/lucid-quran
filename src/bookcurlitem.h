@@ -89,8 +89,11 @@ private:
         QPointF targetFinger;
 
         bool interactive = false;
-        bool useSpring = false; // critically damped 2D spring after interactive mouse release
-        QPointF springVel;      // px/sec inherited from mouse drag velocity
+        bool useSpring = false;   // critically damped phase spring after interactive mouse release
+        qreal springTarget = 1.0; // 1.0 (commit) or 0.0 (return)
+        qreal phaseVel = 0.0;     // phase/sec inherited from mouse drag velocity
+        qreal dragLiftY = 0.0;    // vertical drag offset in px (decays smoothly to 0 on release)
+        qreal pressOffsetX = 0.0; // initial press offset from outer edge so slow drag never jumps
 
         bool commitOnFinish = true;
         bool backendCommitted = false;

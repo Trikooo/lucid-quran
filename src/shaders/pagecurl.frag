@@ -38,7 +38,7 @@ void main() {
     float leafX0 = ubuf.uBookLeaf.x;
     float leafW  = ubuf.uBookLeaf.y;
     float leafH  = ubuf.uBookLeaf.z;
-    float R      = max(1.5, ubuf.uBookLeaf.w);
+    float R      = max(0.5, ubuf.uBookLeaf.w);
 
     vec2 M       = ubuf.uFold.xy;
     vec2 N       = ubuf.uFold.zw;

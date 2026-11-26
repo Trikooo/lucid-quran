@@ -116,7 +116,7 @@ void main() {
     float leafX0 = ubuf.uBookLeaf.x;
     float leafW  = ubuf.uBookLeaf.y;
     float leafH  = ubuf.uBookLeaf.z;
-    float R      = max(1.5, ubuf.uBookLeaf.w);
+    float R      = max(0.5, ubuf.uBookLeaf.w);
 
     vec2 M       = ubuf.uFold.xy;
     vec2 N       = ubuf.uFold.zw;
@@ -507,7 +507,7 @@ void renderPageCurlSoftware(QImage &dst,
     const float leafX0 = u.uBookLeaf[0];
     const float leafW = u.uBookLeaf[1];
     const float leafH = u.uBookLeaf[2];
-    const float R = std::max(1.5f, u.uBookLeaf[3]);
+    const float R = std::max(0.5f, u.uBookLeaf[3]);
     const Vec2 M{u.uFold[0], u.uFold[1]};
     const Vec2 N{u.uFold[2], u.uFold[3]};
     const float bell = u.uParams[0];

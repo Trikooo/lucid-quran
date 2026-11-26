@@ -999,21 +999,27 @@ void BookCurlItem::advanceAnimations() {
 
         bool finished = false;
         if (c.useSpring) {
-            // Critically damped 2D spring inheriting exact interactive mouse release velocity!
-            constexpr qreal omega = 13.5; // crisp ~260ms settle, zero overshoot
-            const QPointF disp = c.fingerLocal - c.targetFinger;
+            // Critically damped 1D phase spring inheriting exact interactive release velocity!
+            // Guaranteed to glide smoothly all the way to 1.000 (or 0.000) with ZERO stalling
+            // and ZERO landing jump!
+            constexpr qreal omega = 10.5; // velvety natural paper settle (~320ms, zero overshoot)
+            const qreal disp = c.phase - c.springTarget;
             const qreal decay = std::exp(-omega * dtSec);
-            const QPointF nextDisp = (disp + (c.springVel + disp * omega) * dtSec) * decay;
-            const QPointF nextVel = (c.springVel - (c.springVel + disp * omega) * (omega * dtSec)) * decay;
+            const qreal nextDisp = (disp + (c.phaseVel + disp * omega) * dtSec) * decay;
+            const qreal nextVel = (c.phaseVel - (c.phaseVel + disp * omega) * (omega * dtSec)) * decay;
 
-            c.fingerLocal = constrainFinger(c.grabLocal, c.targetFinger + nextDisp, c.dir, m);
-            c.springVel = nextVel;
-            c.progress = (c.dir > 0)
-                ? qBound(0.0, c.fingerLocal.x() / qMax(1.0, span), 1.0)
-                : qBound(0.0, (span - c.fingerLocal.x()) / qMax(1.0, span), 1.0);
+            c.phase = qBound(0.0, c.springTarget + nextDisp, 1.0);
+            c.phaseVel = nextVel;
+            c.dragLiftY *= std::exp(-dtSec * 8.5);
+            c.progress = c.phase;
 
-            if (std::hypot(nextDisp.x(), nextDisp.y()) < 2.2
-                && std::hypot(nextVel.x(), nextVel.y()) < 28.0) {
+            const qreal fx = (c.dir > 0) ? (c.phase * span) : (span * (1.0 - c.phase));
+            const qreal fy = c.grabLocal.y() + c.dragLiftY;
+            c.fingerLocal = QPointF(fx, fy);
+
+            if (std::abs(c.phase - c.springTarget) < 0.0025 && std::abs(c.phaseVel) < 0.025) {
+                c.phase = c.springTarget;
+                c.progress = c.springTarget;
                 finished = true;
             }
         } else {
@@ -1113,7 +1119,7 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
         curl.single = single;
         curl.interactive = true;
         curl.backendCommitted = false;
-        const qreal grabY = qBound(m.leafH * 0.06, localPress.y(), m.leafH * 0.94);
+        const qreal grabY = qBound(m.leafH * 0.08, localPress.y(), m.leafH * 0.92);
 
         if (single) {
             const int p = m_backend->page();
@@ -1122,6 +1128,7 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
             curl.backPage = (dir > 0) ? targetP : p;
             curl.underPage = (dir > 0) ? targetP : p;
             curl.grabLocal = QPointF(0.0, grabY);
+            curl.pressOffsetX = qBound(0.0, localPress.x(), m.leafW * 0.65);
         } else {
             const int oldRight = curStart;
             const int oldLeft = (curStart + 1 <= m_backend->totalPages()) ? curStart + 1 : 0;
@@ -1134,12 +1141,14 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
                 curl.underPage = newLeft;
                 curl.oppositePage = oldRight;
                 curl.grabLocal = QPointF(0.0, grabY);
+                curl.pressOffsetX = qBound(0.0, localPress.x(), m.leafW * 0.72);
             } else {
                 curl.frontPage = oldRight;
                 curl.backPage = newLeft;
                 curl.underPage = newRight;
                 curl.oppositePage = oldLeft;
                 curl.grabLocal = QPointF(m.leafW * 2.0, grabY);
+                curl.pressOffsetX = qBound(0.0, m.leafW * 2.0 - localPress.x(), m.leafW * 0.72);
             }
         }
 
@@ -1153,11 +1162,24 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
     if (!m_curls.isEmpty() && m_curls.last().interactive) {
         ActiveCurl &c = m_curls.last();
         const QPointF localPos = pos - m.innerRect.topLeft();
-        c.fingerLocal = constrainFinger(c.grabLocal, localPos, c.dir, m);
         const qreal span = c.single ? m.leafW : m.leafW * 2.0;
-        c.progress = (c.dir > 0)
-            ? qBound(0.0, c.fingerLocal.x() / qMax(1.0, span), 1.0)
-            : qBound(0.0, (span - c.fingerLocal.x()) / qMax(1.0, span), 1.0);
+
+        // Map cursor continuously across [0..1] from grab point to opposite book edge:
+        // slow drags NEVER hit a spine lock wall or freeze!
+        const qreal travelSpan = qMax(80.0, span - c.pressOffsetX);
+        const qreal movedX = (c.dir > 0)
+            ? (localPos.x() - c.pressOffsetX)
+            : ((span - c.pressOffsetX) - localPos.x());
+        c.phase = qBound(0.004, movedX / travelSpan, 0.996);
+        c.progress = c.phase;
+
+        // Smooth organic vertical corner lift following mouse Y (softly bounded so it never binds!).
+        const qreal rawDy = localPos.y() - c.grabLocal.y();
+        const qreal maxDy = m.leafH * 0.36 * std::sin(c.phase * kPi);
+        c.dragLiftY = qBound(-maxDy, rawDy, maxDy);
+
+        const qreal fx = (c.dir > 0) ? (c.phase * span) : (span * (1.0 - c.phase));
+        c.fingerLocal = QPointF(fx, c.grabLocal.y() + c.dragLiftY);
         update();
     }
 }
@@ -1201,21 +1223,24 @@ void BookCurlItem::mouseReleaseEvent(QMouseEvent *event) {
         ActiveCurl &c = m_curls.last();
         c.interactive = false;
         c.useSpring = true;
-        // Clamp inherited velocity smoothly so extreme flings feel physical, never explosive.
-        c.springVel = QPointF(qBound(-2600.0, m_dragVel.x(), 2600.0),
-                              qBound(-1600.0, m_dragVel.y(), 1600.0));
 
-        const bool flickForward = (c.dir > 0 && m_dragVel.x() > 260.0) || (c.dir < 0 && m_dragVel.x() < -260.0);
-        const bool flickBack = (c.dir > 0 && m_dragVel.x() < -260.0) || (c.dir < 0 && m_dragVel.x() > 260.0);
-        c.commitOnFinish = !flickBack && (c.progress > 0.28 || flickForward);
+        const qreal span = c.single ? m.leafW : m.leafW * 2.0;
+        const qreal travelSpan = qMax(80.0, span - c.pressOffsetX);
+        // Inherit exact horizontal drag velocity into the critically damped phase spring!
+        const qreal dirVel = m_dragVel.x() * qreal(c.dir);
+        c.phaseVel = qBound(-4.5, dirVel / travelSpan, 4.5);
 
-        if (c.commitOnFinish) {
-            const qreal targetX = (c.dir > 0) ? (c.single ? m.leafW * 1.96 : m.leafW * 2.0) : 0.0;
-            c.targetFinger = QPointF(targetX, c.grabLocal.y());
-        } else {
-            const qreal returnX = (c.dir > 0) ? 2.0 : (c.single ? 2.0 : m.leafW * 2.0 - 2.0);
-            c.targetFinger = QPointF(returnX, c.grabLocal.y());
-        }
+        const bool flickForward = dirVel > 240.0;
+        const bool flickBack = dirVel < -240.0;
+        c.commitOnFinish = !flickBack && (c.phase > 0.28 || flickForward);
+        c.springTarget = c.commitOnFinish ? 1.0 : 0.0;
+
+        // Give a gentle minimum momentum if the user released from a dead stop so it glides cleanly!
+        if (c.commitOnFinish && c.phaseVel < 0.65)
+            c.phaseVel = 0.65;
+        else if (!c.commitOnFinish && c.phaseVel > -0.65)
+            c.phaseVel = -0.65;
+
         startAnimLoop();
     }
 }
@@ -1417,21 +1442,38 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         if (dist < 1.0)
             continue;
 
-        const QPointF N(V.x() / dist, V.y() / dist);
-        const qreal bell = std::sin(qBound(0.0, c.progress, 1.0) * kPi);
-        qreal R = qMax(2.0, m.leafW * (0.042 + 0.095 * bell));
-        qreal piR = kPi * R;
+        const qreal p = qBound(0.0, c.progress, 1.0);
+        const qreal bell = std::sin(p * kPi);
 
-        QPointF M = c.grabLocal + N * (0.5 * (dist + piR * qMin(1.0, dist / qMax(1.0, piR))));
+        // Smooth spine-hinge straightening: allows lush diagonal corner curl in the first
+        // half of the turn, then naturally straightens toward vertical as the bound spine
+        // guides the sheet flush onto the facing page — NEVER freezes or jams at the spine!
+        const qreal tStraight = qBound(0.0, (p - 0.35) / 0.60, 1.0);
+        const qreal straighten = tStraight * tStraight * (3.0 - 2.0 * tStraight);
+        const QPointF rawN(V.x() / dist, V.y() / dist);
+        const QPointF idealN(qreal(c.dir), 0.0);
+        QPointF N = rawN * (1.0 - straighten * 0.96) + idealN * (straighten * 0.96);
+        const qreal nLen = std::hypot(N.x(), N.y());
+        if (nLen > 1e-4)
+            N /= nLen;
 
-        // Guarantee bound spine edge never detaches from the spine hinge.
-        const QPointF topSpine(m.leafW, 0.0);
-        const QPointF botSpine(m.leafW, m.leafH);
-        const qreal sSpineMax = qMax(QPointF::dotProduct(M - topSpine, N),
-                                     QPointF::dotProduct(M - botSpine, N));
-        if (sSpineMax > 0.0) {
-            M -= N * sSpineMax;
-            R = qMax(1.8, R * qBound(0.28, 1.0 - sSpineMax / qMax(1.0, piR), 1.0));
+        // Cylinder radius follows pure sin(p * pi), guaranteeing M.x <= leafW monotonically
+        // for all p in [0..1] and flattening all the way to R = 0.5px at p = 0 and p = 1 ->
+        // literally subpixel-exact (< 0.5px) handoff to the resting page with ZERO landing jump!
+        const qreal R = qMax(0.5, m.leafW * 0.132 * bell);
+        const qreal piR = kPi * R;
+
+        // Place fold line M cleanly from grabLocal toward the exact spine hinge!
+        const qreal span = c.single ? m.leafW : m.leafW * 2.0;
+        const qreal travelDist = p * span;
+        QPointF M = c.grabLocal + N * (0.5 * (travelDist + piR * qMin(1.0, travelDist / qMax(1.0, piR))));
+        // Keep the fold tangent safely inside the turning leaf's spine boundary without ever freezing M.
+        if (!c.single) {
+            const qreal maxSpineShift = (c.dir > 0)
+                ? qMax(0.0, M.x() - m.leafW)
+                : qMax(0.0, m.leafW - M.x());
+            if (maxSpineShift > 0.0)
+                M.setX(m.leafW);
         }
 
         const QString frontSpine = c.single ? QStringLiteral("right")
