@@ -243,17 +243,31 @@ private:
     // Lock-free packed render-thread sample: bits 0..23 = sgUs, 24..31 = demandUploads,
     // 32..39 = preUploads, 40..51 = gpuTexCount, bit 63 = valid.
     std::atomic<quint64> m_lastSgPacked{0};
-    // Lock-free GPU render-pass timing (beforeRendering -> afterRendering on Render thread).
+    // Lock-free GPU render-pass timing (beforeRendering -> afterRendering -> frameSwapped on Render thread).
     std::atomic<qint64> m_renderStartNs{0};
-    std::atomic<int> m_lastGpuRenderUs{0};
+    std::atomic<qint64> m_renderEndNs{0};
+    std::atomic<qint64> m_rawSwapEmitNs{0};
+    std::atomic<int> m_lastGpuSubmitUs{0};
+    std::atomic<int> m_lastSwapWaitUs{0};
+    std::atomic<int> m_poolCreatedCount{0};
+    std::atomic<int> m_poolRecycledCount{0};
+    std::atomic<int> m_poolDeletedCount{0};
+    std::atomic<int> m_poolCommitCount{0};
 
-    // Automatic Full-Mushaf (1->604 or 604->1) zero-allocation benchmark recorder.
-    struct BenchFrameSpike {
+    // Automatic Full-Mushaf (1->604 or 604->1) zero-allocation benchmark & algorithm flight recorder.
+    struct BenchFrameEvent {
+        float tSec = 0.0f;
         float dtMs = 0.0f;
-        float gpuMs = 0.0f;
+        float swapToGuiMs = 0.0f;
+        float guiMs = 0.0f;
+        float sgMs = 0.0f;
+        float gpuSubmitMs = 0.0f;
+        float swapWaitMs = 0.0f;
         int page = 0;
         int sheets = 0;
         int uploads = 0;
+        int inFlight = 0;
+        int pendingQ = 0;
     };
     struct BenchSession {
         bool active = false;
@@ -263,13 +277,18 @@ private:
         int maxPageSeen = 1;
         qint64 startWallNs = 0;
         QVector<float> frameDts;
+        QVector<float> swapToGuiDts;
         QVector<float> guiTickDts;
         QVector<float> sgUploadDts;
         QVector<float> sgCleanDts;
         QVector<float> gpuRenderDts;
+        QVector<float> swapWaitDts;
         QVector<float> workerDts;
-        QVector<BenchFrameSpike> worstFrames;
+        QVector<BenchFrameEvent> slowFrames;
+        QVector<BenchFrameEvent> worstFrames;
+        float lastGuiTickMs = 0.0f;
         int turnRequests = 0;
+        int turnsCoalesced = 0;
         int sheetsLaunched = 0;
         int peakAirborneSheets = 0;
         int cacheHitsOnLaunch = 0;
@@ -280,6 +299,13 @@ private:
         int preGpuUploads = 0;
         int peakCpuCachePages = 0;
         int peakGpuTextures = 0;
+        int workerDispatched = 0;
+        int workerSkippedWindow = 0;
+        int cacheEvictions = 0;
+        int poolCreatedStart = 0;
+        int poolRecycledStart = 0;
+        int poolDeletedStart = 0;
+        int poolCommitsStart = 0;
     };
     BenchSession m_bench;
     bool m_benchReportVisible = false;

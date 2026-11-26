@@ -2,6 +2,7 @@
 
 #include <QClipboard>
 #include <QCursor>
+#include <QFile>
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QPainter>
@@ -15,6 +16,7 @@
 #include <QSGTexture>
 #include <QSGTextureMaterial>
 #include <QSGVertexColorMaterial>
+#include <QTextStream>
 #include <QThread>
 #include <rhi/qrhi.h>
 #include <algorithm>
@@ -114,9 +116,15 @@ void updateTexturedNode(QSGGeometryNode *node,
     const int n = (tex && !verts.isEmpty()) ? verts.size() : 0;
 
     auto *mat = static_cast<QSGTextureMaterial *>(node->material());
-    if (safeTex && mat->texture() != safeTex) {
-        mat->setTexture(safeTex);
-        node->markDirty(QSGNode::DirtyMaterial);
+    if (safeTex) {
+        const auto wantMip = safeTex->hasMipmaps() ? QSGTexture::Linear : QSGTexture::None;
+        const auto wantAniso = safeTex->hasMipmaps() ? QSGTexture::Anisotropy4x : QSGTexture::AnisotropyNone;
+        if (mat->texture() != safeTex || mat->mipmapFiltering() != wantMip || mat->anisotropyLevel() != wantAniso) {
+            mat->setTexture(safeTex);
+            mat->setMipmapFiltering(wantMip);
+            mat->setAnisotropyLevel(wantAniso);
+            node->markDirty(QSGNode::DirtyMaterial);
+        }
     }
 
     if (n == 0) {
@@ -289,17 +297,17 @@ void rasterizeColoredTriangles(QImage &dst, qreal dpr,
     }
 }
 
-// Zero-allocation reusable GPU texture backed by an immutable QRhiTexture.
-// Updates pixel content in-place via QRhiResourceUpdateBatch::uploadTexture (glTexSubImage2D)
-// instead of calling glGenTextures + glTexImage2D + glDeleteTextures on every turned page,
-// eliminating Mesa AGX kernel BO/IOMMU allocation stalls during rapid Full-Mushaf wind flips!
+// Zero-allocation reusable GPU texture backed by an immutable mipmapped QRhiTexture.
+// ALWAYS allocates full mipmaps (MipMapped | UsedWithGenerateMips) so OpenGL/Vulkan/Metal
+// samplers are 100% texture-complete on every node (zero black textures ever!) and updates
+// pixel content in-place via QRhiResourceUpdateBatch::uploadTexture (glTexSubImage2D).
 class PooledPageTexture final : public QSGTexture {
 public:
-    PooledPageTexture(QSize pixelSize, bool mipmapped)
-        : m_size(pixelSize), m_mipmapped(mipmapped) {
+    PooledPageTexture(QSize pixelSize, std::atomic<int> *commitCounter)
+        : m_size(pixelSize), m_commitCounter(commitCounter) {
         setFiltering(QSGTexture::Linear);
-        setMipmapFiltering(mipmapped ? QSGTexture::Linear : QSGTexture::None);
-        setAnisotropyLevel(mipmapped ? QSGTexture::Anisotropy4x : QSGTexture::AnisotropyNone);
+        setMipmapFiltering(QSGTexture::Linear);
+        setAnisotropyLevel(QSGTexture::Anisotropy4x);
         setHorizontalWrapMode(QSGTexture::ClampToEdge);
         setVerticalWrapMode(QSGTexture::ClampToEdge);
     }
@@ -312,7 +320,7 @@ public:
     QRhiTexture *rhiTexture() const override { return m_rhiTex; }
     QSize textureSize() const override { return m_size; }
     bool hasAlphaChannel() const override { return false; }
-    bool hasMipmaps() const override { return m_mipmapped; }
+    bool hasMipmaps() const override { return true; }
 
     void scheduleUpload(const QImage &rgbaImage) {
         m_pendingImage = rgbaImage;
@@ -323,9 +331,7 @@ public:
         if (!rhi || !resourceUpdates)
             return;
         if (!m_rhiTex) {
-            QRhiTexture::Flags flags;
-            if (m_mipmapped)
-                flags |= QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips;
+            const QRhiTexture::Flags flags = QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips;
             m_rhiTex = rhi->newTexture(QRhiTexture::RGBA8, m_size, 1, flags);
             if (!m_rhiTex || !m_rhiTex->create()) {
                 delete m_rhiTex;
@@ -335,19 +341,20 @@ public:
         }
         if (m_dirty && !m_pendingImage.isNull()) {
             resourceUpdates->uploadTexture(m_rhiTex, m_pendingImage);
-            if (m_mipmapped)
-                resourceUpdates->generateMips(m_rhiTex);
+            resourceUpdates->generateMips(m_rhiTex);
             m_pendingImage = QImage();
             m_dirty = false;
+            if (m_commitCounter)
+                m_commitCounter->fetch_add(1, std::memory_order_relaxed);
         }
     }
 
 private:
     QRhiTexture *m_rhiTex = nullptr;
     QSize m_size;
-    bool m_mipmapped = false;
     QImage m_pendingImage;
     bool m_dirty = false;
+    std::atomic<int> *m_commitCounter = nullptr;
 };
 
 class BookSceneNode : public QSGNode {
@@ -452,7 +459,11 @@ public:
     }
 
     QSGTexture *textureFor(QQuickWindow *win, int key, const QImage &img, quint64 rev,
-                           quint64 curFrame, bool wantMipmaps, bool *outUploaded = nullptr) {
+                           quint64 curFrame,
+                           std::atomic<int> *createdCounter,
+                           std::atomic<int> *recycledCounter,
+                           std::atomic<int> *commitCounter,
+                           bool *outUploaded = nullptr) {
         Q_UNUSED(win);
         if (img.isNull())
             return nullptr;
@@ -466,18 +477,22 @@ public:
             it.value().texture = nullptr;
         }
 
-        // Recycle an existing immutable QRhiTexture of matching size & mipmap mode from freePool!
-        // Zero glGenTextures / glDeleteTextures / kernel VRAM reallocation during wind flips!
+        // Recycle an existing immutable mipmapped QRhiTexture of matching pixel size!
         PooledPageTexture *tex = nullptr;
         const QSize pxSz = img.size();
         for (int i = freePool.size() - 1; i >= 0; --i) {
-            if (freePool[i]->textureSize() == pxSz && freePool[i]->hasMipmaps() == wantMipmaps) {
+            if (freePool[i]->textureSize() == pxSz) {
                 tex = freePool.takeAt(i);
+                if (recycledCounter)
+                    recycledCounter->fetch_add(1, std::memory_order_relaxed);
                 break;
             }
         }
-        if (!tex)
-            tex = new PooledPageTexture(pxSz, wantMipmaps);
+        if (!tex) {
+            tex = new PooledPageTexture(pxSz, commitCounter);
+            if (createdCounter)
+                createdCounter->fetch_add(1, std::memory_order_relaxed);
+        }
 
         const QImage rgba = (img.format() == QImage::Format_RGBA8888_Premultiplied)
             ? img : img.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
@@ -488,16 +503,18 @@ public:
         return tex;
     }
 
-    void gcUnusedTextures(quint64 curFrame) {
-        // Move textures unused for >2 frames into freePool for zero-allocation in-place reuse
-        // (never churn OpenGL BOs unless window size/mode changed!).
+    void gcUnusedTextures(quint64 curFrame, std::atomic<int> *deletedCounter) {
+        // Move textures unused for >2 frames into freePool for zero-allocation in-place reuse.
         auto recycleOrDelete = [&](PooledPageTexture *pt) {
             if (!pt)
                 return;
-            if (freePool.size() < 20)
+            if (freePool.size() < 24) {
                 freePool.append(pt);
-            else
+            } else {
                 delete pt;
+                if (deletedCounter)
+                    deletedCounter->fetch_add(1, std::memory_order_relaxed);
+            }
         };
 
         for (int i = retiredTextures.size() - 1; i >= 0; --i) {
@@ -592,19 +609,25 @@ void BookCurlItem::itemChange(ItemChange change, const ItemChangeData &value) {
             disconnect(m_afterRenderConn);
         if (value.window) {
             m_perfSwapConn = connect(value.window, &QQuickWindow::frameSwapped,
-                                     this, &BookCurlItem::onFrameSwapped,
-                                     Qt::QueuedConnection);
+                                     this, [this]() {
+                const qint64 nowNs = m_frameClock.nsecsElapsed();
+                m_rawSwapEmitNs.store(nowNs, std::memory_order_release);
+                const qint64 endNs = m_renderEndNs.load(std::memory_order_relaxed);
+                if (endNs > 0 && nowNs >= endNs)
+                    m_lastSwapWaitUs.store(int((nowNs - endNs) / 1000), std::memory_order_release);
+                QMetaObject::invokeMethod(this, &BookCurlItem::onFrameSwapped, Qt::QueuedConnection);
+            }, Qt::DirectConnection);
             m_beforeRenderConn = connect(value.window, &QQuickWindow::beforeRendering,
                                          this, [this]() {
                 m_renderStartNs.store(m_frameClock.nsecsElapsed(), std::memory_order_relaxed);
             }, Qt::DirectConnection);
             m_afterRenderConn = connect(value.window, &QQuickWindow::afterRendering,
                                         this, [this]() {
+                const qint64 nowNs = m_frameClock.nsecsElapsed();
+                m_renderEndNs.store(nowNs, std::memory_order_relaxed);
                 const qint64 t0 = m_renderStartNs.load(std::memory_order_relaxed);
-                if (t0 > 0) {
-                    const int us = qMax(0, int((m_frameClock.nsecsElapsed() - t0) / 1000));
-                    m_lastGpuRenderUs.store(us, std::memory_order_release);
-                }
+                if (t0 > 0 && nowNs >= t0)
+                    m_lastGpuSubmitUs.store(int((nowNs - t0) / 1000), std::memory_order_release);
             }, Qt::DirectConnection);
             QString apiName = QStringLiteral("GPU");
             if (auto *ri = value.window->rendererInterface()) {
@@ -639,16 +662,29 @@ void BookCurlItem::onFrameSwapped() {
     const qint64 nowNs = m_frameClock.nsecsElapsed();
     const bool curFlipping = flipping();
 
-    // Drain lock-free render-thread SG & GPU render-pass telemetry samples first so they attach to this frame.
-    const int gpuUs = m_lastGpuRenderUs.exchange(-1, std::memory_order_acquire);
-    const float gpuMs = (gpuUs >= 0) ? (float(gpuUs) / 1000.0f) : 0.0f;
-    if (m_bench.active && curFlipping && gpuUs >= 0)
-        m_bench.gpuRenderDts.append(gpuMs);
+    // Measure exact render-thread frameSwapped -> GUI-thread wakeup latency!
+    const qint64 emitNs = m_rawSwapEmitNs.load(std::memory_order_acquire);
+    const float swapToGuiMs = (emitNs > 0 && nowNs >= emitNs)
+        ? float(nowNs - emitNs) / 1e6f : 0.0f;
+
+    // Drain lock-free render-thread SG, GPU submit, and swap/VSync wait samples.
+    const int gpuUs = m_lastGpuSubmitUs.exchange(-1, std::memory_order_acquire);
+    const float gpuSubmitMs = (gpuUs >= 0) ? (float(gpuUs) / 1000.0f) : 0.0f;
+    const int swapWaitUs = m_lastSwapWaitUs.exchange(-1, std::memory_order_acquire);
+    const float swapWaitMs = (swapWaitUs >= 0) ? (float(swapWaitUs) / 1000.0f) : 0.0f;
+    if (m_bench.active && curFlipping) {
+        if (gpuUs >= 0)
+            m_bench.gpuRenderDts.append(gpuSubmitMs);
+        if (swapWaitUs >= 0)
+            m_bench.swapWaitDts.append(swapWaitMs);
+        m_bench.swapToGuiDts.append(swapToGuiMs);
+    }
 
     const quint64 packed = m_lastSgPacked.exchange(0, std::memory_order_acquire);
     int frameUploads = 0;
+    float sgMs = 0.0f;
     if (m_bench.active && (packed & (quint64(1) << 63))) {
-        const float sgMs = float(packed & 0xFFFFFFu) / 1000.0f;
+        sgMs = float(packed & 0xFFFFFFu) / 1000.0f;
         const int demandUp = int((packed >> 24) & 0xFFu);
         const int preUp = int((packed >> 32) & 0xFFu);
         const int gpuTex = int((packed >> 40) & 0xFFFu);
@@ -670,8 +706,7 @@ void BookCurlItem::onFrameSwapped() {
             m_perfFramesInWin++;
         }
         // Only record continuous animation frames (BOTH previous & current swap were actively
-        // flipping) so OS key-repeat initial delay / intentional idle pauses are NEVER miscounted
-        // as 300ms frame drops!
+        // flipping) so OS key-repeat initial delay / intentional idle pauses are NEVER miscounted!
         if (m_bench.active && m_wasFlippingOnPrevSwap && curFlipping && dtMs > 0.5 && dtMs < 500.0) {
             m_bench.frameDts.append(float(dtMs));
             if (m_curls.size() > m_bench.peakAirborneSheets)
@@ -679,14 +714,33 @@ void BookCurlItem::onFrameSwapped() {
             if (m_cache.size() > m_bench.peakCpuCachePages)
                 m_bench.peakCpuCachePages = m_cache.size();
 
-            // Keep top 5 worst frames with forensic context (page, sheets, gpuMs, uploads).
-            if (m_bench.worstFrames.size() < 5 || float(dtMs) > m_bench.worstFrames.last().dtMs) {
-                m_bench.worstFrames.append({float(dtMs), gpuMs, m_backend ? m_backend->page() : 0,
-                                            int(m_curls.size()), frameUploads});
-                std::sort(m_bench.worstFrames.begin(), m_bench.worstFrames.end(),
-                          [](const BenchFrameSpike &a, const BenchFrameSpike &b) { return a.dtMs > b.dtMs; });
-                if (m_bench.worstFrames.size() > 5)
-                    m_bench.worstFrames.resize(5);
+            const double budgetMs = 1000.0 / double(qMax(30, m_displayHz));
+            const bool isSlow = (dtMs > budgetMs * 1.15);
+            const bool isTop5 = (m_bench.worstFrames.size() < 5 || float(dtMs) > m_bench.worstFrames.last().dtMs);
+            if (isSlow || isTop5) {
+                BenchFrameEvent ev;
+                ev.tSec = float(nowNs - m_bench.startWallNs) / 1e9f;
+                ev.dtMs = float(dtMs);
+                ev.swapToGuiMs = swapToGuiMs;
+                ev.guiMs = m_bench.lastGuiTickMs;
+                ev.sgMs = sgMs;
+                ev.gpuSubmitMs = gpuSubmitMs;
+                ev.swapWaitMs = swapWaitMs;
+                ev.page = m_backend ? m_backend->page() : 0;
+                ev.sheets = int(m_curls.size());
+                ev.uploads = frameUploads;
+                ev.inFlight = int(m_inFlightKeys.size());
+                ev.pendingQ = int(m_pendingLaunches.size());
+
+                if (isSlow && m_bench.slowFrames.size() < 80)
+                    m_bench.slowFrames.append(ev);
+                if (isTop5) {
+                    m_bench.worstFrames.append(ev);
+                    std::sort(m_bench.worstFrames.begin(), m_bench.worstFrames.end(),
+                              [](const BenchFrameEvent &a, const BenchFrameEvent &b) { return a.dtMs > b.dtMs; });
+                    if (m_bench.worstFrames.size() > 5)
+                        m_bench.worstFrames.resize(5);
+                }
             }
         }
     }
@@ -960,6 +1014,8 @@ void BookCurlItem::trimCache() {
         if (oldestKey < 0)
             break;
         m_cache.remove(oldestKey);
+        if (m_bench.active)
+            m_bench.cacheEvictions++;
     }
 }
 
@@ -1014,6 +1070,8 @@ void BookCurlItem::requestPageAsync(int pageNum, const QString &spineSide, int p
         return;
 
     m_inFlightKeys.insert(key);
+    if (m_bench.active)
+        m_bench.workerDispatched++;
     const quint64 gen = m_cacheGen.load();
     const QSize logicalSize = m_cachedLeafSize;
     const qreal renderDpr = m_cachedDpr;
@@ -1028,10 +1086,13 @@ void BookCurlItem::requestPageAsync(int pageNum, const QString &spineSide, int p
 
     m_renderPool.start([self, pageNum, key, gen, priority, data, logicalSize, renderDpr, fontFamily,
                         spineSide, pal, selectedKey, bookmarkKeys]() {
-        auto dropAndRelease = [&]() {
-            QMetaObject::invokeMethod(self, [self, key, gen]() {
-                if (self && gen == self->m_cacheGen.load())
+        auto dropAndRelease = [&](bool skippedByWin) {
+            QMetaObject::invokeMethod(self, [self, key, gen, skippedByWin]() {
+                if (self && gen == self->m_cacheGen.load()) {
                     self->m_inFlightKeys.remove(key);
+                    if (skippedByWin && self->m_bench.active)
+                        self->m_bench.workerSkippedWindow++;
+                }
             }, Qt::QueuedConnection);
         };
         if (!self || self->m_cacheGen.load() != gen)
@@ -1041,7 +1102,7 @@ void BookCurlItem::requestPageAsync(int pageNum, const QString &spineSide, int p
             const int lo = self->m_windowMinPage.load(std::memory_order_relaxed);
             const int hi = self->m_windowMaxPage.load(std::memory_order_relaxed);
             if (pageNum < lo || pageNum > hi) {
-                dropAndRelease();
+                dropAndRelease(true);
                 return;
             }
         }
@@ -1324,6 +1385,7 @@ void BookCurlItem::onVsyncTick() {
     update();
     if (m_bench.active) {
         const float guiMs = float(m_frameClock.nsecsElapsed() - t0) / 1e6f;
+        m_bench.lastGuiTickMs = guiMs;
         m_bench.guiTickDts.append(guiMs);
     }
 }
@@ -1337,11 +1399,18 @@ void BookCurlItem::startBenchSession(int dir, int startPage) {
     m_bench.maxPageSeen = startPage;
     m_bench.startWallNs = m_frameClock.nsecsElapsed();
     m_bench.frameDts.reserve(8192);
+    m_bench.swapToGuiDts.reserve(8192);
     m_bench.guiTickDts.reserve(8192);
     m_bench.sgUploadDts.reserve(1024);
     m_bench.sgCleanDts.reserve(8192);
     m_bench.gpuRenderDts.reserve(8192);
+    m_bench.swapWaitDts.reserve(8192);
     m_bench.workerDts.reserve(1024);
+    m_bench.slowFrames.reserve(80);
+    m_bench.poolCreatedStart = m_poolCreatedCount.load(std::memory_order_relaxed);
+    m_bench.poolRecycledStart = m_poolRecycledCount.load(std::memory_order_relaxed);
+    m_bench.poolDeletedStart = m_poolDeletedCount.load(std::memory_order_relaxed);
+    m_bench.poolCommitsStart = m_poolCommitCount.load(std::memory_order_relaxed);
     m_benchReportVisible = false;
     emit benchChanged();
 }
@@ -1448,8 +1517,29 @@ void BookCurlItem::finalizeBenchSession() {
     double gpuAvg = 0, gpuP99 = 0, gpuMax = 0;
     statsOf(m_bench.gpuRenderDts, gpuAvg, gpuP99, gpuMax);
 
+    double swapWaitAvg = 0, swapWaitP99 = 0, swapWaitMax = 0;
+    statsOf(m_bench.swapWaitDts, swapWaitAvg, swapWaitP99, swapWaitMax);
+
+    double swapToGuiAvg = 0, swapToGuiP99 = 0, swapToGuiMax = 0;
+    statsOf(m_bench.swapToGuiDts, swapToGuiAvg, swapToGuiP99, swapToGuiMax);
+
     double wrkAvg = 0, wrkP99 = 0, wrkMax = 0;
     statsOf(m_bench.workerDts, wrkAvg, wrkP99, wrkMax);
+
+    int hUnder17 = 0, h17_19 = 0, h19_25 = 0, h25_33 = 0, h33_50 = 0, hOver50 = 0;
+    for (float dt : sorted) {
+        if (dt < 17.0f) ++hUnder17;
+        else if (dt < 19.2f) ++h17_19;
+        else if (dt < 25.0f) ++h19_25;
+        else if (dt < 33.33f) ++h25_33;
+        else if (dt <= 50.0f) ++h33_50;
+        else ++hOver50;
+    }
+
+    const int poolCreated = m_poolCreatedCount.load(std::memory_order_relaxed) - m_bench.poolCreatedStart;
+    const int poolRecycled = m_poolRecycledCount.load(std::memory_order_relaxed) - m_bench.poolRecycledStart;
+    const int poolDeleted = m_poolDeletedCount.load(std::memory_order_relaxed) - m_bench.poolDeletedStart;
+    const int poolCommits = m_poolCommitCount.load(std::memory_order_relaxed) - m_bench.poolCommitsStart;
 
     const double wallSec = qMax(0.01, double(m_frameClock.nsecsElapsed() - m_bench.startWallNs) / 1e9);
     const int pagesCovered = qMax(1, m_bench.maxPageSeen - m_bench.minPageSeen + 1);
@@ -1483,30 +1573,58 @@ void BookCurlItem::finalizeBenchSession() {
         .arg(budgetMs * 1.15, 0, 'f', 1).arg(dropsVsync)
         .arg(100.0 * double(dropsVsync) / double(n), 0, 'f', 1)
         .arg(drops33).arg(drops50);
+    plain += QString("Histogram: <17ms=%1 | 17-19.2=%2 | 19.2-25=%3 | 25-33.3=%4 | 33.3-50=%5 | >50=%6\n")
+        .arg(hUnder17).arg(h17_19).arg(h19_25).arg(h25_33).arg(h33_50).arg(hOver50);
+    plain += QString("Swap->GUI Wake ms: Avg %1 | P99 %2 | Max %3\n")
+        .arg(swapToGuiAvg, 0, 'f', 2).arg(swapToGuiP99, 0, 'f', 2).arg(swapToGuiMax, 0, 'f', 2);
     plain += QString("GUI Tick ms: Avg %1 | P99 %2 | Max %3 (sync renders: %4, max %5 ms)\n")
         .arg(guiAvg, 0, 'f', 2).arg(guiP99, 0, 'f', 2).arg(guiMax, 0, 'f', 2)
         .arg(m_bench.guiSyncRenders).arg(m_bench.maxGuiSyncRenderMs, 0, 'f', 1);
-    plain += QString("SceneGraph ms (upload frames=%1): Avg %2 | P99 %3 | Max %4\n")
-        .arg(m_bench.sgUploadDts.size()).arg(sgUpAvg, 0, 'f', 2).arg(sgUpP99, 0, 'f', 2).arg(sgUpMax, 0, 'f', 2);
-    plain += QString("SceneGraph ms (clean frames=%1):  Avg %2 | P99 %3 | Max %4\n")
-        .arg(m_bench.sgCleanDts.size()).arg(sgCleanAvg, 0, 'f', 2).arg(sgCleanP99, 0, 'f', 2).arg(sgCleanMax, 0, 'f', 2);
-    plain += QString("GPU Render Pass ms (n=%1): Avg %2 | P99 %3 | Max %4\n")
-        .arg(m_bench.gpuRenderDts.size()).arg(gpuAvg, 0, 'f', 2).arg(gpuP99, 0, 'f', 2).arg(gpuMax, 0, 'f', 2);
-    plain += QString("GPU Uploads: %1 pre-uploaded (idle), %2 on-demand | Peak GPU tex: %3 | Peak CPU cache: %4\n")
-        .arg(m_bench.preGpuUploads).arg(m_bench.demandGpuUploads)
-        .arg(m_bench.peakGpuTextures).arg(m_bench.peakCpuCachePages);
-    plain += QString("Worker Pool (%1 threads, %2 pages): Avg %3 ms | P99 %4 ms | Max %5 ms | Launch cache hit %6% (%7 waits)\n")
-        .arg(m_renderPool.maxThreadCount()).arg(m_bench.workerDts.size())
-        .arg(wrkAvg, 0, 'f', 2).arg(wrkP99, 0, 'f', 2).arg(wrkMax, 0, 'f', 2)
-        .arg(hitRate, 0, 'f', 1).arg(m_bench.cacheMissWaits);
+    plain += QString("SceneGraph ms (upload=%1): Avg %2 | P99 %3 | Max %4 || (clean=%5): Avg %6 | Max %7\n")
+        .arg(m_bench.sgUploadDts.size()).arg(sgUpAvg, 0, 'f', 2).arg(sgUpP99, 0, 'f', 2).arg(sgUpMax, 0, 'f', 2)
+        .arg(m_bench.sgCleanDts.size()).arg(sgCleanAvg, 0, 'f', 2).arg(sgCleanMax, 0, 'f', 2);
+    plain += QString("GPU Submit ms: Avg %1 | P99 %2 | Max %3 || Swap/VSync Wait ms: Avg %4 | P99 %5 | Max %6\n")
+        .arg(gpuAvg, 0, 'f', 2).arg(gpuP99, 0, 'f', 2).arg(gpuMax, 0, 'f', 2)
+        .arg(swapWaitAvg, 0, 'f', 2).arg(swapWaitP99, 0, 'f', 2).arg(swapWaitMax, 0, 'f', 2);
+    plain += QString("GPU Pool: created=%1 | recycled=%2 | deleted=%3 | commits=%4 | preUp=%5 | demandUp=%6 | peakTex=%7\n")
+        .arg(poolCreated).arg(poolRecycled).arg(poolDeleted).arg(poolCommits)
+        .arg(m_bench.preGpuUploads).arg(m_bench.demandGpuUploads).arg(m_bench.peakGpuTextures);
+    plain += QString("Worker Pool (%1T): dispatched=%2 | completed=%3 | skippedWin=%4 | evict=%5 | avg=%6ms | max=%7ms | hit=%8% (%9 waits)\n")
+        .arg(m_renderPool.maxThreadCount()).arg(m_bench.workerDispatched).arg(m_bench.workerDts.size())
+        .arg(m_bench.workerSkippedWindow).arg(m_bench.cacheEvictions)
+        .arg(wrkAvg, 0, 'f', 1).arg(wrkMax, 0, 'f', 1).arg(hitRate, 0, 'f', 1).arg(m_bench.cacheMissWaits);
+    plain += QString("Coalescer: turns=%1 | coalesced=%2 | launched=%3 | peakAirborne=%4 | peakCpuCache=%5\n")
+        .arg(m_bench.turnRequests).arg(m_bench.turnsCoalesced).arg(m_bench.sheetsLaunched)
+        .arg(m_bench.peakAirborneSheets).arg(m_bench.peakCpuCachePages);
     if (!m_bench.worstFrames.isEmpty()) {
         QStringList parts;
         for (const auto &sp : m_bench.worstFrames) {
-            parts << QString("%1ms(gpu=%2,p=%3,sh=%4,up=%5)")
-                .arg(sp.dtMs, 0, 'f', 1).arg(sp.gpuMs, 0, 'f', 1)
-                .arg(sp.page).arg(sp.sheets).arg(sp.uploads);
+            parts << QString("%1ms(wake=%2,gui=%3,sg=%4,sub=%5,swap=%6,p=%7,sh=%8,up=%9,inF=%10)")
+                .arg(sp.dtMs, 0, 'f', 1).arg(sp.swapToGuiMs, 0, 'f', 1).arg(sp.guiMs, 0, 'f', 1)
+                .arg(sp.sgMs, 0, 'f', 1).arg(sp.gpuSubmitMs, 0, 'f', 1).arg(sp.swapWaitMs, 0, 'f', 1)
+                .arg(sp.page).arg(sp.sheets).arg(sp.uploads).arg(sp.inFlight);
         }
-        plain += QString("Worst 5 frames: %1\n").arg(parts.join(QStringLiteral(", ")));
+        plain += QString("Worst 5 frames:\n  %1\n").arg(parts.join(QStringLiteral("\n  ")));
+    }
+    plain += QString("Detailed flight log: /tmp/quran_bench_latest.log\n");
+
+    // Dump full algorithm flight-recorder log (all slow frames + summary) to /tmp/quran_bench_latest.log!
+    QFile logFile(QStringLiteral("/tmp/quran_bench_latest.log"));
+    if (logFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        QTextStream out(&logFile);
+        out << plain << "\n--- Slow Frames (>VSync, first " << m_bench.slowFrames.size() << ") ---\n";
+        out << "tSec, dtMs, wakeMs, guiMs, sgMs, gpuSubmitMs, swapWaitMs, page, sheets, uploads, inFlight, pendingQ\n";
+        for (const auto &ev : m_bench.slowFrames) {
+            out << QString::number(ev.tSec, 'f', 3) << ", "
+                << QString::number(ev.dtMs, 'f', 2) << ", "
+                << QString::number(ev.swapToGuiMs, 'f', 2) << ", "
+                << QString::number(ev.guiMs, 'f', 2) << ", "
+                << QString::number(ev.sgMs, 'f', 2) << ", "
+                << QString::number(ev.gpuSubmitMs, 'f', 2) << ", "
+                << QString::number(ev.swapWaitMs, 'f', 2) << ", "
+                << ev.page << ", " << ev.sheets << ", " << ev.uploads << ", "
+                << ev.inFlight << ", " << ev.pendingQ << "\n";
+        }
     }
 
     QVariantMap rep;
@@ -1791,22 +1909,29 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
             m_bench.cacheHitsOnLaunch++;
         launchTurnSheet(fromPage, toPage, newDir);
         prepareVisiblePages(false);
+        scheduleLookahead(toPage, newDir);
     } else {
         if (cadenceReady && m_bench.active)
             m_bench.cacheMissWaits++;
-        // Queue for rhythmic launch (or wait ~6ms for the 6-thread full-res worker pool to deliver
-        // newly-jumped pages — NEVER stall the GUI thread with synchronous rendering!).
+        // Queue for rhythmic launch (or wait ~6ms for the worker pool to deliver newly-jumped pages).
+        bool coalesced = false;
         if (m_pendingLaunches.size() >= 4) {
             m_pendingLaunches.last().toPage = toPage;
+            coalesced = true;
+            if (m_bench.active)
+                m_bench.turnsCoalesced++;
         } else {
             const int chainedFrom = m_pendingLaunches.isEmpty() ? fromPage : m_pendingLaunches.last().toPage;
             m_pendingLaunches.append({chainedFrom, toPage, newDir});
         }
         updateActivePageWindow();
         requestTurnPagesAsync(m_pendingLaunches.first().fromPage, m_pendingLaunches.first().toPage, newDir, 20);
+        // Only trigger speculative lookahead when NOT coalescing excess key repeats
+        // (prevents rendering 300+ skipped intermediate pages during fast gusts!).
+        if (!coalesced && m_pendingLaunches.size() <= 2)
+            scheduleLookahead(toPage, newDir);
     }
 
-    scheduleLookahead(toPage, newDir);
     startAnimLoop();
     if (!wasFlipping)
         emit flippingChanged();
@@ -2458,10 +2583,6 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         m_frameDirty = false;
     }
 
-    // Skip 11-level glGenerateMipmap() during active multi-sheet gusts (still 100% full native resolution!),
-    // keeping mipmaps + Anisotropy4x for calm 1-sheet turns and resting spreads.
-    const bool wantMipmaps = (m_curls.size() <= 1 && m_windIntensity < 0.25);
-
     // -------------------- 2. BASE STATIC PAGES UNDERNEATH --------------------
     auto setBasePage = [&](QSGGeometryNode *gpuNode, int pageNum, const QString &spine, const QRectF &destRect) {
         const CachedPage *cp = findCached(pageNum, spine);
@@ -2476,7 +2597,8 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
             sp.drawImage(destRect, cp->image);
         } else {
             bool didUpload = false;
-            QSGTexture *tex = root->textureFor(win, cacheKey(pageNum, spine), cp->image, cp->revision, curFrame, wantMipmaps, &didUpload);
+            QSGTexture *tex = root->textureFor(win, cacheKey(pageNum, spine), cp->image, cp->revision, curFrame,
+                                               &m_poolCreatedCount, &m_poolRecycledCount, &m_poolCommitCount, &didUpload);
             if (didUpload) {
                 ++uploadsThisFrame;
                 gpuNode->markDirty(QSGNode::DirtyMaterial);
@@ -2599,9 +2721,11 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         if (!softwareMode) {
             bool upF = false, upB = false;
             pc.frontTex = root->textureFor(win, cacheKey(c.frontPage, frontSpine),
-                                           frontCP->image, frontCP->revision, curFrame, wantMipmaps, &upF);
+                                           frontCP->image, frontCP->revision, curFrame,
+                                           &m_poolCreatedCount, &m_poolRecycledCount, &m_poolCommitCount, &upF);
             pc.backTex = root->textureFor(win, cacheKey(c.backPage, backSpine),
-                                          backCP->image, backCP->revision, curFrame, wantMipmaps, &upB);
+                                          backCP->image, backCP->revision, curFrame,
+                                          &m_poolCreatedCount, &m_poolRecycledCount, &m_poolCommitCount, &upB);
             if (upF) ++uploadsThisFrame;
             if (upB) ++uploadsThisFrame;
         }
@@ -2697,14 +2821,15 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
                 auto it = m_cache.constFind(preKey);
                 if (it != m_cache.constEnd() && !root->hasTexture(preKey, it.value().revision)) {
                     bool didPre = false;
-                    root->textureFor(win, preKey, it.value().image, it.value().revision, curFrame, wantMipmaps, &didPre);
+                    root->textureFor(win, preKey, it.value().image, it.value().revision, curFrame,
+                                     &m_poolCreatedCount, &m_poolRecycledCount, &m_poolCommitCount, &didPre);
                     if (didPre)
                         ++preUploadsThisFrame;
                     break;
                 }
             }
         }
-        root->gcUnusedTextures(curFrame);
+        root->gcUnusedTextures(curFrame, &m_poolDeletedCount);
 
         const int sgUs = qMin(0xFFFFFF, int(sgTimer.nsecsElapsed() / 1000));
         int prevPeak = m_peakSgUs.load(std::memory_order_relaxed);
