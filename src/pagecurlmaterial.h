@@ -14,8 +14,8 @@ struct alignas(16) CurlUniforms {
     float uBookLeaf[4] = {};      // offset 64,  size 16: (leafX0, leafW, leafH, R)
     float uFold[4] = {};          // offset 80,  size 16: (M.x, M.y, N.x, N.y)
     float uParams[4] = {};        // offset 96,  size 16: (bell, dir, isDark, opacity)
-    float uShadowCol[4] = {};     // offset 112, size 16: (shR, shG, shB, 0)
-    float uHiCol[4] = {};         // offset 128, size 16: (hiR, hiG, hiB, 0)
+    float uShadowCol[4] = {};     // offset 112, size 16: (shR, shG, shB, passMode)
+    float uHiCol[4] = {};         // offset 128, size 16: (hiR, hiG, hiB, blurPx)
 };
 static_assert(sizeof(CurlUniforms) == 144, "CurlUniforms must match std140 144-byte layout");
 

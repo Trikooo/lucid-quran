@@ -152,6 +152,9 @@ private:
         qreal progress = 0.0;     // visual progress [0..1] for cylinder bell envelope
         qreal windStrength = 0.0; // [0..1] wind gust strength when launched (billow & corner fan)
         qreal flutterPhase = 0.0; // per-sheet organic phase offset for aerodynamic flutter
+        qreal billowScale = 1.0;  // per-sheet organic cylinder billow variation [0.84..1.26]
+        qreal speedJitter = 1.0;  // per-sheet subtle aerodynamic weight/speed individuality [0.91..1.10]
+        qreal cornerSweep = 0.0;  // subtle vertical drift so airborne sheets fan apart organically
     };
 
     struct BookMetrics {
@@ -185,6 +188,7 @@ private:
     void trimCache();
     void prepareVisiblePages(bool allowSyncFallback = false);
     void launchTurnSheet(int fromPage, int toPage, int dir);
+    qreal currentStaggerMs() const;
     void startAnimLoop();
     void stopAnimLoop();
     void advanceAnimations();
@@ -205,6 +209,8 @@ private:
     QVector<ActiveCurl> m_curls;
     QVector<PendingTurn> m_pendingLaunches;
     qreal m_windIntensity = 0.0;  // [0..1] rises smoothly during rapid key-press / key-hold, fades like wind!
+    qreal m_gustHoldSec = 0.0;    // continuous hold duration for progressive slow-in acceleration ramp
+    qreal m_gustMomentum = 0.0;   // [0..1] smooth Hermite acceleration curve over ~2s hold
     qint64 m_lastTurnReqMs = 0;
     qint64 m_lastLaunchMs = 0;
     int m_windSeq = 0;

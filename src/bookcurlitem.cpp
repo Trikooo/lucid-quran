@@ -1165,7 +1165,7 @@ void BookCurlItem::onAsyncPageReady(int key, quint64 gen, float workerMs, QImage
         const PendingTurn &front = m_pendingLaunches.first();
         if (areTurnPagesCached(front.fromPage, front.toPage, front.dir)) {
             const qint64 nowMs = m_frameClock.elapsed();
-            const qreal staggerMs = 72.0 - 20.0 * m_windIntensity;
+            const qreal staggerMs = currentStaggerMs();
             if (m_curls.isEmpty() || nowMs - m_lastLaunchMs >= qint64(staggerMs)) {
                 const PendingTurn next = m_pendingLaunches.takeFirst();
                 launchTurnSheet(next.fromPage, next.toPage, next.dir);
@@ -1378,6 +1378,8 @@ void BookCurlItem::onBackendStateChanged() {
         m_curls.clear();
         m_pendingLaunches.clear();
         m_windIntensity = 0.0;
+        m_gustHoldSec = 0.0;
+        m_gustMomentum = 0.0;
     }
     if (m_bench.active)
         cancelBenchSession();
@@ -1760,45 +1762,78 @@ QPointF BookCurlItem::constrainFinger(const QPointF &grab, const QPointF &raw,
 }
 
 QPointF BookCurlItem::keyboardFingerAt(const ActiveCurl &c, qreal phase, const BookMetrics &m) const {
-    // Silky C2 Apple Books arc with realistic aerodynamic wind billow & second-harmonic flutter!
+    // Silky C2 Apple Books arc with realistic dual-harmonic aeroelastic paper flutter!
     const qreal u = qBound(0.0, phase, 1.0);
     const qreal sCurve = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
     const qreal easeOut = 1.0 - std::pow(1.0 - u, 2.3);
     const qreal e = 0.42 * sCurve + 0.58 * easeOut;
 
-    // Wind gusts lift pages slightly loftier with an organic paper-flutter wave along the flight!
-    const qreal mainBillow = std::sin(e * kPi) * m.leafH * (0.115 + 0.088 * c.windStrength);
-    const qreal flutterWave = std::sin(e * 2.0 * kPi + c.flutterPhase)
-        * std::sin(e * kPi) * m.leafH * (0.024 * c.windStrength);
-    const qreal arcLift = mainBillow + flutterWave;
+    const qreal sinEnv = std::sin(e * kPi);
+    // Calm single taps keep the exact classic 0.115 billow; wind gusts lift sheets
+    // loftier with individualized organic billow & dual-frequency traveling paper flutter!
+    const qreal mainBillow = sinEnv * m.leafH * (0.115 + 0.092 * c.windStrength * c.billowScale);
+    const qreal flutter1 = std::sin(e * 2.0 * kPi + c.flutterPhase);
+    const qreal flutter2 = 0.45 * std::sin(e * 3.0 * kPi + c.flutterPhase * 1.73);
+    const qreal flutterWave = (flutter1 + flutter2) * sinEnv * m.leafH * (0.022 * c.windStrength);
+    const qreal sweepDrift = c.cornerSweep * sinEnv * m.leafH;
+    const qreal arcLift = mainBillow + flutterWave + sweepDrift;
 
     QPointF raw(c.startFinger.x() + (c.targetFinger.x() - c.startFinger.x()) * e,
                 c.startFinger.y() + (c.targetFinger.y() - c.startFinger.y()) * e - arcLift);
     return constrainFinger(c.grabLocal, raw, c.dir, m);
 }
 
+qreal BookCurlItem::currentStaggerMs() const {
+    // Progressive slow-in acceleration: deliberate ~106ms wake-up -> thrilling ~44ms crescendo!
+    const qreal base = 106.0 - 62.0 * m_gustMomentum;
+    if (m_gustMomentum < 0.20)
+        return base;
+    // Organic Venturi page-clustering: occasional pairs launch slightly tighter together
+    // (as if briefly clinging via air suction) followed by a natural airy breather gap,
+    // using irrational golden-angle frequencies so the cadence NEVER feels robotic!
+    const qreal s = qreal(m_windSeq);
+    const qreal clusterWave = 0.62 * std::sin(s * 2.3999632) + 0.38 * std::sin(s * 1.137);
+    const qreal clusterMod = 1.0 + clusterWave * 0.26 * m_gustMomentum;
+    return qBound(34.0, base * clusterMod, 125.0);
+}
+
 void BookCurlItem::launchTurnSheet(int fromPage, int toPage, int newDir) {
     const BookMetrics m = computeMetrics();
     const bool single = m_backend->singlePage();
 
-    // Gently accelerate existing airborne sheets in a gust — zero position teleport!
+    // Gently carry existing airborne sheets faster when a stronger gust overtakes them —
+    // zero position teleport, purely continuous velocity acceleration!
+    const qreal gustCurve = 3.35 + 2.45 * m_gustMomentum;
     for (int i = 0; i < m_curls.size(); ++i) {
         ActiveCurl &ex = m_curls[i];
-        const qreal windBoost = 3.5 + 1.85 * m_windIntensity + (i == 0 && m_curls.size() >= 4 ? 0.8 : 0.0);
-        ex.targetSpeed = qMax(ex.targetSpeed, windBoost);
+        const qreal clearBoost = (i == 0 && m_curls.size() >= 4) ? 0.75 : 0.0;
+        ex.targetSpeed = qMax(ex.targetSpeed, gustCurve * ex.speedJitter + clearBoost);
+        ex.windStrength = qMax(ex.windStrength, m_windIntensity * 0.85);
     }
     while (m_curls.size() >= kMaxCurls) {
         finalizeCurl(m_curls.first());
         m_curls.removeFirst();
     }
 
-    // Organic wind-fanned corner variation so simultaneous airborne sheets fan out
-    // like real pages fluttering in a breeze instead of overlapping identically!
+    // Non-repeating irrational-harmonic variation gives every gust sheet its own paper
+    // character (grab height, billow loftiness, weight/speed, corner sweep) while leaving
+    // calm single taps (wind == 0) 100% identical to the classic lower-corner peel!
     const qreal wind = m_windIntensity;
+    const qreal mom = m_gustMomentum;
     const int seq = ++m_windSeq;
-    const qreal fanWave = std::sin(qreal(seq) * 2.18);
-    const qreal grabYRatio = qBound(0.56, 0.76 + fanWave * 0.14 * wind, 0.89);
+    const qreal fSeq = qreal(seq);
+
+    const qreal hWave = 0.60 * std::sin(fSeq * 2.3999632) + 0.40 * std::cos(fSeq * 1.4142135);
+    const qreal grabYRatio = qBound(0.36, 0.76 - 0.14 * wind + hWave * 0.24 * wind, 0.90);
     const qreal gy = m.leafH * grabYRatio;
+
+    // Gentle living breeze swell (~2.5s period) so sustained full-book holds breathe organically.
+    const qreal nowSec = qreal(m_frameClock.elapsed()) * 0.001;
+    const qreal breezeSwell = 1.0 + 0.065 * mom * std::sin(nowSec * 2.55);
+
+    const qreal bWave = std::sin(fSeq * 3.8832221 + 0.7);
+    const qreal vWave = std::cos(fSeq * 2.7182818);
+    const qreal sWave = std::sin(fSeq * 1.7320508 + 1.3);
 
     ActiveCurl curl;
     curl.dir = newDir;
@@ -1809,10 +1844,16 @@ void BookCurlItem::launchTurnSheet(int fromPage, int toPage, int newDir) {
     curl.backendCommitted = true;
     curl.phase = 0.0;
     curl.windStrength = wind;
-    curl.flutterPhase = std::fmod(qreal(seq) * 1.6180339 * kPi, 2.0 * kPi);
-    // Crisp ~305ms calm single turn; buoyant billowing ~225ms wave at full wind!
-    curl.speed = 2.55 + 1.15 * wind;
-    curl.targetSpeed = 3.35 + 1.45 * wind;
+    curl.flutterPhase = std::fmod(fSeq * 1.6180339 * kPi, 2.0 * kPi);
+    curl.billowScale = 1.0 + 0.22 * wind * bWave;
+    curl.speedJitter = 1.0 + 0.095 * wind * vWave;
+    curl.cornerSweep = 0.032 * wind * sWave;
+
+    // Calm single tap: crisp ~305ms (2.55 -> 3.35) untouched!
+    // Sustained gust: starts tactile & weighty (~3.4), builds smoothly up to an exhilarating
+    // ~5.7 phase/s crescendo with living breeze swells and individualized sheet timing!
+    curl.speed = (2.55 + 1.85 * mom) * curl.speedJitter * breezeSwell;
+    curl.targetSpeed = (3.35 + 2.35 * mom) * curl.speedJitter * breezeSwell;
 
     if (single) {
         curl.frontPage = (curl.dir > 0) ? fromPage : toPage;
@@ -1898,24 +1939,32 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
     if ((!m_curls.isEmpty() && m_curls.first().dir != newDir)
         || (!m_pendingLaunches.isEmpty() && m_pendingLaunches.first().dir != newDir)) {
         m_pendingLaunches.clear();
-        m_windIntensity *= 0.35;
+        m_windIntensity *= 0.25;
+        m_gustHoldSec *= 0.25;
+        m_gustMomentum *= 0.25;
         while (!m_curls.isEmpty()) {
             finalizeCurl(m_curls.first());
             m_curls.removeFirst();
         }
     }
 
-    // Build aerodynamic wind intensity smoothly on repeated taps or key-hold!
+    // Progressive 3-act aerodynamic momentum ramp:
+    // Single taps stay at 0.0 (crisp, tack-sharp, zero blur); holding the arrow key builds
+    // real tactile momentum smoothly over ~2.05 seconds (deliberate start -> accelerating gust -> crescendo!).
     if (gapMs < 340) {
-        const qreal impulse = (gapMs < 100) ? 0.24 : 0.34;
-        m_windIntensity = qMin(1.0, m_windIntensity + impulse);
+        m_gustHoldSec = qMin(2.8, m_gustHoldSec + qBound(0.02, qreal(gapMs) / 1000.0, 0.22));
+        const qreal t = qBound(0.0, m_gustHoldSec / 2.05, 1.0);
+        m_gustMomentum = t * t * (3.0 - 2.0 * t);
+        m_windIntensity = qBound(0.0, 0.14 + 0.86 * m_gustMomentum, 1.0);
     } else {
+        m_gustHoldSec = 0.0;
+        m_gustMomentum = 0.0;
         m_windIntensity = 0.0;
     }
 
-    // Aerodynamic stagger cadence: single taps launch at 0ms latency when cached; rapid holds
-    // launch a rhythmic 52-72ms wave at 100% FULL resolution with ZERO GUI-thread blocking!
-    const qreal staggerMs = 72.0 - 20.0 * m_windIntensity;
+    // Aerodynamic stagger cadence: single taps launch at 0ms latency when cached; sustained holds
+    // accelerate organically from ~106ms -> ~44ms with subtle Venturi page-clustering!
+    const qreal staggerMs = currentStaggerMs();
     const qint64 sinceLaunch = (m_lastLaunchMs > 0) ? (nowMs - m_lastLaunchMs) : 9999;
 
     const bool cadenceReady = m_curls.isEmpty()
@@ -1964,20 +2013,28 @@ void BookCurlItem::previewWind() {
     m_pendingLaunches.clear();
     m_dragging = false;
     m_previewFrozen = true;
-    m_windIntensity = 0.95;
+    m_windIntensity = 0.96;
+    m_gustMomentum = 0.96;
 
     const int s = single ? m_backend->page() : m_backend->spreadStartFor(m_backend->page());
-    // Five fanned, billowing translucent pages caught mid-gust across the open Mushaf!
-    const qreal phases[5] = { 0.84, 0.66, 0.48, 0.31, 0.15 };
-    const qreal grabYs[5] = { 0.72, 0.84, 0.64, 0.80, 0.68 };
+    // Five Venturi-clustered, billowing pages caught mid-crescendo with organic grab heights,
+    // varied loftiness, and true velocity-driven 180-degree shutter motion blur!
+    const qreal phases[5]  = { 0.85, 0.72, 0.50, 0.37, 0.16 };
+    const qreal grabYs[5]  = { 0.62, 0.83, 0.44, 0.77, 0.54 };
+    const qreal billows[5] = { 0.94, 1.18, 1.24, 0.90, 1.12 };
+    const qreal speeds[5]  = { 5.4,  5.7,  5.5,  5.2,  4.8  };
     for (int i = 0; i < 5; ++i) {
         const int curS = qMin(m_backend->totalPages() - 1, s + i * (single ? 1 : 2));
         const int nxtS = qMin(m_backend->totalPages() - 1, curS + (single ? 1 : 2));
         ActiveCurl c;
         c.dir = 1;
         c.single = single;
-        c.windStrength = 0.92;
-        c.flutterPhase = i * 1.4;
+        c.windStrength = 0.95;
+        c.flutterPhase = i * 1.618;
+        c.billowScale = billows[i];
+        c.speed = speeds[i];
+        c.targetSpeed = speeds[i];
+        c.cornerSweep = (i % 2 == 0 ? 0.022 : -0.020);
         c.phase = phases[i];
         const qreal gy = grabYs[i] * m.leafH;
         if (single) {
@@ -2079,18 +2136,23 @@ void BookCurlItem::advanceAnimations() {
     dtSec = qBound(0.001, dtSec, 0.033);
     m_lastTickNs = nowNs;
 
-    // Wind gust naturally dies down the instant you lift your finger off the arrow key,
-    // letting the final airborne pages float softly down into rest!
+    // Wind gust & momentum naturally die down the instant you lift your finger off the arrow key,
+    // letting the final airborne pages decelerate, sharpen out of motion blur, and float softly down!
     if (nowMs - m_lastTurnReqMs > 170) {
-        m_windIntensity *= std::exp(-dtSec * 2.8);
-        if (m_windIntensity < 0.01)
+        const qreal windDecay = std::exp(-dtSec * 2.5);
+        m_windIntensity *= windDecay;
+        m_gustMomentum *= windDecay;
+        m_gustHoldSec = qMax(0.0, m_gustHoldSec - dtSec * 3.0);
+        if (m_windIntensity < 0.01) {
             m_windIntensity = 0.0;
+            m_gustMomentum = 0.0;
+        }
     }
 
     // Launch queued wind-riffle sheets at a rhythmic aerodynamic stagger — ONLY when
     // their full-res pages are already delivered by the background worker pool (0.0 ms GUI stall!).
     if (!m_pendingLaunches.isEmpty() && m_curls.size() < kMaxCurls) {
-        const qreal staggerMs = 72.0 - 20.0 * m_windIntensity;
+        const qreal staggerMs = currentStaggerMs();
         if (m_curls.isEmpty() || nowMs - m_lastLaunchMs >= qint64(staggerMs)) {
             const PendingTurn &front = m_pendingLaunches.first();
             if (areTurnPagesCached(front.fromPage, front.toPage, front.dir)) {
@@ -2164,12 +2226,16 @@ void BookCurlItem::advanceAnimations() {
                 finished = true;
             }
         } else {
-            // As the wind dies down after releasing the arrow key, gracefully soften
-            // targetSpeed on trailing sheets so they settle like real paper!
-            if (m_windIntensity < 0.15 && m_pendingLaunches.isEmpty() && c.targetSpeed > 3.1)
-                c.targetSpeed = qMax(2.9, c.targetSpeed - dtSec * 3.2);
+            // Aerodynamic follow-through & settle: as soon as you lift your finger off the key,
+            // trailing airborne sheets gently decelerate and shed motion blur so the final pages
+            // kiss down onto the Mushaf crystal-sharp with real physical weight!
+            if (m_windIntensity < 0.22 && m_pendingLaunches.isEmpty()) {
+                if (c.targetSpeed > 2.35)
+                    c.targetSpeed = qMax(2.35, c.targetSpeed - dtSec * 4.4);
+                c.windStrength *= std::exp(-dtSec * 2.6);
+            }
 
-            c.speed += (c.targetSpeed - c.speed) * (1.0 - std::exp(-dtSec * 12.0));
+            c.speed += (c.targetSpeed - c.speed) * (1.0 - std::exp(-dtSec * 11.5));
             c.phase = qMin(1.0, c.phase + c.speed * dtSec);
             c.fingerLocal = keyboardFingerAt(c, c.phase, m);
             c.progress = (c.dir > 0)
@@ -2276,6 +2342,8 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
         stopAnimLoop();
         m_pendingLaunches.clear();
         m_windIntensity = 0.0;
+        m_gustHoldSec = 0.0;
+        m_gustMomentum = 0.0;
         while (!m_curls.isEmpty()) {
             finalizeCurl(m_curls.first());
             m_curls.removeFirst();
@@ -2687,9 +2755,23 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         if (nLen > 1e-4)
             N /= nLen;
 
-        const qreal windBillow = 1.0 + 0.22 * c.windStrength;
+        const qreal windBillow = 1.0 + 0.24 * c.windStrength * c.billowScale;
         const qreal R = qMax(0.5, qMin(dist * 0.24, m.leafW * 0.132 * windBillow * bell));
         const qreal piR = kPi * R;
+
+        // Velocity-driven 180-degree shutter-angle directional motion blur:
+        // Strictly 0.0 px on calm single taps & interactive drags; blooms smoothly with
+        // real sheet instantaneous velocity during rapid sweeps and tapers cleanly to 0 at landing!
+        const qreal gustGate = qBound(0.0, (c.windStrength - 0.16) / 0.72, 1.0);
+        const qreal gustSmooth = gustGate * gustGate * (3.0 - 2.0 * gustGate);
+        const qreal uClamped = qBound(0.0, c.phase, 1.0);
+        const qreal invU = 1.0 - uClamped;
+        const qreal deDu = 0.42 * 30.0 * uClamped * uClamped * invU * invU
+                         + 0.58 * 2.3 * std::pow(invU, 1.3);
+        const qreal speedNorm = qBound(0.0, (c.speed * deDu) / 6.2, 1.35);
+        const qreal blurPx = (c.interactive || c.useSpring)
+            ? 0.0
+            : qMin(m.leafW * 0.032, m.leafW * 0.029 * gustSmooth * speedNorm * std::pow(bell, 0.65));
 
         const qreal span = c.single ? m.leafW : m.leafW * 2.0;
         const qreal travelDist = p * span;
@@ -2732,7 +2814,7 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         pc.u.uHiCol[0] = float(hiR) / 255.0f;
         pc.u.uHiCol[1] = float(hiG) / 255.0f;
         pc.u.uHiCol[2] = float(hiB) / 255.0f;
-        pc.u.uHiCol[3] = 0.0f;
+        pc.u.uHiCol[3] = float(blurPx);
         pc.frontCP = frontCP;
         pc.backCP = backCP;
         if (!softwareMode) {
@@ -2788,9 +2870,10 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
             };
             const qreal rx0 = reflectCornerX(0.0);
             const qreal rx1 = reflectCornerX(leafH);
-            const qreal shadowPad = qMax(42.0, R * 3.8);
-            const qreal xMin = qBound(0.0, std::min({foldMinX - R - 10.0, rx0, rx1}) - (dir < 0 ? shadowPad : 12.0), bookW);
-            const qreal xMax = qBound(0.0, std::max({foldMaxX + R + 10.0, rx0, rx1}) + (dir > 0 ? shadowPad : 12.0), bookW);
+            const qreal blurPad = qreal(u.uHiCol[3]) * 0.55;
+            const qreal shadowPad = qMax(42.0, R * 3.8) + blurPad;
+            const qreal xMin = qBound(0.0, std::min({foldMinX - R - 10.0, rx0, rx1}) - (dir < 0 ? shadowPad : 12.0 + blurPad), bookW);
+            const qreal xMax = qBound(0.0, std::max({foldMaxX + R + 10.0, rx0, rx1}) + (dir > 0 ? shadowPad : 12.0 + blurPad), bookW);
             return QRectF(xMin, 0.0, qMax(0.0, xMax - xMin), bookH);
         }
     };

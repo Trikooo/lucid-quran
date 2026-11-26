@@ -108,6 +108,23 @@ vec2 leafUV(vec2 q, float leafX0, float leafW, float leafH) {
     return clamp(vec2((q.x - leafX0) / leafW, q.y / leafH), vec2(0.001), vec2(0.999));
 }
 
+vec3 sampleMotionBlur(sampler2D tex, vec2 uv, vec2 blurUv) {
+    vec2 lo = vec2(0.001);
+    vec2 hi = vec2(0.999);
+    vec3 acc = TEX_SAMPLE(tex, clamp(uv, lo, hi)).rgb * 0.134;
+    acc += (TEX_SAMPLE(tex, clamp(uv - blurUv * 0.10, lo, hi)).rgb
+          + TEX_SAMPLE(tex, clamp(uv + blurUv * 0.10, lo, hi)).rgb) * 0.135;
+    acc += (TEX_SAMPLE(tex, clamp(uv - blurUv * 0.20, lo, hi)).rgb
+          + TEX_SAMPLE(tex, clamp(uv + blurUv * 0.20, lo, hi)).rgb) * 0.115;
+    acc += (TEX_SAMPLE(tex, clamp(uv - blurUv * 0.30, lo, hi)).rgb
+          + TEX_SAMPLE(tex, clamp(uv + blurUv * 0.30, lo, hi)).rgb) * 0.088;
+    acc += (TEX_SAMPLE(tex, clamp(uv - blurUv * 0.40, lo, hi)).rgb
+          + TEX_SAMPLE(tex, clamp(uv + blurUv * 0.40, lo, hi)).rgb) * 0.060;
+    acc += (TEX_SAMPLE(tex, clamp(uv - blurUv * 0.50, lo, hi)).rgb
+          + TEX_SAMPLE(tex, clamp(uv + blurUv * 0.50, lo, hi)).rgb) * 0.035;
+    return acc;
+}
+
 vec4 overPremul(vec4 src, vec4 dst) {
     return src + dst * (1.0 - src.a);
 }
@@ -121,14 +138,17 @@ void main() {
     vec2 M       = ubuf.uFold.xy;
     vec2 N       = ubuf.uFold.zw;
     float bell   = ubuf.uParams.x;
+    float dir    = ubuf.uParams.y;
     float isDark = ubuf.uParams.z;
     float opac   = ubuf.uParams.w;
 
     vec3 shCol   = ubuf.uShadowCol.rgb;
     float passMode = ubuf.uShadowCol.a;
     vec3 hiCol   = ubuf.uHiCol.rgb;
+    float blurPx = ubuf.uHiCol.a;
     bool drawFronts = (passMode < 1.5);
     bool drawBacks  = (passMode < 0.5 || passMode > 1.5);
+    float spineX = (dir >= 0.0) ? (leafX0 + leafW) : leafX0;
 
     vec2 P = vBookPos;
     float d = dot(P - M, N);
@@ -143,21 +163,22 @@ void main() {
         float distOut = max(0.0, -d - R);
         vec2 qSil = P - N * (d + R * HALF_PI);
         float sdSil = sdLeaf(qSil, leafX0, leafW, leafH);
-        float blurEdge = max(8.0, R * 0.48);
+        float blurEdge = max(8.0, R * 0.48) + blurPx * 0.25;
         float alongMask = smoothstep(blurEdge, -blurEdge * 0.25, sdSil);
 
-        float umbra    = exp(-distOut / max(2.5, R * 0.22)) * 0.62;
-        float penumbra = exp(-distOut / max(8.0, R * 1.15)) * 0.38;
+        float umbra    = exp(-distOut / max(2.5, R * 0.22 + blurPx * 0.14)) * 0.62;
+        float penumbra = exp(-distOut / max(8.0, R * 1.15 + blurPx * 0.35)) * 0.38;
         float rollStr  = (isDark > 0.5 ? 0.66 : 0.36) * smoothstep(0.0, 0.16, bell);
         float rollShA  = clamp((umbra + penumbra) * alongMask * rollStr, 0.0, 0.85);
         outCol = vec4(shCol * rollShA, rollShA);
     }
 
     // Layer 2: Front turning sheet (flat remaining leaf + lower concave cylinder half).
-    if (drawFronts && d >= -R - 1.0) {
+    if (drawFronts && d >= -R - 1.0 - blurPx * 0.25) {
         vec2 qFront;
         float frontAO = 0.0;
         float cylCov = 1.0;
+        float frontMotion = 0.0;
 
         if (d >= 0.0) {
             qFront = P;
@@ -166,14 +187,26 @@ void main() {
             float uCyl = clamp(-d / R, 0.0, 1.0);
             float alpha = asin(uCyl);
             qFront = P - N * (d + R * alpha);
-            cylCov = smoothstep(R + 0.75, R - 0.75, -d);
+            float cylSoft = 0.75 + blurPx * 0.14;
+            cylCov = smoothstep(R + cylSoft, R - cylSoft, -d);
             frontAO = (0.06 + 0.26 * pow(uCyl, 1.25)) * bell;
+            frontMotion = uCyl * 0.55;
         }
 
         float sdF = sdLeaf(qFront, leafX0, leafW, leafH);
         float covF = smoothstep(0.65, -0.65, sdF) * cylCov;
         if (covF > 0.001) {
-            vec3 fTex = TEX_SAMPLE(uFrontTex, leafUV(qFront, leafX0, leafW, leafH)).rgb;
+            vec2 uvFront = leafUV(qFront, leafX0, leafW, leafH);
+            float fBlurPx = blurPx * frontMotion;
+            vec3 fTex;
+            if (fBlurPx > 0.85) {
+                float leverF = clamp(abs(qFront.x - spineX) / max(1.0, leafW), 0.0, 1.0);
+                float locF = fBlurPx * (0.15 + 0.85 * leverF);
+                vec2 blurUvF = vec2(N.x / max(1.0, leafW), N.y / max(1.0, leafH)) * locF;
+                fTex = sampleMotionBlur(uFrontTex, uvFront, blurUvF);
+            } else {
+                fTex = TEX_SAMPLE(uFrontTex, uvFront).rgb;
+            }
             vec3 fLit = mix(fTex, shCol, frontAO);
             outCol = overPremul(vec4(fLit * covF, covF), outCol);
         }
@@ -185,7 +218,7 @@ void main() {
         vec4 backCol = vec4(0.0);
         float covB = 0.0;
 
-        if (d >= -R - 1.0) {
+        if (d >= -R - 1.0 - blurPx * 0.25) {
             vec2 qBack;
             float nN = 0.0;
             float nZ = 1.0;
@@ -201,17 +234,28 @@ void main() {
                 qBack = P - N * (d + R * (PI - alpha));
                 nN = -uCyl;
                 nZ = sqrt(max(0.0, 1.0 - uCyl * uCyl));
-                cylCov = smoothstep(R + 0.70, R - 0.70, -d);
+                float cylSoft = 0.70 + blurPx * 0.16;
+                cylCov = smoothstep(R + cylSoft, R - cylSoft, -d);
                 valleyDecay = exp(-uCyl * 2.1);
             }
 
+            float leverB = clamp(abs(qBack.x - spineX) / max(1.0, leafW), 0.0, 1.0);
+            float localBlurPx = blurPx * (0.08 + 0.92 * pow(leverB, 1.12));
+
             float sdB = sdLeaf(qBack, leafX0, leafW, leafH);
-            covB = smoothstep(0.65, -0.65, sdB) * cylCov;
+            float edgeBlur = localBlurPx * 0.26;
+            covB = smoothstep(0.65 + edgeBlur, -(0.65 + edgeBlur * 0.35), sdB) * cylCov;
             if (covB > 0.001) {
                 vec2 uvF = leafUV(qBack, leafX0, leafW, leafH);
                 vec2 uvB = vec2(1.0 - uvF.x, uvF.y);
 
-                vec3 bTex = TEX_SAMPLE(uBackTex, uvB).rgb;
+                vec3 bTex;
+                if (localBlurPx > 0.75) {
+                    vec2 blurUvB = vec2(N.x / max(1.0, leafW), -N.y / max(1.0, leafH)) * localBlurPx;
+                    bTex = sampleMotionBlur(uBackTex, uvB, blurUvB);
+                } else {
+                    bTex = TEX_SAMPLE(uBackTex, uvB).rgb;
+                }
                 vec3 fBleed = TEX_SAMPLE(uFrontTex, uvF).rgb;
                 vec3 paperCol = mix(bTex, fBleed, (isDark > 0.5 ? 0.025 : 0.055) * bell);
 
@@ -238,7 +282,9 @@ void main() {
                 vec3 litCol = mix(paperCol, shCol, shadeAmt);
                 litCol = mix(litCol, hiCol, clamp(hiAmt, 0.0, 0.38));
 
-                float rimCatch = smoothstep(1.3, 0.0, abs(sdB)) * (isDark > 0.5 ? 0.12 : 0.26) * bell;
+                float rimDamp = 1.0 / (1.0 + localBlurPx * 0.12);
+                float rimCatch = smoothstep(1.3 + edgeBlur * 0.25, 0.0, abs(sdB))
+                               * (isDark > 0.5 ? 0.12 : 0.26) * bell * rimDamp;
                 litCol = mix(litCol, hiCol, rimCatch);
                 backCol = vec4(litCol * covB, covB);
             }
@@ -272,7 +318,7 @@ void main() {
                 sdSh = sdLeaf(qSh, leafX0, leafW, leafH) + beyondRoll;
             }
 
-            float blurFlap = mix(6.0, max(22.0, R * 0.85), pow(zNorm, 0.72));
+            float blurFlap = mix(6.0, max(22.0, R * 0.85), pow(zNorm, 0.72)) + blurPx * 0.32;
             float shT = clamp((sdSh + blurFlap * 0.30) / max(1.0, blurFlap * 1.65), 0.0, 1.0);
             float shCurve = 1.0 - shT * shT * (3.0 - 2.0 * shT);
             float flapStr = (isDark > 0.5 ? 0.44 : 0.24) * smoothstep(0.0, 0.15, bell);
@@ -508,6 +554,17 @@ inline Vec3 sampleBilinear(const QImage &img, float u, float v) {
     };
 }
 
+inline Vec3 sampleMotionBlurSw(const QImage &img, float u, float v, float bu, float bv) {
+    constexpr float kOff[11] = {-0.50f, -0.40f, -0.30f, -0.20f, -0.10f, 0.0f, 0.10f, 0.20f, 0.30f, 0.40f, 0.50f};
+    constexpr float kWt[11]  = {0.035f, 0.060f, 0.088f, 0.115f, 0.135f, 0.134f, 0.135f, 0.115f, 0.088f, 0.060f, 0.035f};
+    Vec3 acc{0.0f, 0.0f, 0.0f};
+    for (int i = 0; i < 11; ++i) {
+        const Vec3 c = sampleBilinear(img, u + bu * kOff[i], v + bv * kOff[i]);
+        acc = acc + c * kWt[i];
+    }
+    return acc;
+}
+
 } // namespace
 
 PageCurlMaterial::PageCurlMaterial() {
@@ -544,12 +601,15 @@ void renderPageCurlSoftware(QImage &dst,
     const Vec2 M{u.uFold[0], u.uFold[1]};
     const Vec2 N{u.uFold[2], u.uFold[3]};
     const float bell = u.uParams[0];
+    const float dir = u.uParams[1];
     const float isDark = u.uParams[2];
     const Vec3 shCol{u.uShadowCol[0], u.uShadowCol[1], u.uShadowCol[2]};
     const float passMode = u.uShadowCol[3];
     const bool drawFronts = (passMode < 1.5f);
     const bool drawBacks = (passMode < 0.5f || passMode > 1.5f);
     const Vec3 hiCol{u.uHiCol[0], u.uHiCol[1], u.uHiCol[2]};
+    const float blurPx = u.uHiCol[3];
+    const float spineX = (dir >= 0.0f) ? (leafX0 + leafW) : leafX0;
 
     const float lLen = std::hypot(-0.34f, 0.94f);
     const Vec2 lightDir{-0.34f / lLen, 0.94f / lLen};
@@ -586,19 +646,20 @@ void renderPageCurlSoftware(QImage &dst,
                 const float distOut = std::max(0.0f, -d - R);
                 const Vec2 qSil = P - N * (d + R * kHalfPi);
                 const float sdSil = sdLeafSw(qSil, leafX0, leafW, leafH);
-                const float blurEdge = std::max(8.0f, R * 0.48f);
+                const float blurEdge = std::max(8.0f, R * 0.48f) + blurPx * 0.25f;
                 const float alongMask = smoothstepf(blurEdge, -blurEdge * 0.25f, sdSil);
-                const float umbra = std::exp(-distOut / std::max(2.5f, R * 0.22f)) * 0.62f;
-                const float penumbra = std::exp(-distOut / std::max(8.0f, R * 1.15f)) * 0.38f;
+                const float umbra = std::exp(-distOut / std::max(2.5f, R * 0.22f + blurPx * 0.14f)) * 0.62f;
+                const float penumbra = std::exp(-distOut / std::max(8.0f, R * 1.15f + blurPx * 0.35f)) * 0.38f;
                 const float rollShA = clampf((umbra + penumbra) * alongMask * rollStr, 0.0f, 0.85f);
                 outCol = {shCol.r * rollShA, shCol.g * rollShA, shCol.b * rollShA, rollShA};
             }
 
             // Layer 2: Front turning sheet
-            if (drawFronts && d >= -R - 1.0f) {
+            if (drawFronts && d >= -R - 1.0f - blurPx * 0.25f) {
                 Vec2 qFront;
                 float frontAO = 0.0f;
                 float cylCov = 1.0f;
+                float frontMotion = 0.0f;
                 if (d >= 0.0f) {
                     qFront = P;
                     frontAO = std::exp(-d / std::max(4.0f, R * 0.45f)) * 0.06f * bell;
@@ -606,13 +667,27 @@ void renderPageCurlSoftware(QImage &dst,
                     const float uCyl = clampf(-d / R, 0.0f, 1.0f);
                     const float alpha = std::asin(uCyl);
                     qFront = P - N * (d + R * alpha);
-                    cylCov = smoothstepf(R + 0.75f, R - 0.75f, -d);
+                    const float cylSoft = 0.75f + blurPx * 0.14f;
+                    cylCov = smoothstepf(R + cylSoft, R - cylSoft, -d);
                     frontAO = (0.06f + 0.26f * std::pow(uCyl, 1.25f)) * bell;
+                    frontMotion = uCyl * 0.55f;
                 }
                 const float sdF = sdLeafSw(qFront, leafX0, leafW, leafH);
                 const float covF = smoothstepf(0.65f, -0.65f, sdF) * cylCov;
                 if (covF > 0.001f) {
-                    const Vec3 fTex = sampleBilinear(frontImg, (qFront.x - leafX0) / leafW, qFront.y / leafH);
+                    const float uFr = (qFront.x - leafX0) / leafW;
+                    const float vFr = qFront.y / leafH;
+                    const float fBlurPx = blurPx * frontMotion;
+                    Vec3 fTex;
+                    if (fBlurPx > 0.85f) {
+                        const float leverF = clampf(std::fabs(qFront.x - spineX) / std::max(1.0f, leafW), 0.0f, 1.0f);
+                        const float locF = fBlurPx * (0.15f + 0.85f * leverF);
+                        fTex = sampleMotionBlurSw(frontImg, uFr, vFr,
+                                                  (N.x / std::max(1.0f, leafW)) * locF,
+                                                  (N.y / std::max(1.0f, leafH)) * locF);
+                    } else {
+                        fTex = sampleBilinear(frontImg, uFr, vFr);
+                    }
                     const Vec3 fLit = mix3(fTex, shCol, frontAO);
                     outCol = overPremulSw({fLit.r * covF, fLit.g * covF, fLit.b * covF, covF}, outCol);
                 }
@@ -642,7 +717,7 @@ void renderPageCurlSoftware(QImage &dst,
                     sdSh = sdLeafSw(qSh, leafX0, leafW, leafH) + std::max(0.0f, -dSh - R);
                 }
 
-                const float blurFlap = 6.0f + (std::max(22.0f, R * 0.85f) - 6.0f) * std::pow(zNorm, 0.72f);
+                const float blurFlap = 6.0f + (std::max(22.0f, R * 0.85f) - 6.0f) * std::pow(zNorm, 0.72f) + blurPx * 0.32f;
                 const float shT = clampf((sdSh + blurFlap * 0.30f) / std::max(1.0f, blurFlap * 1.65f), 0.0f, 1.0f);
                 const float shCurve = 1.0f - shT * shT * (3.0f - 2.0f * shT);
                 const float flapShA = shCurve * shCurve * (0.28f + 0.72f * zNorm) * flapStr;
@@ -651,7 +726,7 @@ void renderPageCurlSoftware(QImage &dst,
             }
 
             // Layer 4: Curled back sheet
-            if (drawBacks && d >= -R - 1.0f) {
+            if (drawBacks && d >= -R - 1.0f - blurPx * 0.25f) {
                 Vec2 qBack;
                 float nN = 0.0f, nZ = 1.0f, cylCov = 1.0f, valleyDecay = 1.0f;
                 if (d >= 0.0f) {
@@ -663,16 +738,28 @@ void renderPageCurlSoftware(QImage &dst,
                     qBack = P - N * (d + R * (kPi - alpha));
                     nN = -uCyl;
                     nZ = std::sqrt(std::max(0.0f, 1.0f - uCyl * uCyl));
-                    cylCov = smoothstepf(R + 0.70f, R - 0.70f, -d);
+                    const float cylSoft = 0.70f + blurPx * 0.16f;
+                    cylCov = smoothstepf(R + cylSoft, R - cylSoft, -d);
                     valleyDecay = std::exp(-uCyl * 2.1f);
                 }
 
+                const float leverB = clampf(std::fabs(qBack.x - spineX) / std::max(1.0f, leafW), 0.0f, 1.0f);
+                const float localBlurPx = blurPx * (0.08f + 0.92f * std::pow(leverB, 1.12f));
+
                 const float sdB = sdLeafSw(qBack, leafX0, leafW, leafH);
-                const float covB = smoothstepf(0.65f, -0.65f, sdB) * cylCov;
+                const float edgeBlur = localBlurPx * 0.26f;
+                const float covB = smoothstepf(0.65f + edgeBlur, -(0.65f + edgeBlur * 0.35f), sdB) * cylCov;
                 if (covB > 0.001f) {
                     const float uF = clampf((qBack.x - leafX0) / leafW, 0.001f, 0.999f);
                     const float vF = clampf(qBack.y / leafH, 0.001f, 0.999f);
-                    const Vec3 bTex = sampleBilinear(backImg, 1.0f - uF, vF);
+                    Vec3 bTex;
+                    if (localBlurPx > 0.75f) {
+                        bTex = sampleMotionBlurSw(backImg, 1.0f - uF, vF,
+                                                  (N.x / std::max(1.0f, leafW)) * localBlurPx,
+                                                  (-N.y / std::max(1.0f, leafH)) * localBlurPx);
+                    } else {
+                        bTex = sampleBilinear(backImg, 1.0f - uF, vF);
+                    }
                     const Vec3 fBleed = sampleBilinear(frontImg, uF, vF);
                     const Vec3 paperCol = mix3(bTex, fBleed, bleedAmt);
 
@@ -692,7 +779,9 @@ void renderPageCurlSoftware(QImage &dst,
                                        + fresnel * (isDark > 0.5f ? 0.06f : 0.13f)) * bell;
                     litCol = mix3(litCol, hiCol, clampf(hiAmt, 0.0f, 0.38f));
 
-                    const float rimCatch = smoothstepf(1.3f, 0.0f, std::fabs(sdB)) * (isDark > 0.5f ? 0.12f : 0.26f) * bell;
+                    const float rimDamp = 1.0f / (1.0f + localBlurPx * 0.12f);
+                    const float rimCatch = smoothstepf(1.3f + edgeBlur * 0.25f, 0.0f, std::fabs(sdB))
+                                         * (isDark > 0.5f ? 0.12f : 0.26f) * bell * rimDamp;
                     litCol = mix3(litCol, hiCol, rimCatch);
 
                     outCol = overPremulSw({litCol.r * covB, litCol.g * covB, litCol.b * covB, covB}, outCol);
