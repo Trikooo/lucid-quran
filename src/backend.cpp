@@ -229,6 +229,14 @@ int Backend::firstPageOfJuz(int juz) const {
     return m_juzStartPages.value(juz, 0);
 }
 
+QString Backend::pageLabel() const {
+    if (m_pages.isEmpty())
+        return {};
+    const int start = m_singlePage ? m_page : spreadStartFor(m_page);
+    const int left = (!m_singlePage && start + 1 <= m_pages.size()) ? start + 1 : 0;
+    return left ? QString("%1–%2").arg(start).arg(left) : QString::number(start);
+}
+
 QVariantMap Backend::spread() const {
     if (m_pages.isEmpty())
         return {};

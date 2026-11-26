@@ -14,7 +14,7 @@ ApplicationWindow {
     visibility: startFullscreen ? Window.FullScreen : Window.Windowed
     color: theme.paper
     title: backend.error ? qsTr("Quran")
-                         : qsTr("Quran — %1").arg(backend.spread.pageLabel || "")
+                         : qsTr("Quran — %1").arg(backend.pageLabel || "")
 
     Material.theme: Material.Dark
     Material.accent: theme.accent
@@ -25,6 +25,7 @@ ApplicationWindow {
     readonly property bool flipping: mushafBook.flipping
     property string toastText: ""
     property bool statusVisible: false
+    property bool showPerfHud: true
     property string countBuffer: ""
     property bool pendingG: false
 
@@ -178,6 +179,7 @@ ApplicationWindow {
     Shortcut { sequence: "I"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); win.statusVisible = !win.statusVisible; if (win.statusVisible) statusAutoHide.restart() } }
     Shortcut { sequence: "F"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.toggleFullscreen() }
     Shortcut { sequence: "F11"; context: Qt.ApplicationShortcut; onActivated: win.toggleFullscreen() }
+    Shortcut { sequence: "F3"; context: Qt.ApplicationShortcut; onActivated: win.showPerfHud = !win.showPerfHud }
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: win.openHelp() }
     Shortcut { sequence: "Ctrl+O"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); if (backend.jumpBack()) win.showToast(qsTr("Page %1").arg(backend.page)) } }
     Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; enabled: !win.overlayOpen; onActivated: { win.clearPendingMotion(); if (backend.jumpForward()) win.showToast(qsTr("Page %1").arg(backend.page)) } }
@@ -225,6 +227,63 @@ ApplicationWindow {
         Timer {
             id: wheelCooldown
             interval: 220
+        }
+
+        // Live FPS & CPU/GPU frame-timing telemetry HUD (toggle with F3).
+        // Centered over the top spine margin so it never covers Surah or Juz' titles.
+        Rectangle {
+            id: perfHud
+            anchors.top: parent.top
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.topMargin: 10
+            width: perfRow.implicitWidth + 20
+            height: 24
+            radius: 12
+            color: Qt.rgba(0.06, 0.07, 0.09, mushafBook.perfActive ? 0.84 : 0.56)
+            border.color: Qt.rgba(1, 1, 1, mushafBook.perfActive ? 0.16 : 0.08)
+            border.width: 1
+            visible: win.showPerfHud && !win.overlayOpen
+            z: 95
+
+            Row {
+                id: perfRow
+                anchors.centerIn: parent
+                spacing: 8
+
+                Rectangle {
+                    width: 7
+                    height: 7
+                    radius: 3.5
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: !mushafBook.perfActive ? "#7f8899"
+                         : (mushafBook.fps >= 55 ? "#4ade80"
+                         : (mushafBook.fps >= 35 ? "#fbbf24" : "#f87171"))
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                    font.bold: true
+                    color: !mushafBook.perfActive ? "#a8b0be"
+                         : (mushafBook.fps >= 55 ? "#4ade80"
+                         : (mushafBook.fps >= 35 ? "#fbbf24" : "#f87171"))
+                    text: mushafBook.perfActive
+                          ? (mushafBook.fps + " FPS")
+                          : (mushafBook.fps > 0 ? ("IDLE · " + mushafBook.fps + " FPS") : "IDLE")
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                    color: "#c8d0dc"
+                    text: (mushafBook.frameMs > 0 ? (mushafBook.frameMs.toFixed(1) + "ms") : "—")
+                          + " · CPU " + mushafBook.renderMs.toFixed(1) + "ms"
+                          + (mushafBook.activeSheets > 0 ? (" · " + mushafBook.activeSheets + "p") : "")
+                          + " · " + mushafBook.graphicsApi
+                }
+            }
         }
 
         // Ephemeral numeric prefix pill (shows e.g. "42g" while typing a page number).

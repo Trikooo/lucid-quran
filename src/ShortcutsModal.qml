@@ -138,6 +138,7 @@ Item {
                     KeyRow { keys: "V"; label: qsTr("Toggle two-page spread / single page") }
                     KeyRow { keys: "I"; label: qsTr("Show reading status") }
                     KeyRow { keys: "F  F11"; label: qsTr("Toggle fullscreen") }
+                    KeyRow { keys: "F3"; label: qsTr("Toggle FPS & performance HUD") }
                     KeyRow { keys: "Q"; label: qsTr("Quit") }
                 }
             }

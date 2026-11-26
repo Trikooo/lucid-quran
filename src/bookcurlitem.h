@@ -26,6 +26,12 @@ class BookCurlItem : public QQuickItem {
     Q_PROPERTY(QObject *appTheme READ themeObject WRITE setThemeObject NOTIFY themeChanged)
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY appearanceChanged)
     Q_PROPERTY(bool flipping READ flipping NOTIFY flippingChanged)
+    Q_PROPERTY(int fps READ fps NOTIFY perfChanged)
+    Q_PROPERTY(double frameMs READ frameMs NOTIFY perfChanged)
+    Q_PROPERTY(double renderMs READ renderMs NOTIFY perfChanged)
+    Q_PROPERTY(int activeSheets READ activeSheets NOTIFY perfChanged)
+    Q_PROPERTY(bool perfActive READ perfActive NOTIFY perfChanged)
+    Q_PROPERTY(QString graphicsApi READ graphicsApi NOTIFY perfChanged)
 
 public:
     explicit BookCurlItem(QQuickItem *parent = nullptr);
@@ -41,6 +47,12 @@ public:
     void setFontFamily(const QString &family);
 
     bool flipping() const { return !m_curls.isEmpty() || !m_pendingLaunches.isEmpty() || m_dragging; }
+    int fps() const { return m_fps; }
+    double frameMs() const { return m_frameMs; }
+    double renderMs() const { return m_renderMs; }
+    int activeSheets() const { return m_curls.size(); }
+    bool perfActive() const { return m_perfActive; }
+    QString graphicsApi() const { return m_graphicsApi; }
 
     Q_INVOKABLE void previewCurl(qreal progress, qreal grabYRatio = 0.78);
     Q_INVOKABLE void previewWind();
@@ -50,6 +62,7 @@ signals:
     void themeChanged();
     void appearanceChanged();
     void flippingChanged();
+    void perfChanged();
     void verseClicked(const QString &key);
 
 protected:
@@ -67,6 +80,8 @@ private slots:
     void onThemeChanged();
     void prewarmAdjacent();
     void onVsyncTick();
+    void onFrameSwapped();
+    void onPerfIdleTimeout();
 
 private:
     struct CachedPage {
@@ -171,10 +186,24 @@ private:
     qint64 m_lastTickNs = 0;
     bool m_animActive = false;
     QMetaObject::Connection m_vsyncConn;
+    QMetaObject::Connection m_perfSwapConn;
     QTimer m_fallbackTimer;
     QTimer m_prewarmTimer;
+    QTimer m_perfIdleTimer;
     QList<int> m_prewarmQueue;
     bool m_frameDirty = true;
+
+    // Live FPS & CPU/GPU frame telemetry (updated strictly on GUI thread via frameSwapped).
+    int m_fps = 0;
+    double m_frameMs = 0.0;
+    double m_renderMs = 0.0;
+    bool m_perfActive = false;
+    QString m_graphicsApi = QStringLiteral("GPU");
+    qint64 m_lastSwapNs = 0;
+    qint64 m_perfWinStartNs = 0;
+    int m_perfFramesInWin = 0;
+    double m_perfDtSumMs = 0.0;
+    double m_perfPeakRenderMs = 0.0;
 
     // 48-page LRU image cache (always populated on GUI thread before updatePaintNode!).
     QHash<int, CachedPage> m_cache;

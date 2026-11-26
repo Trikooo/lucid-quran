@@ -247,6 +247,8 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
     baseFont.setPixelSize(int(renderPx));
     baseFont.setHintingPreference(QFont::PreferNoHinting);
     const QFontMetricsF baseFm(baseFont);
+    const qreal baseFmH = baseFm.height();
+    const qreal tatweelAdv = qMax(4.0, baseFm.horizontalAdvance(QStringLiteral("\u0640")));
 
     // -------------------- MINIMAL HEADER (Surah + Juz') --------------------
     const qreal headerY = h * 0.032;
@@ -261,15 +263,15 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
         p->setFont(baseFont);
         p->setPen(palette.subtle);
         const qreal sw = baseFm.horizontalAdvance(surahArabic);
-        p->drawText(QRectF(-sw - 16, -baseFm.height() * 0.55, sw + 16, baseFm.height() * 1.1),
+        p->drawText(QRectF(-sw - 16, -baseFmH * 0.55, sw + 16, baseFmH * 1.1),
                     Qt::AlignRight | Qt::AlignVCenter, surahArabic);
         p->restore();
     }
 
+    QFont digitFont(QStringLiteral("Amiri"));
+    digitFont.setPixelSize(qMax(14, qRound(targetW * 0.032)));
     const int juz = page.value("juz", 1).toInt();
     {
-        QFont digitFont(QStringLiteral("Amiri"));
-        digitFont.setPixelSize(qMax(14, qRound(targetW * 0.032)));
         const QFontMetricsF dfm(digitFont);
         const QString juzNum = arabicDigits(juz);
         const qreal numW = dfm.horizontalAdvance(juzNum);
@@ -285,7 +287,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
         p->scale(headerScale, headerScale);
         p->setFont(baseFont);
         p->setPen(palette.subtle);
-        p->drawText(QRectF(0, -baseFm.height() * 0.55, jw + 16, baseFm.height() * 1.1),
+        p->drawText(QRectF(0, -baseFmH * 0.55, jw + 16, baseFmH * 1.1),
                     Qt::AlignLeft | Qt::AlignVCenter, juzWord);
         p->restore();
     }
@@ -294,9 +296,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
     const qreal footerH = qMax(22.0, h * 0.036);
     const qreal footerY = h - footerH - h * 0.022;
     {
-        QFont pageFont(QStringLiteral("Amiri"));
-        pageFont.setPixelSize(qMax(14, qRound(targetW * 0.031)));
-        p->setFont(pageFont);
+        p->setFont(digitFont);
         p->setPen(palette.subtle);
         p->drawText(QRectF(padX, footerY, targetW, footerH), Qt::AlignCenter, arabicDigits(pageNum));
     }
@@ -516,76 +516,97 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
             // non-stretching letters (causing ر+ب, ع+ف, ع+ل, ن+س collisions) when applied
             // uniformly across a line. Pure default axes (0, 0) + safe kashida + clean
             // word spacing guarantees 100% collision-free calligraphy across all 604 pages.
+            // Estimate kashida width in O(1) inside the loop and re-measure ONCE after!
             if (curW < desiredAt48 * 0.92 && words.size() >= 2) {
                 QVector<int> kPositions(words.size(), -1);
                 for (int wi = 0; wi < words.size(); ++wi)
                     kPositions[wi] = findKashidaPos(words[wi]);
-                for (int round = 0; round < 2 && curW < desiredAt48 * 0.92; ++round) {
+                bool anyInserted = false;
+                qreal estW = curW;
+                for (int round = 0; round < 2 && estW < desiredAt48 * 0.92; ++round) {
                     bool inserted = false;
-                    for (int wi = 0; wi < words.size() && curW < desiredAt48 * 0.92; ++wi) {
+                    for (int wi = 0; wi < words.size() && estW < desiredAt48 * 0.92; ++wi) {
                         if (kPositions[wi] < 0)
                             continue;
                         words[wi].insert(kPositions[wi], QChar(0x0640));
                         kPositions[wi]++;
                         inserted = true;
-                        txt = words.join(QChar(0x0020));
-                        curW = baseFm.horizontalAdvance(txt);
+                        anyInserted = true;
+                        estW += tatweelAdv * 0.92;
                     }
                     if (!inserted)
                         break;
                 }
+                if (anyInserted) {
+                    txt = words.join(QChar(0x0020));
+                    curW = baseFm.horizontalAdvance(txt);
+                }
             }
-
-            QFont lineFont(fontFamily);
-            lineFont.setPixelSize(int(renderPx));
-            lineFont.setHintingPreference(QFont::PreferNoHinting);
 
             // 2. Balanced word-spacing lock to align flush left and flush right cleanly
             // without ever cramming words together via negative spacing.
+            // Qt adds exact `wordSpacing` to every ASCII space U+0020, so finalW = curW + spaces * ws
+            // analytically — zero redundant HarfBuzz re-shaping!
             const int spaces = words.size() - 1;
             const qreal extra = desiredAt48 - curW;
-            if (extra > 0 && spaces > 0)
-                lineFont.setWordSpacing(qMin(extra / spaces, renderPx * 0.34));
+            const qreal ws = (extra > 0.5 && spaces > 0) ? qMin(extra / spaces, renderPx * 0.34) : 0.0;
+            QFont lineFont = baseFont;
+            if (ws > 0.0)
+                lineFont.setWordSpacing(ws);
 
-            const QFontMetricsF fm(lineFont);
-            const qreal finalW = fm.horizontalAdvance(txt);
+            const qreal finalW = curW + qreal(spaces) * ws;
             qreal lineScale = uniformScale;
             if (finalW * lineScale > targetW)
                 lineScale = targetW / finalW;
 
-            // Compute exact inter-word advance directly from finalW so wordSpacing is never
-            // double-counted (QFontMetricsF::horizontalAdvance(" ") already includes wordSpacing).
-            QVector<qreal> wordWidths(parsed.size());
-            qreal sumWW = 0.0;
-            for (int wi = 0; wi < parsed.size(); ++wi) {
-                wordWidths[wi] = fm.horizontalAdvance(words[wi]);
-                sumWW += wordWidths[wi];
-            }
-            const qreal spAdv = (spaces > 0 ? (finalW - sumWW) / qreal(spaces) : 0.0) * lineScale;
-            qreal cursor = rightX;
             QVector<WaqfPlacement> waqfs;
-            for (int wi = 0; wi < parsed.size(); ++wi) {
-                const qreal ww = wordWidths[wi] * lineScale;
-                const QRectF box(cursor - ww - 2, yCenter - lineH * 0.47, ww + 4, lineH * 0.94);
-                if (outHitBoxes)
-                    outHitBoxes->append({box, parsed[wi].key});
-                if (!selectedKey.isEmpty() && parsed[wi].key == selectedKey) {
-                    QColor hl = palette.accent;
-                    hl.setAlphaF(0.16);
-                    p->fillRect(box, hl);
+            const bool needHitBoxesOrHighlights = (outHitBoxes != nullptr) || !selectedKey.isEmpty() || !bookmarkedSet.isEmpty();
+            if (needHitBoxesOrHighlights) {
+                const QFontMetricsF fm = (ws > 0.0) ? QFontMetricsF(lineFont) : baseFm;
+                QVector<qreal> wordWidths(parsed.size());
+                qreal sumWW = 0.0;
+                for (int wi = 0; wi < parsed.size(); ++wi) {
+                    wordWidths[wi] = fm.horizontalAdvance(words[wi]);
+                    sumWW += wordWidths[wi];
                 }
-                if (parsed[wi].end && bookmarkedSet.contains(parsed[wi].key)) {
-                    QColor bm = palette.accent;
-                    bm.setAlphaF(0.82);
-                    p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.38, ww * 0.56, 2.0), bm);
+                const qreal spAdv = (spaces > 0 ? (finalW - sumWW) / qreal(spaces) : 0.0) * lineScale;
+                qreal cursor = rightX;
+                for (int wi = 0; wi < parsed.size(); ++wi) {
+                    const qreal ww = wordWidths[wi] * lineScale;
+                    const QRectF box(cursor - ww - 2, yCenter - lineH * 0.47, ww + 4, lineH * 0.94);
+                    if (outHitBoxes)
+                        outHitBoxes->append({box, parsed[wi].key});
+                    if (!selectedKey.isEmpty() && parsed[wi].key == selectedKey) {
+                        QColor hl = palette.accent;
+                        hl.setAlphaF(0.16);
+                        p->fillRect(box, hl);
+                    }
+                    if (parsed[wi].end && bookmarkedSet.contains(parsed[wi].key)) {
+                        QColor bm = palette.accent;
+                        bm.setAlphaF(0.82);
+                        p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.38, ww * 0.56, 2.0), bm);
+                    }
+                    if (!parsed[wi].waqf.isEmpty()) {
+                        const qreal wx = (wi == parsed.size() - 1)
+                            ? (cursor - ww * 0.85)
+                            : (cursor - ww - qBound(1.0, spAdv * 0.25, 4.0));
+                        waqfs.append({parsed[wi].waqf, wx, needsExtraWaqfLift(parsed[wi].text)});
+                    }
+                    cursor -= (ww + spAdv);
                 }
-                if (!parsed[wi].waqf.isEmpty()) {
+            } else {
+                // Fast wind-motion path: only shape the prefix up to actual waqf pause marks
+                // (1 HarfBuzz call per waqf mark instead of 12 per line!).
+                for (int wi = 0; wi < parsed.size(); ++wi) {
+                    if (parsed[wi].waqf.isEmpty())
+                        continue;
+                    const QString prefix = words.mid(0, wi + 1).join(QChar(0x0020));
+                    const qreal prefixW = (baseFm.horizontalAdvance(prefix) + qreal(wi) * ws) * lineScale;
                     const qreal wx = (wi == parsed.size() - 1)
-                        ? (cursor - ww * 0.85)
-                        : (cursor - ww - qBound(1.0, spAdv * 0.25, 4.0));
+                        ? (rightX - prefixW + 6.0)
+                        : (rightX - prefixW - 2.5);
                     waqfs.append({parsed[wi].waqf, wx, needsExtraWaqfLift(parsed[wi].text)});
                 }
-                cursor -= (ww + spAdv);
             }
 
             p->save();
@@ -593,7 +614,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
             p->scale(lineScale, lineScale);
             p->setFont(lineFont);
             p->setPen(palette.ink);
-            p->drawText(QRectF(-finalW - 24, -fm.height() * 0.55, finalW + 24, fm.height() * 1.1),
+            p->drawText(QRectF(-finalW - 24, -baseFmH * 0.55, finalW + 24, baseFmH * 1.1),
                         Qt::AlignRight | Qt::AlignVCenter, txt);
             p->restore();
 
