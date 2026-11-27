@@ -220,6 +220,10 @@ int main(int argc, char *argv[]) {
                 QMetaObject::invokeMethod(root, "openPerfHud");
             else if (overlay == "tafsir")
                 QMetaObject::invokeMethod(root, "openTafsir");
+            else if (overlay == "tafsir-hud") {
+                QMetaObject::invokeMethod(root, "openTafsir");
+                QMetaObject::invokeMethod(root, "toggleQuickHud");
+            }
             else if (overlay == "tajweed")
                 QMetaObject::invokeMethod(root, "openTajweedLegend");
         });

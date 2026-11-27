@@ -14,7 +14,22 @@ Item {
     property bool open: false
     property bool pageBookmarked: false
     property bool tafsirOpen: false
+    property bool tafsirWideSpread: false
+    property bool tafsirSingleSplit: false
+    property bool tafsirDockRight: false
+    property int tafsirPanelWidth: 0
     property bool audioPlaying: false
+
+    readonly property int zoneLeft: tafsirOpen && tafsirWideSpread
+                                    ? (tafsirDockRight ? 0 : Math.round(width * 0.5))
+                                    : (tafsirOpen && tafsirSingleSplit
+                                       ? (tafsirPanelWidth + 16)
+                                       : 0)
+    readonly property int zoneRight: tafsirOpen && tafsirWideSpread
+                                     ? (tafsirDockRight ? Math.round(width * 0.5) : width)
+                                     : width
+    readonly property int availableZoneWidth: Math.max(240, zoneRight - zoneLeft)
+    readonly property int zoneCenterX: Math.round((zoneLeft + zoneRight) * 0.5)
 
     signal searchRequested()
     signal surahsRequested()
@@ -91,16 +106,18 @@ Item {
 
     Rectangle {
         id: bar
-        anchors.horizontalCenter: parent.horizontalCenter
+        x: Math.max(root.zoneLeft + 12, Math.min(root.zoneRight - width - 12, Math.round(root.zoneCenterX - width * 0.5)))
         anchors.bottom: parent.bottom
         anchors.bottomMargin: root.open ? 12 : 6
-        width: Math.min(parent.width - 28, barRow.implicitWidth + 18)
+        width: Math.min(root.availableZoneWidth - 24, barRow.implicitWidth + 18)
         height: 44
         radius: Math.max(10, Math.min(12, theme.panelRadius))
         color: theme.surface
         border.color: theme.surfaceBorder
         border.width: 1
+        clip: true
 
+        Behavior on x { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
         MouseArea {

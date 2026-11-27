@@ -653,10 +653,15 @@ ApplicationWindow {
             }
         }
 
-        // Whisper-quiet toast pill (always sits cleanly above QuickHud + Audio; hides behind full modals).
+        // Whisper-quiet toast pill (centers on the open Mushaf half when Tafsir is open).
         Rectangle {
             id: toast
-            anchors.horizontalCenter: parent.horizontalCenter
+            readonly property int zoneCenterX: tafsirPanel.open && tafsirPanel.isWideSpread
+                ? (tafsirPanel.dockRight ? Math.round(parent.width * 0.25) : Math.round(parent.width * 0.75))
+                : (tafsirPanel.open && tafsirPanel.isSingleSplit
+                   ? Math.round(tafsirPanel.panelWidth + 16 + (parent.width - tafsirPanel.panelWidth - 16) * 0.5)
+                   : Math.round(parent.width * 0.5))
+            x: Math.max(16, Math.min(parent.width - width - 16, Math.round(zoneCenterX - width * 0.5)))
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 16 + win.bottomStackOffset
             width: Math.min(parent.width - 40, toastLabel.implicitWidth + 28)
@@ -668,6 +673,7 @@ ApplicationWindow {
             opacity: (!win.fullModalOpen && win.toastText !== "") ? 0.96 : 0
             visible: opacity > 0
             z: 112
+            Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
             Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
             Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
@@ -734,6 +740,10 @@ ApplicationWindow {
             open: win.quickHudVisible && !win.fullModalOpen
             pageBookmarked: win.currentIsBookmarked
             tafsirOpen: tafsirPanel.open
+            tafsirWideSpread: tafsirPanel.isWideSpread
+            tafsirSingleSplit: tafsirPanel.isSingleSplit
+            tafsirDockRight: tafsirPanel.dockRight
+            tafsirPanelWidth: tafsirPanel.panelWidth
             audioPlaying: audio.playing
             onSearchRequested: win.openSearch("")
             onSurahsRequested: win.openSurahs()
