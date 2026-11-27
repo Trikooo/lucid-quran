@@ -9,6 +9,8 @@
         <file>ShortcutsModal.qml</file>
         <file>SettingsModal.qml</file>
         <file>QuickHud.qml</file>
+        <file>TafsirPanel.qml</file>
+        <file>AudioMiniPlayer.qml</file>
         <file>i18n/en.json</file>
         <file>i18n/ar.json</file>
         <file>i18n/da.json</file>

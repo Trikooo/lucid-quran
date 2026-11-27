@@ -61,9 +61,21 @@ public:
     Q_INVOKABLE void togglePaperTexture();
     int savedPaperMode() const { return m_savedPaperMode; }
     Q_INVOKABLE void savePaperMode(int mode);
+    QString stateDirectory() const { return m_stateDirectory; }
+    QString savedTafsirSlug() const { return m_savedTafsirSlug; }
+    int savedTafsirFontSize() const { return m_savedTafsirFontSize; }
+    int savedAudioMode() const { return m_savedAudioMode; }
+    void saveTafsirPrefs(const QString &slug, int fontSize);
+    void saveAudioMode(int mode);
 
     QString selectedKey() const { return m_selectedKey; }
     QVariantMap selectedVerse() const;
+    Q_INVOKABLE QVariantMap verseData(const QString &key) const;
+    Q_INVOKABLE int surahAyahCount(int surah) const;
+    Q_INVOKABLE QString nextVerseKey(const QString &key) const;
+    Q_INVOKABLE QString previousVerseKey(const QString &key) const;
+    Q_INVOKABLE QString firstVisibleVerseKey() const;
+    Q_INVOKABLE bool selectFirstVisibleVerse();
     QStringList bookmarkKeys() const { return m_bookmarkKeys; }
     QVariantList bookmarkedPages() const;
     QVariantList bookmarks() const;
@@ -199,5 +211,8 @@ private:
     bool m_tajweedLegendPreferred = true;
     bool m_paperTexture = true;
     int m_savedPaperMode = 0;
+    QString m_savedTafsirSlug = QStringLiteral("ar-tafsir-muyassar");
+    int m_savedTafsirFontSize = 18;
+    int m_savedAudioMode = 0;
     QTimer m_saveTimer;
 };

@@ -135,6 +135,9 @@ Item {
                     KeyRow { chords: [["42", "g"]];                  label: qsTr("Jump to page N (e.g. 42g)") }
                     KeyRow { chords: [["Ctrl", "O"], ["Ctrl", "I"]]; label: qsTr("Jump back or forward") }
                     KeyRow { chords: [["J"], ["K"], ["↓"], ["↑"]];   label: qsTr("Focus next or previous verse") }
+                    KeyRow { chords: [["Enter"], ["E"]];             label: qsTr("Open Tafsir for focused verse") }
+                    KeyRow { chords: [["P"], ["⇧", "P"]];            label: qsTr("Play/pause or stop Al-Minshawi") }
+                    KeyRow { chords: [["A"]];                        label: qsTr("Cycle audio mode (Single / Continuous / Repeat)") }
                     KeyRow { chords: [["M"]];                        label: qsTr("Toggle bookmark ribbon") }
                     KeyRow { chords: [["Y"]];                        label: qsTr("Copy focused verse or page") }
                 }

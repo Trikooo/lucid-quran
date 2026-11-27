@@ -150,6 +150,11 @@ void Backend::loadState() {
     m_tajweedLegend = m_tajweed ? object.value("tajweedLegend").toBool(m_tajweedLegendPreferred) : false;
     m_paperTexture = object.value("paperTexture").toBool(true);
     m_savedPaperMode = qBound(0, object.value("paperMode").toInt(0), 2);
+    const QString savedTafsir = object.value("tafsirSlug").toString();
+    if (!savedTafsir.isEmpty())
+        m_savedTafsirSlug = savedTafsir;
+    m_savedTafsirFontSize = qBound(14, object.value("tafsirFontSize").toInt(18), 26);
+    m_savedAudioMode = qBound(0, object.value("audioMode").toInt(0), 2);
 
     for (const QJsonValue &value : object.value("bookmarks").toArray()) {
         const QString key = value.toString();
@@ -188,6 +193,9 @@ void Backend::saveNow() {
     object.insert("tajweedLegendPreferred", m_tajweedLegendPreferred);
     object.insert("paperTexture", m_paperTexture);
     object.insert("paperMode", m_savedPaperMode);
+    object.insert("tafsirSlug", m_savedTafsirSlug);
+    object.insert("tafsirFontSize", m_savedTafsirFontSize);
+    object.insert("audioMode", m_savedAudioMode);
 
     QJsonArray bookmarks;
     for (const QString &key : m_bookmarkKeys)
@@ -212,6 +220,24 @@ void Backend::savePaperMode(int mode) {
     if (clamped == m_savedPaperMode)
         return;
     m_savedPaperMode = clamped;
+    scheduleSave();
+}
+
+void Backend::saveTafsirPrefs(const QString &slug, int fontSize) {
+    const int clamped = qBound(14, fontSize, 26);
+    if (slug == m_savedTafsirSlug && clamped == m_savedTafsirFontSize)
+        return;
+    if (!slug.isEmpty())
+        m_savedTafsirSlug = slug;
+    m_savedTafsirFontSize = clamped;
+    scheduleSave();
+}
+
+void Backend::saveAudioMode(int mode) {
+    const int clamped = qBound(0, mode, 2);
+    if (clamped == m_savedAudioMode)
+        return;
+    m_savedAudioMode = clamped;
     scheduleSave();
 }
 
@@ -491,6 +517,49 @@ QVariantList Backend::tajweedLegend(int paperMode) const {
 QVariantMap Backend::selectedVerse() const {
     const Verse *verse = verseFor(m_selectedKey);
     return verse ? verseMap(*verse) : QVariantMap();
+}
+
+QVariantMap Backend::verseData(const QString &key) const {
+    const Verse *verse = verseFor(key);
+    return verse ? verseMap(*verse) : QVariantMap();
+}
+
+int Backend::surahAyahCount(int surah) const {
+    if (surah < 1 || surah > m_surahs.size())
+        return 0;
+    return m_surahs[surah - 1].ayahs;
+}
+
+QString Backend::nextVerseKey(const QString &key) const {
+    const int idx = m_verseIndex.value(key, -1);
+    if (idx < 0 || idx + 1 >= m_verses.size())
+        return {};
+    return m_verses[idx + 1].key;
+}
+
+QString Backend::previousVerseKey(const QString &key) const {
+    const int idx = m_verseIndex.value(key, -1);
+    if (idx <= 0)
+        return {};
+    return m_verses[idx - 1].key;
+}
+
+QString Backend::firstVisibleVerseKey() const {
+    for (const Verse &v : m_verses) {
+        if (inVisibleView(v.page))
+            return v.key;
+    }
+    return m_verses.isEmpty() ? QString() : m_verses.first().key;
+}
+
+bool Backend::selectFirstVisibleVerse() {
+    if (!m_selectedKey.isEmpty())
+        return true;
+    const QString first = firstVisibleVerseKey();
+    if (first.isEmpty())
+        return false;
+    setSelection(first);
+    return true;
 }
 
 QVariantList Backend::bookmarkedPages() const {

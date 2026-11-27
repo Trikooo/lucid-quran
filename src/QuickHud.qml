@@ -12,6 +12,8 @@ Item {
 
     property bool open: false
     property bool pageBookmarked: false
+    property bool tafsirOpen: false
+    property bool audioPlaying: false
 
     signal previousPageRequested()
     signal nextPageRequested()
@@ -19,6 +21,8 @@ Item {
     signal surahsRequested()
     signal bookmarksRequested()
     signal bookmarkToggleRequested()
+    signal tafsirRequested()
+    signal listenRequested()
     signal tajweedToggleRequested()
     signal viewModeToggleRequested()
     signal paperCycleRequested()
@@ -184,6 +188,22 @@ Item {
                 iconText: root.pageBookmarked ? "★" : "☆"
                 active: root.pageBookmarked
                 onClicked: root.bookmarkToggleRequested()
+            }
+
+            HudDivider {}
+
+            // Study & recitation
+            HudButton {
+                label: qsTr("Tafsir")
+                active: root.tafsirOpen
+                onClicked: root.tafsirRequested()
+            }
+
+            HudButton {
+                iconText: root.audioPlaying ? "❚❚" : "▸"
+                label: root.audioPlaying ? qsTr("Pause") : qsTr("Listen")
+                active: root.audioPlaying
+                onClicked: root.listenRequested()
             }
 
             HudDivider {}

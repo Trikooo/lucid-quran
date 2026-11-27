@@ -9,9 +9,11 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "audioengine.h"
 #include "backend.h"
 #include "bookcurlitem.h"
 #include "keyrouter.h"
+#include "tafsirmanager.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -27,6 +29,7 @@ private slots:
     void surahFilter();
     void pageAndVerseBookmarksPersist();
     void tajweedLegendPersistence();
+    void tafsirAndAudioOfflineCache();
     void selectionNavigation();
     void themeAndPaperPalettes();
     void themeFollowsHyprlandRounding();
@@ -333,6 +336,52 @@ void QuranTests::pageAndVerseBookmarksPersist()
     }
 }
 
+void QuranTests::tafsirAndAudioOfflineCache()
+{
+    QTemporaryDir state;
+    Backend backend(":/data/mushaf.json", state.path());
+    TafsirManager tafsir(&backend);
+    AudioEngine audio(&backend);
+
+    // Zero pre-downloaded data at startup!
+    QCOMPARE(tafsir.cacheBytes(), qint64(0));
+    QCOMPARE(audio.cacheBytes(), qint64(0));
+    QCOMPARE(tafsir.editions().size(), 10);
+    QCOMPARE(tafsir.activeSlug(), QStringLiteral("ar-tafsir-muyassar"));
+    QCOMPARE(audio.playbackMode(), int(AudioEngine::SingleAyah));
+    QVERIFY(audio.reciterName().contains(QStringLiteral("Minshawi")));
+
+    // Seed an offline cached chapter for Al-Muyassar and verify instant cache hit + semantic HTML formatting.
+    QVERIFY(QDir(state.path()).mkpath("tafsir/ar-tafsir-muyassar"));
+    writeFile(state.path() + "/tafsir/ar-tafsir-muyassar/s001.json",
+              R"({"slug":"ar-tafsir-muyassar","surah":1,"entries":{"1:1":{"html":"<p><span class=\"green\">(الله)</span> اسم جليل.</p>"}}})");
+    tafsir.refreshCacheStats();
+    QVERIFY(tafsir.cacheBytes() > 0);
+    QVERIFY(tafsir.isCachedForVerse("ar-tafsir-muyassar", "1:1"));
+
+    tafsir.loadForVerse("1:1");
+    QVERIFY(!tafsir.loading());
+    QCOMPARE(tafsir.error(), QString());
+    QVERIFY(tafsir.rawHtml().contains(QStringLiteral("اسم جليل")));
+    const QString styledLight = tafsir.formattedHtml(false, 0);
+    const QString styledNight = tafsir.formattedHtml(true, 1);
+    QVERIFY(styledLight.contains(QStringLiteral("#865917")));
+    QVERIFY(styledNight.contains(QStringLiteral("#e2bc6b")));
+
+    // Edition & font size & audio mode persistence.
+    tafsir.selectEdition("ar-tafsir-ibn-kathir");
+    tafsir.setFontSize(21);
+    audio.setPlaybackMode(AudioEngine::RepeatAyah);
+    QCOMPARE(backend.savedTafsirSlug(), QStringLiteral("ar-tafsir-ibn-kathir"));
+    QCOMPARE(backend.savedTafsirFontSize(), 21);
+    QCOMPARE(backend.savedAudioMode(), int(AudioEngine::RepeatAyah));
+
+    // Cache clearing removes downloaded files cleanly.
+    tafsir.clearCache();
+    QCOMPARE(tafsir.cacheBytes(), qint64(0));
+    QVERIFY(!tafsir.isCachedForVerse("ar-tafsir-muyassar", "1:1"));
+}
+
 void QuranTests::selectionNavigation()
 {
     QTemporaryDir state;
@@ -492,11 +541,20 @@ void QuranTests::qmlKeyboardFlipping()
     Theme theme(themeDir.path());
     Backend backend(":/data/mushaf.json", state.path());
     KeyRouter keyRouter;
+    TafsirManager tafsir(&backend);
+    AudioEngine audio(&backend);
+
+    // Seed offline tafsir cache for 1:1 and 1:2 so keyboard Tafsir test never touches network.
+    QVERIFY(QDir(state.path()).mkpath("tafsir/ar-tafsir-muyassar"));
+    writeFile(state.path() + "/tafsir/ar-tafsir-muyassar/s001.json",
+              R"({"slug":"ar-tafsir-muyassar","surah":1,"entries":{"1:1":{"html":"<p>تفسير الآية الأولى</p>"},"1:2":{"html":"<p>تفسير الآية الثانية</p>"}}})");
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("tafsir", &tafsir);
+    engine.rootContext()->setContextProperty("audio", &audio);
     engine.rootContext()->setContextProperty("keyRouter", &keyRouter);
     engine.rootContext()->setContextProperty("quranFontFamily", QStringLiteral("DigitalKhatt New Madina"));
     engine.rootContext()->setContextProperty("surahNameFontFamily", QStringLiteral("surah-name-v4"));
@@ -700,6 +758,28 @@ void QuranTests::qmlKeyboardFlipping()
     QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("settings"));
     QTest::keyClick(window, Qt::Key_Escape);
     QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("none"));
+
+    // Keyboard-driven Tafsir: focus 1:1 -> Enter opens Tafsir -> Right steps to 1:2 -> Esc closes.
+    backend.setSinglePage(false);
+    QVERIFY(backend.goToVerse(QStringLiteral("1:1")));
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("tafsir"));
+    QTRY_COMPARE(tafsir.activeVerseKey(), QStringLiteral("1:1"));
+    QTest::keyClick(window, Qt::Key_Right);
+    QTRY_COMPARE(backend.selectedKey(), QStringLiteral("1:2"));
+    QTRY_COMPARE(tafsir.activeVerseKey(), QStringLiteral("1:2"));
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("none"));
+
+    // Audio mode cycling via 'A' key.
+    QCOMPARE(audio.playbackMode(), int(AudioEngine::SingleAyah));
+    QTest::keyClick(window, Qt::Key_A);
+    QTRY_COMPARE(audio.playbackMode(), int(AudioEngine::Continuous));
+    QTest::keyClick(window, Qt::Key_A);
+    QTRY_COMPARE(audio.playbackMode(), int(AudioEngine::RepeatAyah));
+    QTest::keyClick(window, Qt::Key_A);
+    QTRY_COMPARE(audio.playbackMode(), int(AudioEngine::SingleAyah));
 }
 
 QTEST_MAIN(QuranTests)

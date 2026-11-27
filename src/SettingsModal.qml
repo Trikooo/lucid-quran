@@ -445,6 +445,186 @@ Item {
                         checked: root.isFullscreen
                         onToggled: root.toggleFullscreenRequested()
                     }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        Layout.topMargin: 2
+                        color: theme.surfaceBorder
+                        opacity: 0.7
+                    }
+
+                    // -------- STUDY & AUDIO --------
+                    SectionHeading { label: qsTr("STUDY & AUDIO") }
+
+                    // Default Tafsir Edition switcher
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 12
+                        Layout.rightMargin: 12
+                        Layout.topMargin: 2
+                        spacing: 10
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+
+                            RowLayout {
+                                spacing: 8
+                                Text { text: qsTr("Default Tafsir"); color: theme.uiText; font.pixelSize: 13; font.bold: true; Layout.alignment: Qt.AlignVCenter }
+                                Kbd { text: "Enter"; compact: true; Layout.alignment: Qt.AlignVCenter }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: tafsir.activeEdition.fullName + " · " + tafsir.activeEdition.author
+                                color: theme.uiMuted
+                                font.pixelSize: 11
+                                horizontalAlignment: Text.AlignLeft
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Row {
+                            spacing: 4
+                            Rectangle {
+                                width: 28; height: 28; radius: 6
+                                color: ptH.hovered ? theme.surfaceRaised : "transparent"
+                                border.color: theme.surfaceBorder; border.width: 1
+                                HoverHandler { id: ptH }
+                                Text { anchors.centerIn: parent; text: "‹"; color: theme.uiText; font.pixelSize: 15 }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: tafsir.cycleEdition(-1) }
+                            }
+                            Rectangle {
+                                width: 28; height: 28; radius: 6
+                                color: ntH.hovered ? theme.surfaceRaised : "transparent"
+                                border.color: theme.surfaceBorder; border.width: 1
+                                HoverHandler { id: ntH }
+                                Text { anchors.centerIn: parent; text: "›"; color: theme.uiText; font.pixelSize: 15 }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: tafsir.cycleEdition(1) }
+                            }
+                        }
+                    }
+
+                    // Recitation Playback Mode (Al-Minshawi Murattal Hafs)
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        spacing: 6
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 12
+                            Layout.rightMargin: 12
+
+                            Text {
+                                text: qsTr("Recitation mode · Al-Minshawi (Murattal)")
+                                color: theme.uiText
+                                font.pixelSize: 13
+                                font.bold: true
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Kbd { text: "A"; compact: true; Layout.alignment: Qt.AlignVCenter }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 12
+                            Layout.rightMargin: 12
+                            spacing: 8
+
+                            Repeater {
+                                model: [
+                                    { mode: 0, label: qsTr("Single Ayah") },
+                                    { mode: 1, label: qsTr("Continuous") },
+                                    { mode: 2, label: qsTr("Repeat Ayah") }
+                                ]
+
+                                delegate: Rectangle {
+                                    id: amBtn
+                                    required property var modelData
+                                    readonly property bool selected: audio.playbackMode === modelData.mode
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 34
+                                    radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
+                                    color: selected ? theme.surfaceRaised : (amHover.hovered ? theme.surfaceRaised : "transparent")
+                                    border.color: selected ? theme.accent : theme.surfaceBorder
+                                    border.width: selected ? 1.5 : 1
+
+                                    HoverHandler { id: amHover }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: amBtn.modelData.label
+                                        color: amBtn.selected ? theme.uiText : theme.uiMuted
+                                        font.pixelSize: 12
+                                        font.bold: amBtn.selected
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: audio.setPlaybackMode(amBtn.modelData.mode)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Offline On-Demand Cache Management
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 12
+                        Layout.rightMargin: 12
+                        Layout.topMargin: 4
+                        Layout.bottomMargin: 4
+                        spacing: 10
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+
+                            Text { text: qsTr("Offline cache"); color: theme.uiText; font.pixelSize: 13; font.bold: true }
+                            Text {
+                                text: qsTr("Tafsir: %1 · Audio: %2").arg(tafsir.cacheSummary).arg(audio.cacheSummary)
+                                color: theme.uiMuted
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        Rectangle {
+                            readonly property bool hasCache: (tafsir.cacheBytes + audio.cacheBytes) > 0
+                            width: clrLbl.implicitWidth + 18
+                            height: 28
+                            radius: 6
+                            opacity: hasCache ? 1.0 : 0.45
+                            color: clrH.hovered && hasCache ? theme.surfaceRaised : "transparent"
+                            border.color: theme.surfaceBorder
+                            border.width: 1
+                            HoverHandler { id: clrH }
+
+                            Text {
+                                id: clrLbl
+                                anchors.centerIn: parent
+                                text: qsTr("Clear cache")
+                                color: theme.uiText
+                                font.pixelSize: 11
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: parent.hasCache
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    tafsir.clearCache()
+                                    audio.clearCache()
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

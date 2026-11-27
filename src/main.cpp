@@ -14,9 +14,11 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "audioengine.h"
 #include "backend.h"
 #include "bookcurlitem.h"
 #include "keyrouter.h"
+#include "tafsirmanager.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -140,6 +142,8 @@ int main(int argc, char *argv[]) {
         backend.selectVerse(parser.value(selectOption));
 
     KeyRouter keyRouter;
+    TafsirManager tafsir(&backend);
+    AudioEngine audio(&backend);
 
     QQmlApplicationEngine engine;
     QObject::connect(&engine, &QQmlApplicationEngine::warnings, &engine,
@@ -151,6 +155,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("tafsir", &tafsir);
+    engine.rootContext()->setContextProperty("audio", &audio);
     engine.rootContext()->setContextProperty("keyRouter", &keyRouter);
     engine.rootContext()->setContextProperty("quranFontFamily", quranFontFamily);
     engine.rootContext()->setContextProperty("surahNameFontFamily", surahNameFontFamily);
@@ -182,6 +188,8 @@ int main(int argc, char *argv[]) {
                 QMetaObject::invokeMethod(root, "openQuickHud");
             else if (overlay == "perf")
                 QMetaObject::invokeMethod(root, "openPerfHud");
+            else if (overlay == "tafsir")
+                QMetaObject::invokeMethod(root, "openTafsir");
             else if (overlay == "tajweed")
                 QMetaObject::invokeMethod(root, "openTajweedLegend");
         });

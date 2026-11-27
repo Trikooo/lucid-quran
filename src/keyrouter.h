@@ -45,6 +45,10 @@ signals:
     void openSettings();
     void toggleQuickHud();
     void openTajweedLegend();
+    void openTafsir();
+    void toggleAudioPlay();
+    void stopAudio();
+    void cycleAudioMode();
     void cyclePaperMode();
     void toggleTajweed();
     void toggleViewMode();
@@ -62,6 +66,15 @@ signals:
     void modalDelete();
     void modalClose();
     void modalEnsureInputFocus();
+
+    // Keyboard-driven Tafsir panel controls
+    void tafsirScroll(int lines);
+    void tafsirNextAyah();
+    void tafsirPrevAyah();
+    void tafsirSwitchEdition(int delta);
+    void tafsirSelectEdition(int index);
+    void tafsirZoom(int delta);
+    void tafsirCopy();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

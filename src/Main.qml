@@ -28,9 +28,12 @@ ApplicationWindow {
     Material.accent: theme.accent
     Material.roundedScale: theme.panelRadius
 
-    readonly property bool overlayOpen: commandPalette.open || surahDrawer.open
-                                        || bookmarksSheet.open || shortcutsModal.open
-                                        || settingsModal.open
+    readonly property bool fullModalOpen: commandPalette.open || surahDrawer.open
+                                          || bookmarksSheet.open || shortcutsModal.open
+                                          || settingsModal.open
+    readonly property bool overlayOpen: fullModalOpen || tafsirPanel.open
+    readonly property bool audioBarShown: audio.active && !fullModalOpen
+    readonly property int bottomStackOffset: (quickHudVisible ? 50 : 0) + (audioBarShown ? 48 : 0)
     readonly property bool flipping: mushafBook.flipping
     readonly property bool currentIsBookmarked: (backend.bookmarks.length >= 0) && (
         backend.selectedKey !== ""
@@ -40,6 +43,7 @@ ApplicationWindow {
     property bool statusVisible: false
     property bool showPerfHud: false
     property bool quickHudVisible: false
+    property bool userFlippedWhilePlaying: false
     property string countBuffer: ""
     property bool pendingG: false
 
@@ -75,7 +79,27 @@ ApplicationWindow {
     function openSettings() {
         closeAllOverlays()
         clearPendingMotion()
+        tafsir.refreshCacheStats()
+        audio.refreshCacheStats()
         settingsModal.show()
+    }
+
+    function openTafsir() {
+        clearPendingMotion()
+        if (fullModalOpen)
+            closeAllOverlays()
+        if (backend.selectedKey === "")
+            backend.selectFirstVisibleVerse()
+        if (backend.selectedKey !== "")
+            tafsirPanel.show()
+    }
+
+    function toggleAudioAction() {
+        clearPendingMotion()
+        userFlippedWhilePlaying = false
+        if (backend.selectedKey === "" && !audio.active)
+            backend.selectFirstVisibleVerse()
+        audio.togglePlayPause(backend.selectedKey)
     }
 
     function openQuickHud() {
@@ -92,14 +116,14 @@ ApplicationWindow {
 
     function toggleQuickHud() {
         clearPendingMotion()
-        if (overlayOpen)
+        if (fullModalOpen)
             closeAllOverlays()
         quickHudVisible = !quickHudVisible
     }
 
     function openTajweedLegend() {
         clearPendingMotion()
-        if (overlayOpen)
+        if (fullModalOpen)
             closeAllOverlays()
         backend.toggleTajweedLegend()
         showToast(backend.tajweedLegend ? qsTr("Tajweed legend on") : qsTr("Tajweed legend off"))
@@ -119,6 +143,7 @@ ApplicationWindow {
         if (bookmarksSheet.open) bookmarksSheet.close()
         if (shortcutsModal.open) shortcutsModal.close()
         if (settingsModal.open) settingsModal.close()
+        if (tafsirPanel.open) tafsirPanel.close()
         rootMirror.forceActiveFocus()
     }
 
@@ -200,25 +225,37 @@ ApplicationWindow {
              : bookmarksSheet.open ? "bookmarks"
              : shortcutsModal.open ? "help"
              : settingsModal.open  ? "settings"
+             : tafsirPanel.open    ? "tafsir"
              : "none"
+    }
+
+    // Auto-highlight and turn Mushaf page smoothly during Continuous recitation,
+    // while respecting manual page exploration (never yanks you back if you flipped away!).
+    Connections {
+        target: audio
+        function onVersePlaybackStarted(key) {
+            if (!win.userFlippedWhilePlaying && key !== "")
+                backend.selectVerse(key)
+        }
     }
 
     // Single centralized keyboard shortcut connection — zero scattered QML Shortcut items.
     Connections {
         target: keyRouter
 
-        function onNextTurn()          { win.clearPendingMotion(); backend.nextTurn() }
-        function onPreviousTurn()      { win.clearPendingMotion(); backend.previousTurn() }
-        function onFirstPage()         { win.clearPendingMotion(); backend.goToPage(1) }
-        function onLastPage()          { win.clearPendingMotion(); backend.goToPage(backend.totalPages) }
-        function onNextSurah()         { win.clearPendingMotion(); if (backend.nextSurah()) win.showToast(backend.spread.surahName + " · " + qsTr("page %1").arg(backend.page)) }
-        function onPreviousSurah()     { win.clearPendingMotion(); if (backend.previousSurah()) win.showToast(backend.spread.surahName + " · " + qsTr("page %1").arg(backend.page)) }
-        function onNextJuz()           { win.clearPendingMotion(); if (backend.nextJuz()) win.showToast(qsTr("Juz %1").arg(backend.spread.juz) + " · " + qsTr("page %1").arg(backend.page)) }
-        function onPreviousJuz()       { win.clearPendingMotion(); if (backend.previousJuz()) win.showToast(qsTr("Juz %1").arg(backend.spread.juz) + " · " + qsTr("page %1").arg(backend.page)) }
+        function onNextTurn()          { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; backend.nextTurn() }
+        function onPreviousTurn()      { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; backend.previousTurn() }
+        function onFirstPage()         { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; backend.goToPage(1) }
+        function onLastPage()          { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; backend.goToPage(backend.totalPages) }
+        function onNextSurah()         { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; if (backend.nextSurah()) win.showToast(backend.spread.surahName + " · " + qsTr("page %1").arg(backend.page)) }
+        function onPreviousSurah()     { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; if (backend.previousSurah()) win.showToast(backend.spread.surahName + " · " + qsTr("page %1").arg(backend.page)) }
+        function onNextJuz()           { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; if (backend.nextJuz()) win.showToast(qsTr("Juz %1").arg(backend.spread.juz) + " · " + qsTr("page %1").arg(backend.page)) }
+        function onPreviousJuz()       { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; if (backend.previousJuz()) win.showToast(qsTr("Juz %1").arg(backend.spread.juz) + " · " + qsTr("page %1").arg(backend.page)) }
         function onDigitPressed(d)     { win.pushDigit(d) }
         function onGoKeyPressed(shift) {
             if (shift) {
                 win.clearPendingMotion()
+                if (audio.playing) win.userFlippedWhilePlaying = true
                 backend.goToPage(backend.totalPages)
             } else {
                 win.handleG()
@@ -233,6 +270,10 @@ ApplicationWindow {
         function onOpenBookmarks()       { win.openBookmarks() }
         function onOpenHelp()            { win.openHelp() }
         function onOpenSettings()        { win.openSettings() }
+        function onOpenTafsir()          { win.openTafsir() }
+        function onToggleAudioPlay()     { win.toggleAudioAction() }
+        function onStopAudio()           { win.userFlippedWhilePlaying = false; audio.stop() }
+        function onCycleAudioMode()      { audio.cyclePlaybackMode(); win.showToast(qsTr("Recitation: %1").arg(audio.playbackModeLabel)) }
         function onToggleQuickHud()      { win.toggleQuickHud() }
         function onOpenTajweedLegend()   { win.openTajweedLegend() }
         function onCyclePaperMode()      { win.clearPendingMotion(); theme.cyclePaperMode(); win.showToast(theme.paperModeName) }
@@ -256,12 +297,19 @@ ApplicationWindow {
         LayoutMirroring.childrenInherit: true
 
         // Full-window physical mushaf with GPU Apple Books page-curl & mouse drag.
+        // In Single-Page mode with Tafsir open, shifts smoothly right via GPU Translate (zero re-render!).
         BookCurlView {
             id: mushafBook
             anchors.fill: parent
             appBackend: backend
             appTheme: theme
             fontFamily: quranFontFamily
+            transform: Translate {
+                x: (tafsirPanel.open && tafsirPanel.isSingleSplit)
+                   ? Math.round(tafsirPanel.panelWidth * 0.5 + 8)
+                   : 0
+                Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+            }
             onVerseClicked: (key) => {
                 if (backend.selectedKey === key)
                     backend.clearSelection()
@@ -399,12 +447,12 @@ ApplicationWindow {
         }
 
         // Ephemeral numeric prefix pill (shows e.g. "42g" while typing a page number).
-        // Lifts cleanly above QuickHud when open so they never overlap even on narrow screens.
+        // Lifts cleanly above QuickHud and AudioMiniPlayer so they never overlap even on narrow screens.
         Rectangle {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.rightMargin: 18
-            anchors.bottomMargin: win.quickHudVisible ? 60 : 18
+            anchors.bottomMargin: 18 + win.bottomStackOffset
             width: motionLabel.implicitWidth + 24
             height: 32
             radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
@@ -428,55 +476,125 @@ ApplicationWindow {
             }
         }
 
-        // Ephemeral status pill (on-demand via I, or when a verse is focused).
-        // Strictly mutually exclusive with toast and always stacks cleanly above QuickHud.
+        // Ephemeral status / Ayah Action pill (on-demand via I, or when a verse is focused).
+        // When an Ayah is highlighted, offers quiet 1-click/keyboard hints for Tafsir, Listen & Bookmark!
+        // Strictly mutually exclusive with toast & TafsirPanel, and always stacks above QuickHud + Audio!
         Rectangle {
             id: statusPill
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: win.quickHudVisible ? 60 : 16
-            width: Math.min(parent.width - 40, statusText.implicitWidth + 28)
-            height: 32
-            radius: 16
+            anchors.bottomMargin: 14 + win.bottomStackOffset
+            width: Math.min(parent.width - 36, statusContent.implicitWidth + 26)
+            height: backend.selectedKey !== "" ? 36 : 32
+            radius: 18
             color: theme.surface
             border.color: theme.surfaceBorder
             border.width: 1
-            opacity: (!win.overlayOpen && win.toastText === "" && (win.statusVisible || backend.selectedKey !== "")) ? 0.95 : 0
+            opacity: (!win.overlayOpen && win.toastText === "" && (win.statusVisible || backend.selectedKey !== "")) ? 0.96 : 0
             visible: opacity > 0
             z: 88
             Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
-            Text {
-                id: statusText
+            Row {
+                id: statusContent
                 anchors.centerIn: parent
-                text: !statusPill.visible ? ""
-                      : (backend.selectedKey
-                         ? (backend.selectedVerse.reference + " · " + qsTr("page %1").arg(backend.selectedVerse.page))
-                         : (backend.surahName + " · " + qsTr("Juz %1").arg(backend.juz)
-                            + " · " + qsTr("Page %1 of %2").arg(backend.pageLabel).arg(backend.totalPages)
-                            + " · " + Math.round(backend.progress * 100) + "%"))
-                color: backend.selectedKey ? theme.accent : theme.uiText
-                font.pixelSize: 12
-                font.bold: backend.selectedKey !== ""
+                spacing: 10
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: !statusPill.visible ? ""
+                          : (backend.selectedKey !== ""
+                             ? (backend.selectedVerse.reference || backend.selectedKey)
+                             : (backend.surahName + " · " + qsTr("Juz %1").arg(backend.juz)
+                                + " · " + qsTr("Page %1 of %2").arg(backend.pageLabel).arg(backend.totalPages)
+                                + " · " + Math.round(backend.progress * 100) + "%"))
+                    color: backend.selectedKey !== "" ? theme.accent : theme.uiText
+                    font.pixelSize: 12
+                    font.bold: backend.selectedKey !== ""
+                }
+
+                Rectangle {
+                    visible: backend.selectedKey !== ""
+                    width: 1; height: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: theme.surfaceBorder
+                }
+
+                // Clickable Tafsir action chip
+                Rectangle {
+                    visible: backend.selectedKey !== ""
+                    width: tafChipRow.implicitWidth + 10
+                    height: 26
+                    radius: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: tafChipH.hovered ? theme.surfaceRaised : "transparent"
+                    HoverHandler { id: tafChipH }
+                    Row {
+                        id: tafChipRow
+                        anchors.centerIn: parent
+                        spacing: 5
+                        Kbd { text: "Enter"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: qsTr("Tafsir"); color: theme.uiText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                    }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.openTafsir() }
+                }
+
+                // Clickable Listen action chip (Al-Minshawi Murattal)
+                Rectangle {
+                    visible: backend.selectedKey !== ""
+                    width: audChipRow.implicitWidth + 10
+                    height: 26
+                    radius: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: audChipH.hovered ? theme.surfaceRaised : "transparent"
+                    HoverHandler { id: audChipH }
+                    Row {
+                        id: audChipRow
+                        anchors.centerIn: parent
+                        spacing: 5
+                        Kbd { text: "P"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: qsTr("Listen"); color: theme.uiText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                    }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.toggleAudioAction() }
+                }
+
+                // Clickable Bookmark chip
+                Rectangle {
+                    visible: backend.selectedKey !== ""
+                    width: bmChipRow.implicitWidth + 10
+                    height: 26
+                    radius: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: bmChipH.hovered ? theme.surfaceRaised : "transparent"
+                    HoverHandler { id: bmChipH }
+                    Row {
+                        id: bmChipRow
+                        anchors.centerIn: parent
+                        spacing: 5
+                        Kbd { text: "M"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: win.currentIsBookmarked ? qsTr("Saved") : qsTr("Save"); color: win.currentIsBookmarked ? theme.accent : theme.uiText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                    }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.toggleBookmarkAction() }
+                }
             }
         }
 
-        // Whisper-quiet toast pill (always sits cleanly above QuickHud when open; hides behind modals).
+        // Whisper-quiet toast pill (always sits cleanly above QuickHud + Audio; hides behind full modals).
         Rectangle {
             id: toast
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: win.quickHudVisible ? 60 : 16
+            anchors.bottomMargin: 16 + win.bottomStackOffset
             width: Math.min(parent.width - 40, toastLabel.implicitWidth + 28)
             height: 32
             radius: 16
             color: theme.surfaceRaised
             border.color: theme.surfaceBorder
             border.width: 1
-            opacity: (!win.overlayOpen && win.toastText !== "") ? 0.96 : 0
+            opacity: (!win.fullModalOpen && win.toastText !== "") ? 0.96 : 0
             visible: opacity > 0
-            z: 96
+            z: 112
             Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
             Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
@@ -489,18 +607,50 @@ ApplicationWindow {
             }
         }
 
+        // Floating Audio Recitation Dock (Al-Minshawi Murattal Hafs) — visible ONLY when active!
+        AudioMiniPlayer {
+            id: audioMiniPlayer
+            anchors.fill: parent
+            shown: win.audioBarShown
+            quickHudVisible: win.quickHudVisible && !win.fullModalOpen
+            tafsirOpen: tafsirPanel.open
+            tafsirWideSpread: tafsirPanel.isWideSpread
+            tafsirSingleSplit: tafsirPanel.isSingleSplit
+            tafsirDockRight: tafsirPanel.dockRight
+            tafsirPanelWidth: tafsirPanel.panelWidth
+            onJumpToActiveAyah: {
+                win.userFlippedWhilePlaying = false
+                if (audio.currentKey !== "")
+                    backend.goToVerse(audio.currentKey)
+            }
+        }
+
+        // Opposite-page scholarly Tafsir reader panel (Enter / E).
+        TafsirPanel {
+            id: tafsirPanel
+            anchors.fill: parent
+            onToastRequested: (msg) => win.showToast(msg)
+            onListenRequested: win.toggleAudioAction()
+            onPrevAyahRequested: backend.selectPreviousVerse()
+            onNextAyahRequested: backend.selectNextVerse()
+        }
+
         // Beginner-friendly Quick Action HUD (revealed via Ctrl+. with explicit Hide button).
         QuickHud {
             id: quickHud
             anchors.fill: parent
-            open: win.quickHudVisible && !win.overlayOpen
+            open: win.quickHudVisible && !win.fullModalOpen
             pageBookmarked: win.currentIsBookmarked
+            tafsirOpen: tafsirPanel.open
+            audioPlaying: audio.playing
             onPreviousPageRequested: { win.clearPendingMotion(); backend.previousTurn() }
             onNextPageRequested: { win.clearPendingMotion(); backend.nextTurn() }
             onSearchRequested: win.openSearch("")
             onSurahsRequested: win.openSurahs()
             onBookmarksRequested: win.openBookmarks()
             onBookmarkToggleRequested: win.toggleBookmarkAction()
+            onTafsirRequested: { if (tafsirPanel.open) tafsirPanel.close(); else win.openTafsir() }
+            onListenRequested: win.toggleAudioAction()
             onTajweedToggleRequested: {
                 win.clearPendingMotion()
                 backend.toggleTajweed()

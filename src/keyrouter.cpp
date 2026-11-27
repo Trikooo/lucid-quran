@@ -26,6 +26,8 @@ int resolveShortcutKey(const QKeyEvent *ke) {
         case 9:  return Qt::Key_8;
         case 10: return Qt::Key_9;
         case 11: return Qt::Key_0;
+        case 12: return Qt::Key_Minus;
+        case 13: return Qt::Key_Equal;
         case 16: return Qt::Key_Q;
         case 17: return Qt::Key_W;
         case 18: return Qt::Key_E;
@@ -192,6 +194,87 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
         return true; // swallow stray reading keys while settings page is open
     }
 
+    if (m_activeModal == QLatin1String("tafsir")) {
+        const bool shift = mods.testFlag(Qt::ShiftModifier);
+        if (!ctrl && !alt && key == Qt::Key_E) {
+            emit modalClose();
+            return true;
+        }
+        // Smooth scrolling inside Tafsir text (J/K, arrows, Space/PgDn/PgUp, Ctrl+D/U).
+        if (!ctrl && !alt && (key == Qt::Key_J || key == Qt::Key_Down)) {
+            emit tafsirScroll(1);
+            return true;
+        }
+        if (!ctrl && !alt && (key == Qt::Key_K || key == Qt::Key_Up)) {
+            emit tafsirScroll(-1);
+            return true;
+        }
+        if ((key == Qt::Key_Space && !shift) || key == Qt::Key_PageDown || (ctrl && key == Qt::Key_D)) {
+            emit tafsirScroll(8);
+            return true;
+        }
+        if ((key == Qt::Key_Space && shift) || key == Qt::Key_PageUp || (ctrl && key == Qt::Key_U)) {
+            emit tafsirScroll(-8);
+            return true;
+        }
+        // Step between Ayahs live while keeping Tafsir open!
+        if (!ctrl && !alt && (key == Qt::Key_Right || key == Qt::Key_BracketRight || text == QLatin1String("]"))) {
+            emit tafsirNextAyah();
+            return true;
+        }
+        if (!ctrl && !alt && (key == Qt::Key_Left || key == Qt::Key_BracketLeft || text == QLatin1String("["))) {
+            emit tafsirPrevAyah();
+            return true;
+        }
+        // Switch between Tafasir via Tab / Shift+Tab or 1..9!
+        if (key == Qt::Key_Tab) {
+            emit tafsirSwitchEdition(shift ? -1 : 1);
+            return true;
+        }
+        if (key == Qt::Key_Backtab) {
+            emit tafsirSwitchEdition(-1);
+            return true;
+        }
+        if (!ctrl && !alt && !shift && key >= Qt::Key_1 && key <= Qt::Key_9) {
+            emit tafsirSelectEdition(key - Qt::Key_1);
+            return true;
+        }
+        if (!ctrl && !alt && !shift && key == Qt::Key_0) {
+            emit tafsirSelectEdition(9);
+            return true;
+        }
+        // Listen to Al-Minshawi right from inside Tafsir!
+        if (!ctrl && !alt && key == Qt::Key_P) {
+            if (shift)
+                emit stopAudio();
+            else
+                emit toggleAudioPlay();
+            return true;
+        }
+        if (!ctrl && !alt && !shift && key == Qt::Key_A) {
+            emit cycleAudioMode();
+            return true;
+        }
+        // Adjust Tafsir font size, bookmark, copy.
+        if (key == Qt::Key_Plus || key == Qt::Key_Equal || text == QLatin1String("+")) {
+            emit tafsirZoom(1);
+            return true;
+        }
+        if (key == Qt::Key_Minus || text == QLatin1String("-")) {
+            emit tafsirZoom(-1);
+            return true;
+        }
+        if (!ctrl && !alt && !shift && key == Qt::Key_M) {
+            emit toggleBookmark();
+            return true;
+        }
+        if (!ctrl && !alt && !shift && key == Qt::Key_Y) {
+            emit tafsirCopy();
+            return true;
+        }
+        return true; // swallow stray keys while reading Tafsir
+    }
+
     // Unified list navigation across Search, Surahs, and Bookmarks regardless of inner focus.
     if (key == Qt::Key_Down || (ctrl && key == Qt::Key_N) || (ctrl && key == Qt::Key_J)) {
         emit modalMove(1);
@@ -345,7 +428,22 @@ bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QStr
         return true;
     }
 
-    // Verse selection, bookmark, copy
+    // Verse selection, Tafsir, Audio recitation, bookmark, copy
+    if (key == Qt::Key_Return || key == Qt::Key_Enter || (!shift && key == Qt::Key_E)) {
+        emit openTafsir();
+        return true;
+    }
+    if (key == Qt::Key_P) {
+        if (shift)
+            emit stopAudio();
+        else
+            emit toggleAudioPlay();
+        return true;
+    }
+    if (!shift && key == Qt::Key_A) {
+        emit cycleAudioMode();
+        return true;
+    }
     if (key == Qt::Key_Down || (!shift && key == Qt::Key_J)) {
         emit selectNextVerse();
         return true;
