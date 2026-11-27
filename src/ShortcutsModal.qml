@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-// Keyboard cheat sheet modal (opened with ?).
+// Keyboard cheat sheet modal (opened with ?), driven by KeyRouter.
 Item {
     id: root
     visible: opacity > 0
@@ -15,10 +15,11 @@ Item {
 
     function show() {
         open = true
-        Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     }
 
     function close() {
+        if (!open)
+            return
         open = false
         closed()
     }
@@ -32,7 +33,7 @@ Item {
 
         Text {
             text: kr.keys
-            color: theme.accent
+            color: "#d4aa62"
             font.pixelSize: 11
             font.family: "monospace"
             Layout.minimumWidth: 116
@@ -69,14 +70,14 @@ Item {
 
     Rectangle {
         anchors.centerIn: parent
-        width: Math.min(parent.width - 64, 760)
-        height: Math.min(parent.height - 64, 520)
-        radius: Math.max(0, Math.min(10, theme.radius))
+        width: Math.min(parent.width - 56, 780)
+        height: Math.min(parent.height - 56, 540)
+        radius: Math.max(6, Math.min(12, theme.radius))
         color: theme.surface
         border.color: theme.surfaceBorder
         border.width: 1
         scale: root.open ? 1.0 : 0.96
-        Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
         ColumnLayout {
             anchors.fill: parent
@@ -131,7 +132,7 @@ Item {
                     KeyRow { keys: "/  Ctrl+K"; label: qsTr("Omni-search (page, verse, surah, Arabic)") }
                     KeyRow { keys: "S"; label: qsTr("Surah index (114 surahs)") }
                     KeyRow { keys: "B"; label: qsTr("Bookmarks & khatmah progress") }
-                    KeyRow { keys: "J  K"; label: qsTr("Focus next or previous verse") }
+                    KeyRow { keys: "J  K  ↓  ↑"; label: qsTr("Focus next or previous verse") }
                     KeyRow { keys: "M"; label: qsTr("Toggle bookmark ribbon") }
                     KeyRow { keys: "Y"; label: qsTr("Copy focused verse or current page") }
                     KeyRow { keys: "T"; label: qsTr("Cycle paper palette (Paper / Night / Sepia)") }
@@ -141,18 +142,6 @@ Item {
                     KeyRow { keys: "F3"; label: qsTr("Toggle FPS & performance HUD") }
                     KeyRow { keys: "Q"; label: qsTr("Quit") }
                 }
-            }
-        }
-    }
-
-    Item {
-        id: keyCatcher
-        anchors.fill: parent
-        focus: root.open
-        Keys.onPressed: (event) => {
-            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Question) {
-                root.close()
-                event.accepted = true
             }
         }
     }

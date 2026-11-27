@@ -16,6 +16,7 @@
 
 #include "backend.h"
 #include "bookcurlitem.h"
+#include "keyrouter.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -92,6 +93,10 @@ int main(int argc, char *argv[]) {
     const QString quranFontFamily = madinaId >= 0
         ? QFontDatabase::applicationFontFamilies(madinaId).value(0, "DigitalKhatt New Madina")
         : QStringLiteral("DigitalKhatt New Madina");
+    const int surahV4Id = QFontDatabase::addApplicationFont(":/fonts/surah-name-v4.ttf");
+    const QString surahNameFontFamily = surahV4Id >= 0
+        ? QFontDatabase::applicationFontFamilies(surahV4Id).value(0, "surah-name-v4")
+        : QStringLiteral("surah-name-v4");
     QFontDatabase::addApplicationFont(":/fonts/Amiri-Regular.ttf");
 
     qmlRegisterType<BookCurlItem>("Quran", 1, 0, "BookCurlView");
@@ -130,6 +135,8 @@ int main(int argc, char *argv[]) {
     if (parser.isSet(selectOption))
         backend.selectVerse(parser.value(selectOption));
 
+    KeyRouter keyRouter;
+
     QQmlApplicationEngine engine;
     QObject::connect(&engine, &QQmlApplicationEngine::warnings, &engine,
                      [](const QList<QQmlError> &warnings) {
@@ -140,12 +147,15 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("keyRouter", &keyRouter);
     engine.rootContext()->setContextProperty("quranFontFamily", quranFontFamily);
+    engine.rootContext()->setContextProperty("surahNameFontFamily", surahNameFontFamily);
     engine.rootContext()->setContextProperty("startFullscreen",
                                              screenshot.isEmpty() && parser.isSet(fullscreenOption));
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    keyRouter.attachWindow(qobject_cast<QQuickWindow *>(engine.rootObjects().first()));
 
     const QString overlay = parser.value(overlayOption);
     if (!overlay.isEmpty()) {

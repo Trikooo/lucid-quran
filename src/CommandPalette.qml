@@ -3,8 +3,8 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Animated omni-search palette: jump to page numbers, verse refs (2:255),
-// surahs, juz (j3), or search Arabic text across the entire Quran.
+// Animated omni-search palette driven by the centralized KeyRouter:
+// jump to page numbers, verse refs (2:255), surahs, juz (j3), or Arabic text.
 Item {
     id: root
     visible: opacity > 0
@@ -20,17 +20,29 @@ Item {
 
     Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
+    function surahGlyphCode(num) {
+        if (!num || num < 1 || num > 114)
+            return ""
+        return "surah" + String(num).padStart(3, "0") + " surah-icon"
+    }
+
     function show(prefix) {
         open = true
         input.text = prefix || ""
         runSearch()
         Qt.callLater(function() {
+            if (!root.open)
+                return
             input.forceActiveFocus()
             input.cursorPosition = input.text.length
         })
     }
 
     function close() {
+        if (!open)
+            return
+        debounce.stop()
+        input.focus = false
         open = false
         results = []
         currentIndex = -1
@@ -42,6 +54,16 @@ Item {
         results = backend.search(input.text)
         currentIndex = results.length > 0 ? 0 : -1
         list.positionViewAtBeginning()
+    }
+
+    function moveSelection(delta) {
+        if (results.length === 0)
+            return
+        if (currentIndex < 0)
+            currentIndex = 0
+        else
+            currentIndex = Math.max(0, Math.min(results.length - 1, currentIndex + delta))
+        list.positionViewAtIndex(currentIndex, ListView.Contain)
     }
 
     function activate(index) {
@@ -66,6 +88,14 @@ Item {
         jumped(message)
     }
 
+    Connections {
+        target: keyRouter
+        enabled: root.open
+        function onModalMove(delta)       { root.moveSelection(delta) }
+        function onModalActivate()        { root.activate(root.currentIndex) }
+        function onModalEnsureInputFocus(){ if (!input.activeFocus) input.forceActiveFocus() }
+    }
+
     Rectangle {
         anchors.fill: parent
         color: "#000000"
@@ -80,28 +110,28 @@ Item {
     Rectangle {
         id: panel
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.max(48, Math.round(parent.height * 0.11))
-        width: Math.min(parent.width - 64, 720)
-        height: Math.min(parent.height - y - 48, 560)
-        radius: Math.max(0, Math.min(10, theme.radius))
+        y: Math.max(40, Math.round(parent.height * 0.08))
+        width: Math.min(parent.width - 56, 780)
+        height: Math.min(parent.height - y - 40, 620)
+        radius: Math.max(6, Math.min(12, theme.radius))
         color: theme.surface
         border.color: theme.surfaceBorder
         border.width: 1
         scale: root.open ? 1.0 : 0.96
-        Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 18
-            spacing: 12
+            anchors.margins: 20
+            spacing: 14
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 46
+                Layout.preferredHeight: 48
                 color: theme.surfaceRaised
-                border.color: input.activeFocus ? theme.accent : theme.surfaceBorder
+                border.color: input.activeFocus ? "#c89e5a" : theme.surfaceBorder
                 border.width: 1
-                radius: Math.min(6, theme.radius)
+                radius: Math.max(4, Math.min(6, theme.radius))
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -122,48 +152,14 @@ Item {
                     anchors.leftMargin: 14
                     anchors.rightMargin: 14
                     color: theme.uiText
-                    selectionColor: theme.accent
-                    selectedTextColor: theme.accentForeground
+                    selectionColor: "#c89e5a"
+                    selectedTextColor: "#14100c"
                     font.pixelSize: 16
                     selectByMouse: true
                     verticalAlignment: TextInput.AlignVCenter
                     clip: true
 
-                    onTextChanged: debounce.restart()
-
-                    Keys.onPressed: (event) => {
-                        if (event.key === Qt.Key_Escape) {
-                            root.close()
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Down || (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier))) {
-                            if (root.results.length > 0) {
-                                root.currentIndex = Math.min(root.currentIndex + 1, root.results.length - 1)
-                                list.positionViewAtIndex(root.currentIndex, ListView.Contain)
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Up || (event.key === Qt.Key_P && (event.modifiers & Qt.ControlModifier))) {
-                            if (root.results.length > 0) {
-                                root.currentIndex = Math.max(root.currentIndex - 1, 0)
-                                list.positionViewAtIndex(root.currentIndex, ListView.Contain)
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_PageDown) {
-                            if (root.results.length > 0) {
-                                root.currentIndex = Math.min(root.currentIndex + 6, root.results.length - 1)
-                                list.positionViewAtIndex(root.currentIndex, ListView.Contain)
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_PageUp) {
-                            if (root.results.length > 0) {
-                                root.currentIndex = Math.max(root.currentIndex - 6, 0)
-                                list.positionViewAtIndex(root.currentIndex, ListView.Contain)
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            root.activate(root.currentIndex)
-                            event.accepted = true
-                        }
-                    }
+                    onTextChanged: if (root.open) debounce.restart()
                 }
             }
 
@@ -175,97 +171,113 @@ Item {
                     id: list
                     anchors.fill: parent
                     clip: true
-                    spacing: 2
+                    spacing: 4
                     model: root.results
                     currentIndex: root.currentIndex
+                    keyNavigationEnabled: false
                     boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                     delegate: Rectangle {
-                        width: ListView.view.width
-                        height: modelData.kind === "verse" ? 96 : 64
-                        radius: Math.min(4, theme.radius)
+                        id: row
+                        readonly property bool isCurrent: index === root.currentIndex
+                        width: list.width - 8
+                        height: modelData.kind === "verse" ? 94 : 68
+                        radius: Math.max(4, Math.min(6, theme.radius))
                         color: "transparent"
-                        clip: true
 
                         HoverHandler { id: rowHover }
 
                         Rectangle {
                             anchors.fill: parent
                             radius: parent.radius
-                            color: ListView.isCurrentItem ? theme.accent : theme.uiText
-                            opacity: ListView.isCurrentItem ? 0.14 : (rowHover.hovered ? 0.05 : 0)
+                            color: row.isCurrent ? "#c89e5a" : theme.uiText
+                            opacity: row.isCurrent ? 0.18 : (rowHover.hovered ? 0.06 : 0)
                         }
 
                         Rectangle {
-                            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                            width: 2
-                            color: theme.accent
-                            visible: ListView.isCurrentItem
+                            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; topMargin: 8; bottomMargin: 8 }
+                            width: 3
+                            radius: 1.5
+                            color: "#d4aa62"
+                            visible: row.isCurrent
                         }
 
                         ColumnLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 14
-                            anchors.rightMargin: 12
-                            anchors.topMargin: 7
-                            anchors.bottomMargin: 7
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 16
+                            anchors.topMargin: 8
+                            anchors.bottomMargin: 8
                             spacing: 2
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 8
+                                spacing: 10
 
                                 Text {
                                     text: modelData.kind === "verse"
                                           ? (modelData.surahName + " · " + modelData.key)
                                           : (modelData.title || "")
-                                    color: modelData.kind === "verse" ? theme.accent : theme.uiText
-                                    font.pixelSize: 12
+                                    color: modelData.kind === "verse" ? "#d4aa62" : theme.uiText
+                                    font.pixelSize: 13
                                     font.bold: true
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
                                 }
-
-                                Item { Layout.fillWidth: true }
 
                                 Text {
                                     text: modelData.page ? qsTr("page %1").arg(modelData.page) : ""
                                     color: theme.uiMuted
-                                    font.pixelSize: 10
+                                    font.pixelSize: 11
                                 }
                             }
 
                             MadinaText {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 54
+                                Layout.fillHeight: true
                                 visible: modelData.kind === "verse"
                                 text: modelData.snippet || ""
                                 pixelSize: 20
+                                lineHeight: 0.78
                                 color: theme.uiText
                                 horizontalAlignment: Text.AlignRight
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 2
                                 elide: Text.ElideRight
-                                clip: true
                             }
 
                             RowLayout {
                                 Layout.fillWidth: true
+                                Layout.fillHeight: true
                                 visible: modelData.kind !== "verse"
-                                spacing: 10
-
-                                MadinaText {
-                                    visible: Boolean(modelData.arabic)
-                                    text: modelData.arabic || ""
-                                    pixelSize: 22
-                                    color: theme.accent
-                                    horizontalAlignment: Text.AlignRight
-                                }
+                                spacing: 12
 
                                 Text {
                                     Layout.fillWidth: true
                                     text: modelData.subtitle || ""
                                     color: theme.uiMuted
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                Text {
+                                    visible: modelData.kind === "surah" && Boolean(modelData.surah)
+                                    text: root.surahGlyphCode(modelData.surah)
+                                    font.family: surahNameFontFamily
+                                    font.pixelSize: 28
+                                    color: "#d4aa62"
+                                    horizontalAlignment: Text.AlignRight
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                MadinaText {
+                                    visible: modelData.kind !== "surah" && Boolean(modelData.arabic)
+                                    text: modelData.arabic || ""
+                                    pixelSize: 20
+                                    color: "#d4aa62"
+                                    horizontalAlignment: Text.AlignRight
                                 }
                             }
                         }
@@ -317,15 +329,15 @@ Item {
                           ? qsTr("%n matches", "", 100) + "+"
                           : qsTr("%n matches", "", root.results.length)
                     color: theme.uiMuted
-                    font.pixelSize: 10
+                    font.pixelSize: 11
                 }
 
                 Item { Layout.fillWidth: true }
 
                 Text {
-                    text: qsTr("↑ ↓ move · ↵ open · esc close")
+                    text: qsTr("↑ ↓ move · PgUp/PgDn jump · ↵ open · esc close")
                     color: theme.uiMuted
-                    font.pixelSize: 10
+                    font.pixelSize: 11
                 }
             }
         }
@@ -333,7 +345,7 @@ Item {
 
     Timer {
         id: debounce
-        interval: 90
+        interval: 80
         onTriggered: root.runSearch()
     }
 }

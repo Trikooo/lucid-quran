@@ -1,4 +1,4 @@
-QT += core gui gui-private qml quick quickcontrols2 testlib
+QT += core gui gui-private svg qml quick quickcontrols2 testlib
 
 CONFIG += c++17 testcase
 TARGET = quran_tests
@@ -9,6 +9,7 @@ INCLUDEPATH += ../src
 HEADERS += \
     ../src/backend.h \
     ../src/bookcurlitem.h \
+    ../src/keyrouter.h \
     ../src/mushafrenderer.h \
     ../src/pagecurlmaterial.h \
     ../src/theme.h \
@@ -18,6 +19,7 @@ SOURCES += \
     quran_tests.cpp \
     ../src/backend.cpp \
     ../src/bookcurlitem.cpp \
+    ../src/keyrouter.cpp \
     ../src/mushafrenderer.cpp \
     ../src/pagecurlmaterial.cpp \
     ../src/theme.cpp \

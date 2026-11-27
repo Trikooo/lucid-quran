@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Fast slide-in 114-Surah navigator with instant keyboard filtering.
+// Fast slide-in 114-Surah navigator driven by the centralized KeyRouter.
 Item {
     id: root
     visible: opacity > 0
@@ -17,21 +17,32 @@ Item {
     signal closed()
     signal jumped(string message)
 
-    Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+    function surahGlyphCode(num) {
+        if (!num || num < 1 || num > 114)
+            return ""
+        return "surah" + String(num).padStart(3, "0") + " surah-icon"
+    }
 
     function show() {
         open = true
         filterInput.text = ""
         items = backend.surahs
         const activeSurah = backend.spread.surah || 1
-        currentIndex = Math.max(0, activeSurah - 1)
+        currentIndex = Math.max(0, Math.min(items.length - 1, activeSurah - 1))
         Qt.callLater(function() {
+            if (!root.open)
+                return
             filterInput.forceActiveFocus()
             list.positionViewAtIndex(currentIndex, ListView.Center)
         })
     }
 
     function close() {
+        if (!open)
+            return
+        filterInput.focus = false
         open = false
         closed()
     }
@@ -42,6 +53,16 @@ Item {
         list.positionViewAtBeginning()
     }
 
+    function moveSelection(delta) {
+        if (items.length === 0)
+            return
+        if (currentIndex < 0)
+            currentIndex = 0
+        else
+            currentIndex = Math.max(0, Math.min(items.length - 1, currentIndex + delta))
+        list.positionViewAtIndex(currentIndex, ListView.Contain)
+    }
+
     function activate(index) {
         if (index < 0 || index >= items.length)
             return
@@ -49,6 +70,14 @@ Item {
         backend.goToSurah(surah.number)
         close()
         jumped(surah.number + ". " + surah.name + " · " + qsTr("page %1").arg(surah.page))
+    }
+
+    Connections {
+        target: keyRouter
+        enabled: root.open
+        function onModalMove(delta)       { root.moveSelection(delta) }
+        function onModalActivate()        { root.activate(root.currentIndex) }
+        function onModalEnsureInputFocus(){ if (!filterInput.activeFocus) filterInput.forceActiveFocus() }
     }
 
     Rectangle {
@@ -65,27 +94,27 @@ Item {
     Rectangle {
         id: drawer
         anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
-        width: Math.min(parent.width - 40, 380)
+        width: Math.min(parent.width - 36, 430)
         color: theme.surface
         border.color: theme.surfaceBorder
         border.width: 1
 
         transform: Translate {
-            x: root.open ? 0 : drawer.width * 0.28
-            Behavior on x { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+            x: root.open ? 0 : drawer.width * 0.24
+            Behavior on x { NumberAnimation { duration: 190; easing.type: Easing.OutCubic } }
         }
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 18
-            spacing: 12
+            anchors.margins: 20
+            spacing: 14
 
             RowLayout {
                 Layout.fillWidth: true
 
                 Text {
                     text: qsTr("Surahs")
-                    font.pixelSize: 17
+                    font.pixelSize: 18
                     font.bold: true
                     color: theme.uiText
                 }
@@ -101,18 +130,18 @@ Item {
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 40
+                Layout.preferredHeight: 44
                 color: theme.surfaceRaised
-                border.color: filterInput.activeFocus ? theme.accent : theme.surfaceBorder
+                border.color: filterInput.activeFocus ? "#c89e5a" : theme.surfaceBorder
                 border.width: 1
-                radius: Math.min(5, theme.radius)
+                radius: Math.max(4, Math.min(6, theme.radius))
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
                     text: qsTr("Filter by name, number, or meaning…")
                     color: theme.uiMuted
                     font.pixelSize: 13
@@ -123,51 +152,17 @@ Item {
                 TextInput {
                     id: filterInput
                     anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
                     color: theme.uiText
-                    selectionColor: theme.accent
-                    selectedTextColor: theme.accentForeground
-                    font.pixelSize: 13
+                    selectionColor: "#c89e5a"
+                    selectedTextColor: "#14100c"
+                    font.pixelSize: 14
                     selectByMouse: true
                     verticalAlignment: TextInput.AlignVCenter
                     clip: true
 
-                    onTextChanged: root.refreshFilter()
-
-                    Keys.onPressed: (event) => {
-                        if (event.key === Qt.Key_Escape) {
-                            root.close()
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Down || (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier))) {
-                            if (root.items.length > 0) {
-                                root.currentIndex = Math.min(root.currentIndex + 1, root.items.length - 1)
-                                list.positionViewAtIndex(root.currentIndex, ListView.Contain)
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Up || (event.key === Qt.Key_P && (event.modifiers & Qt.ControlModifier))) {
-                            if (root.items.length > 0) {
-                                root.currentIndex = Math.max(root.currentIndex - 1, 0)
-                                list.positionViewAtIndex(root.currentIndex, ListView.Contain)
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_PageDown) {
-                            if (root.items.length > 0) {
-                                root.currentIndex = Math.min(root.currentIndex + 10, root.items.length - 1)
-                                list.positionViewAtIndex(root.currentIndex, ListView.Contain)
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_PageUp) {
-                            if (root.items.length > 0) {
-                                root.currentIndex = Math.max(root.currentIndex - 10, 0)
-                                list.positionViewAtIndex(root.currentIndex, ListView.Contain)
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            root.activate(root.currentIndex)
-                            event.accepted = true
-                        }
-                    }
+                    onTextChanged: if (root.open) root.refreshFilter()
                 }
             }
 
@@ -176,15 +171,19 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                spacing: 2
+                spacing: 4
                 model: root.items
                 currentIndex: root.currentIndex
+                keyNavigationEnabled: false
                 boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 delegate: Rectangle {
-                    width: ListView.view.width
-                    height: 54
-                    radius: Math.min(4, theme.radius)
+                    id: row
+                    readonly property bool isCurrent: index === root.currentIndex
+                    width: list.width - 6
+                    height: 62
+                    radius: Math.max(4, Math.min(6, theme.radius))
                     color: "transparent"
 
                     HoverHandler { id: rowHover }
@@ -192,40 +191,42 @@ Item {
                     Rectangle {
                         anchors.fill: parent
                         radius: parent.radius
-                        color: ListView.isCurrentItem ? theme.accent : theme.uiText
-                        opacity: ListView.isCurrentItem ? 0.15 : (rowHover.hovered ? 0.05 : 0)
+                        color: row.isCurrent ? "#c89e5a" : theme.uiText
+                        opacity: row.isCurrent ? 0.18 : (rowHover.hovered ? 0.06 : 0)
                     }
 
                     Rectangle {
-                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                        width: 2
-                        color: theme.accent
-                        visible: ListView.isCurrentItem
+                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; topMargin: 8; bottomMargin: 8 }
+                        width: 3
+                        radius: 1.5
+                        color: "#d4aa62"
+                        visible: row.isCurrent
                     }
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        spacing: 10
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 14
+                        spacing: 12
 
                         Text {
                             text: modelData.number
-                            color: ListView.isCurrentItem ? theme.accent : theme.uiMuted
-                            font.pixelSize: 11
+                            color: row.isCurrent ? "#d4aa62" : theme.uiMuted
+                            font.pixelSize: 12
                             font.family: "monospace"
-                            Layout.minimumWidth: 26
+                            font.bold: row.isCurrent
+                            Layout.minimumWidth: 28
                         }
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 1
+                            spacing: 3
 
                             Text {
                                 text: modelData.name || ""
                                 color: theme.uiText
-                                font.pixelSize: 13
-                                font.bold: ListView.isCurrentItem
+                                font.pixelSize: 14
+                                font.bold: row.isCurrent
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
@@ -233,17 +234,20 @@ Item {
                             Text {
                                 text: qsTr("%n verses", "", modelData.ayahs) + " · " + modelData.revelation + " · " + qsTr("page %1").arg(modelData.page)
                                 color: theme.uiMuted
-                                font.pixelSize: 10
+                                font.pixelSize: 11
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
                         }
 
-                        MadinaText {
-                            text: modelData.arabic || ""
-                            pixelSize: 22
-                            color: ListView.isCurrentItem ? theme.accent : theme.uiText
+                        Text {
+                            text: root.surahGlyphCode(modelData.number)
+                            font.family: surahNameFontFamily
+                            font.pixelSize: 28
+                            color: row.isCurrent ? "#d4aa62" : theme.uiText
                             horizontalAlignment: Text.AlignRight
+                            verticalAlignment: Text.AlignVCenter
+                            Layout.alignment: Qt.AlignVCenter
                         }
                     }
 
@@ -260,9 +264,9 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: qsTr("↑ ↓ move · ↵ open · esc close")
+                text: qsTr("↑ ↓ move · PgUp/PgDn jump · ↵ open · esc close")
                 color: theme.uiMuted
-                font.pixelSize: 10
+                font.pixelSize: 11
                 horizontalAlignment: Text.AlignHCenter
             }
         }

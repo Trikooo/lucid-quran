@@ -1,5 +1,6 @@
 #include "mushafrenderer.h"
 
+#include <QFile>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QGlyphRun>
@@ -9,9 +10,11 @@
 #include <QPainterPath>
 #include <QRawFont>
 #include <QSet>
+#include <QSvgRenderer>
 #include <QTextLayout>
 #include <QVariantList>
 #include <cmath>
+#include <memory>
 
 namespace {
 
@@ -698,10 +701,215 @@ void drawLineWithGoldAyahMarkers(QPainter *p,
     }
 }
 
-// Builds the authentic Madinah Mushaf illuminated Surah header banner (double golden-ochre
-// rectangular frame, symmetrical arabesque floral medallions & vine scrolls in both wings,
-// scalloped outer end-caps, and a pointed-ogee central cartouche) and paints a crisp,
-// modern calligraphic Surah title dead-center inside it.
+// Warm parchment-sand Ayah selection highlight matching the Madinah Mushaf palette.
+struct HighlightSpan {
+    qreal left = 0.0;
+    qreal right = 0.0;
+    qreal top = 0.0;
+    qreal bottom = 0.0;
+};
+
+QColor verseHighlightColor(const MushafRenderer::Palette &palette) {
+    const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
+    if (palette.dark)
+        return QColor(204, 162, 96, 46);
+    if (isSepia)
+        return QColor(152, 108, 56, 62);
+    return QColor(186, 142, 92, 64); // warm parchment-sand (~#EADBC6 over cream paper)
+}
+
+// Rounds every 90-degree vertex (both outer convex corners and inner concave L-joints!)
+// of a closed orthogonal polygon into silky quadratic fillets.
+QPainterPath roundedOrthogonalPolygon(const QVector<QPointF> &rawPts, qreal maxRadius) {
+    // Strip collinear / duplicate vertices first.
+    QVector<QPointF> pts;
+    pts.reserve(rawPts.size());
+    for (const QPointF &pt : rawPts) {
+        if (!pts.isEmpty() && std::hypot(pt.x() - pts.last().x(), pt.y() - pts.last().y()) < 0.5)
+            continue;
+        pts.append(pt);
+    }
+    if (pts.size() >= 2 && std::hypot(pts.first().x() - pts.last().x(), pts.first().y() - pts.last().y()) < 0.5)
+        pts.removeLast();
+
+    bool pruned = true;
+    while (pruned && pts.size() >= 3) {
+        pruned = false;
+        for (int i = 0; i < pts.size(); ++i) {
+            const QPointF &a = pts[(i - 1 + pts.size()) % pts.size()];
+            const QPointF &b = pts[i];
+            const QPointF &c = pts[(i + 1) % pts.size()];
+            const qreal cross = (b.x() - a.x()) * (c.y() - b.y()) - (b.y() - a.y()) * (c.x() - b.x());
+            if (std::abs(cross) < 0.5) {
+                pts.removeAt(i);
+                pruned = true;
+                break;
+            }
+        }
+    }
+
+    QPainterPath path;
+    const int n = pts.size();
+    if (n < 3)
+        return path;
+
+    auto unitDir = [](const QPointF &from, const QPointF &to, qreal &lenOut) {
+        const qreal dx = to.x() - from.x();
+        const qreal dy = to.y() - from.y();
+        lenOut = std::hypot(dx, dy);
+        return (lenOut > 1e-6) ? QPointF(dx / lenOut, dy / lenOut) : QPointF(0.0, 0.0);
+    };
+
+    for (int i = 0; i < n; ++i) {
+        const QPointF &prev = pts[(i - 1 + n) % n];
+        const QPointF &curr = pts[i];
+        const QPointF &next = pts[(i + 1) % n];
+        qreal l1 = 0.0, l2 = 0.0;
+        const QPointF dIn = unitDir(curr, prev, l1);
+        const QPointF dOut = unitDir(curr, next, l2);
+        const qreal r = qMin(maxRadius, qMin(l1, l2) * 0.45);
+        const QPointF pIn = curr + dIn * r;
+        const QPointF pOut = curr + dOut * r;
+        if (i == 0)
+            path.moveTo(pIn);
+        else
+            path.lineTo(pIn);
+        path.quadTo(curr, pOut);
+    }
+    path.closeSubpath();
+    return path;
+}
+
+// Paints a single seamless, rounded warm-parchment ribbon across all highlighted line spans
+// of the selected Ayah — merging contiguous overlapping lines into one unified polygon with
+// rounded outer corners and smooth concave inner joints, and keeping disjoint line spans as
+// crisp individual rounded pills.
+void paintVerseHighlight(QPainter *p,
+                         QVector<HighlightSpan> spans,
+                         qreal padX,
+                         qreal rightX,
+                         const MushafRenderer::Palette &palette) {
+    if (spans.isEmpty())
+        return;
+
+    const qreal padH = 7.0;
+    for (auto &s : spans) {
+        s.left = qMax(padX - 8.0, s.left - padH);
+        s.right = qMin(rightX + 8.0, s.right + padH);
+        // Snap nearly-flush edges to exact column edges so multi-line ribbons have crisp vertical walls.
+        if (std::abs(s.left - (padX - 6.0)) < 12.0)
+            s.left = padX - 6.0;
+        if (std::abs(s.right - (rightX + 6.0)) < 12.0)
+            s.right = rightX + 6.0;
+    }
+
+    // Group vertically contiguous & horizontally overlapping spans into connected blocks.
+    int idx = 0;
+    const QColor fill = verseHighlightColor(palette);
+
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
+    p->setPen(Qt::NoPen);
+    p->setBrush(fill);
+
+    while (idx < spans.size()) {
+        int end = idx + 1;
+        while (end < spans.size()) {
+            const HighlightSpan &a = spans[end - 1];
+            const HighlightSpan &b = spans[end];
+            const qreal overlapX = qMin(a.right, b.right) - qMax(a.left, b.left);
+            const qreal gapY = b.top - a.bottom;
+            if (overlapX > 14.0 && gapY < 14.0)
+                ++end;
+            else
+                break;
+        }
+
+        const int count = end - idx;
+        if (count == 1) {
+            const HighlightSpan &s = spans[idx];
+            const qreal r = qMin(10.0, (s.bottom - s.top) * 0.24);
+            p->drawRoundedRect(QRectF(s.left, s.top, s.right - s.left, s.bottom - s.top), r, r);
+        } else {
+            // Snap consecutive spans to exact shared Y seam and trace one unified clockwise polygon:
+            // right edge top->bottom, then left edge bottom->top.
+            QVector<HighlightSpan> blk = spans.mid(idx, count);
+            for (int k = 0; k + 1 < count; ++k) {
+                const qreal midY = (blk[k].bottom + blk[k + 1].top) * 0.5;
+                blk[k].bottom = midY;
+                blk[k + 1].top = midY;
+            }
+
+            QVector<QPointF> poly;
+            poly.reserve(count * 4);
+            // Top edge left -> right of first span
+            poly.append(QPointF(blk[0].left, blk[0].top));
+            poly.append(QPointF(blk[0].right, blk[0].top));
+            // Right staircase down
+            for (int k = 0; k + 1 < count; ++k) {
+                poly.append(QPointF(blk[k].right, blk[k].bottom));
+                poly.append(QPointF(blk[k + 1].right, blk[k + 1].top));
+            }
+            // Bottom edge right -> left of last span
+            poly.append(QPointF(blk[count - 1].right, blk[count - 1].bottom));
+            poly.append(QPointF(blk[count - 1].left, blk[count - 1].bottom));
+            // Left staircase up
+            for (int k = count - 1; k > 0; --k) {
+                poly.append(QPointF(blk[k].left, blk[k].top));
+                poly.append(QPointF(blk[k - 1].left, blk[k - 1].bottom));
+            }
+
+            const qreal r = qMin(10.0, (blk[0].bottom - blk[0].top) * 0.24);
+            p->drawPath(roundedOrthogonalPolygon(poly, r));
+        }
+
+        idx = end;
+    }
+
+    p->restore();
+}
+
+// Loads & caches the deterministically vectorized Madinah Surah banner SVG recolored for
+// Cream, Sepia, or Night paper modes.
+QSvgRenderer *cachedSurahBannerSvg(const MushafRenderer::Palette &palette) {
+    const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
+    const int mode = palette.dark ? 2 : (isSepia ? 1 : 0);
+
+    thread_local QByteArray baseSvg;
+    if (baseSvg.isEmpty()) {
+        QFile f(QStringLiteral(":/assets/surah_banner.svg"));
+        if (f.open(QIODevice::ReadOnly))
+            baseSvg = f.readAll();
+    }
+    if (baseSvg.isEmpty())
+        return nullptr;
+
+    thread_local std::unique_ptr<QSvgRenderer> renderers[3];
+    if (!renderers[mode]) {
+        QByteArray themed = baseSvg;
+        if (mode == 0) {
+            // Cream: authentic golden-parchment hues directly matching the reference artwork.
+            themed.replace("#926C42", "#8E683E");
+        } else if (mode == 1) {
+            // Sepia: slightly deeper antique bronze & warm parchment.
+            themed.replace("#DCC8AE", "#CBB390");
+            themed.replace("#F4E9DA", "#E7D5BA");
+            themed.replace("#FCF8F1", "#F2E6D2");
+            themed.replace("#926C42", "#7A552C");
+        } else {
+            // Night: deep charcoal-umber ornament with warm burnished gold filigree.
+            themed.replace("#DCC8AE", "#382E22");
+            themed.replace("#F4E9DA", "#231E17");
+            themed.replace("#FCF8F1", "#493C2C");
+            themed.replace("#926C42", "#C49A5A");
+        }
+        renderers[mode] = std::make_unique<QSvgRenderer>(themed);
+    }
+    return renderers[mode].get();
+}
+
+// Renders the exact vectorized Madinah illuminated Surah header banner (extracted deterministically
+// from the reference ornament) with the official KFGQPC V4 calligraphic Surah title centered inside.
 void paintSurahBanner(QPainter *p,
                       qreal x,
                       qreal yCenter,
@@ -713,286 +921,45 @@ void paintSurahBanner(QPainter *p,
                       const QFontMetricsF &baseFm,
                       qreal fallbackScale,
                       const MushafRenderer::Palette &palette) {
-    Q_UNUSED(surahNum);
     Q_UNUSED(baseFm);
     Q_UNUSED(fallbackScale);
-    const qreal y = yCenter - H * 0.5;
+
+    // Match the authentic ~8.5:1 aspect ratio of the extracted ornament cleanly inside (W, H).
+    const qreal bannerH = qMin(H * 1.12, W / 7.8);
+    const qreal y = yCenter - bannerH * 0.5;
     const qreal cx = x + W * 0.5;
     const qreal cy = yCenter;
-    const qreal gap = qBound(1.8, H * 0.056, 3.6);
-    const qreal penMain = qBound(0.85, H * 0.022, 1.55);
-    const qreal penFine = qBound(0.60, H * 0.015, 1.05);
-
-    const OrnamentColors oc = ornamentColorsFor(palette);
-    const QColor strokeCol = oc.stroke;
-    const QColor strokeSoft = oc.strokeSoft;
-    const QColor wingFill = oc.wingFill;
-    const QColor petalHi = oc.petalHi;
-    const QColor centerFill = palette.paper;
+    const QRectF targetRect(x, y, W, bannerH);
 
     p->save();
-    p->setRenderHint(QPainter::Antialiasing, true);
+    p->setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform, true);
 
-    // 1. Outer & inner double rectangular frame + warm parchment-gold wing wash.
-    const QRectF outerRect(x, y, W, H);
-    const QRectF innerRect(x + gap, y + gap, W - 2.0 * gap, H - 2.0 * gap);
+    if (QSvgRenderer *svg = cachedSurahBannerSvg(palette)) {
+        svg->render(p, targetRect);
+    }
 
-    p->setPen(Qt::NoPen);
-    p->setBrush(centerFill);
-    p->drawRect(outerRect);
-
-    p->setBrush(wingFill);
-    p->drawRect(innerRect);
-
-    // Subtle vertical warm sheen across the ornamental wing band.
-    QLinearGradient wingSheen(x, innerRect.top(), x, innerRect.bottom());
-    wingSheen.setColorAt(0.0, QColor(strokeCol.red(), strokeCol.green(), strokeCol.blue(), palette.dark ? 28 : 26));
-    wingSheen.setColorAt(0.5, QColor(petalHi.red(), petalHi.green(), petalHi.blue(), palette.dark ? 18 : 34));
-    wingSheen.setColorAt(1.0, QColor(strokeCol.red(), strokeCol.green(), strokeCol.blue(), palette.dark ? 28 : 26));
-    p->fillRect(innerRect, wingSheen);
-
-    // Clip all interior arabesque ornaments cleanly inside the inner border.
-    p->save();
-    p->setClipRect(innerRect);
-
-    const qreal iW = innerRect.width();
-    const qreal iH = innerRect.height();
-    const qreal halfCartouche = iW * 0.308; // Central pointed cartouche occupies ~61.6% width
-
-    // 2. Symmetrical Left & Right arabesque wings (drawn once for the left wing, mirrored for right!).
-    auto drawWing = [&](qreal sign) {
-        p->save();
-        p->translate(cx, cy);
-        p->scale(sign, 1.0); // sign = +1 draws right wing (+x), -1 mirrors onto left wing (-x)
-
-        const qreal edgeX = iW * 0.5;          // outer vertical border of wing
-        const qreal tipX = halfCartouche;      // pointed cusp tip of central cartouche
-        const qreal wingSpan = edgeX - tipX;
-        const qreal rx = tipX + wingSpan * 0.45; // horizontal center of the floral rosette
-        const qreal halfH = iH * 0.5;
-
-        // 2a. Delicate scalloped border trefoils & curling corner tendrils along top & bottom rails.
-        auto drawRailFlourishes = [&](qreal ySign) {
-            p->save();
-            p->scale(1.0, ySign);
-            const qreal railY = halfH;
-
-            // Symmetrical twin curling leaf-scrolls arching from the rosette toward the rails.
-            QPainterPath scroll;
-            const qreal sx0 = rx - wingSpan * 0.25;
-            const qreal sx1 = rx + wingSpan * 0.26;
-            scroll.moveTo(rx, railY * 0.56);
-            scroll.cubicTo(rx - wingSpan * 0.08, railY * 0.94,
-                           sx0 + wingSpan * 0.06, railY * 0.95,
-                           sx0, railY * 0.70);
-            scroll.cubicTo(sx0 - wingSpan * 0.04, railY * 0.54,
-                           sx0 + wingSpan * 0.05, railY * 0.56,
-                           sx0 + wingSpan * 0.03, railY * 0.68);
-
-            scroll.moveTo(rx, railY * 0.56);
-            scroll.cubicTo(rx + wingSpan * 0.08, railY * 0.94,
-                           sx1 - wingSpan * 0.06, railY * 0.95,
-                           sx1, railY * 0.70);
-            scroll.cubicTo(sx1 + wingSpan * 0.04, railY * 0.54,
-                           sx1 - wingSpan * 0.05, railY * 0.56,
-                           sx1 - wingSpan * 0.03, railY * 0.68);
-
-            // Graceful inner vine curling into the concave shoulder of the central cartouche.
-            scroll.moveTo(tipX + wingSpan * 0.05, railY * 0.28);
-            scroll.cubicTo(tipX + wingSpan * 0.12, railY * 0.72,
-                           tipX - wingSpan * 0.06, railY * 0.88,
-                           tipX - wingSpan * 0.14, railY * 0.84);
-
-            p->setPen(QPen(strokeSoft, penFine, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            p->setBrush(Qt::NoBrush);
-            p->drawPath(scroll);
-
-            // Little scalloped arabesque crest arches perched along the top/bottom border above the rosette.
-            QPainterPath railCrest;
-            const qreal cw = wingSpan * 0.16;
-            railCrest.moveTo(rx - cw, railY);
-            railCrest.quadTo(rx - cw * 0.55, railY * 0.72, rx - cw * 0.22, railY * 0.86);
-            railCrest.quadTo(rx, railY * 0.62, rx + cw * 0.22, railY * 0.86);
-            railCrest.quadTo(rx + cw * 0.55, railY * 0.72, rx + cw, railY);
-            p->setPen(QPen(strokeCol, penFine * 0.92, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            p->setBrush(petalHi);
-            p->drawPath(railCrest);
-
-            // Small golden pearl accents tucked beside the rosette shoulders.
-            p->setPen(Qt::NoPen);
-            p->setBrush(strokeCol);
-            const qreal dotR = qBound(0.9, iH * 0.026, 1.8);
-            p->drawEllipse(QPointF(rx - wingSpan * 0.16, railY * 0.78), dotR, dotR);
-            p->drawEllipse(QPointF(rx + wingSpan * 0.16, railY * 0.78), dotR, dotR);
-            p->restore();
-        };
-        drawRailFlourishes(1.0);
-        drawRailFlourishes(-1.0);
-
-        // 2b. Flanking horizontal palmette / lotus buds pointing toward cartouche tip & outer end-cap.
-        auto drawSideBud = [&](qreal bx, qreal dirX, qreal budLen, qreal budH) {
-            QPainterPath bud;
-            bud.moveTo(bx, 0.0);
-            bud.cubicTo(bx + dirX * budLen * 0.35, -budH,
-                        bx + dirX * budLen * 0.75, -budH * 0.72,
-                        bx + dirX * budLen, 0.0);
-            bud.cubicTo(bx + dirX * budLen * 0.75, budH * 0.72,
-                        bx + dirX * budLen * 0.35, budH,
-                        bx, 0.0);
-            bud.closeSubpath();
-            p->setPen(QPen(strokeCol, penFine, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            p->setBrush(petalHi);
-            p->drawPath(bud);
-
-            // Inner leaf vein dot.
-            p->setPen(Qt::NoPen);
-            p->setBrush(strokeCol);
-            const qreal dr = qBound(0.9, budH * 0.22, 1.9);
-            p->drawEllipse(QPointF(bx + dirX * budLen * 0.45, 0.0), dr, dr);
-        };
-        const qreal medR = qMin(iH * 0.30, wingSpan * 0.22);
-        drawSideBud(rx - medR * 0.92, -1.0, wingSpan * 0.20, medR * 0.56);
-        drawSideBud(rx + medR * 0.92,  1.0, wingSpan * 0.20, medR * 0.56);
-
-        // 2c. Intricate 8-petal Islamic floral medallion (rosette) centered in the wing.
-        QPainterPath rosette;
-        constexpr int kPetals = 8;
-        constexpr qreal kTwoPi = 6.283185307179586;
-        for (int k = 0; k < kPetals; ++k) {
-            const qreal a0 = (kTwoPi * k) / kPetals;
-            const qreal aMid = (kTwoPi * (k + 0.5)) / kPetals;
-            const qreal a1 = (kTwoPi * (k + 1)) / kPetals;
-            const qreal rIn = medR * 0.62;
-            const qreal rOut = medR * 1.06;
-            const QPointF p0(rx + std::cos(a0) * rIn, std::sin(a0) * rIn);
-            const QPointF pTip(rx + std::cos(aMid) * rOut, std::sin(aMid) * rOut);
-            const QPointF p1(rx + std::cos(a1) * rIn, std::sin(a1) * rIn);
-            const QPointF c0(rx + std::cos(a0 + 0.16) * (rOut * 0.92), std::sin(a0 + 0.16) * (rOut * 0.92));
-            const QPointF c1(rx + std::cos(a1 - 0.16) * (rOut * 0.92), std::sin(a1 - 0.16) * (rOut * 0.92));
-            if (k == 0)
-                rosette.moveTo(p0);
-            rosette.quadTo(c0, pTip);
-            rosette.quadTo(c1, p1);
-        }
-        rosette.closeSubpath();
-
-        p->setPen(QPen(strokeCol, penFine * 1.05, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p->setBrush(petalHi);
-        p->drawPath(rosette);
-
-        // Inner circular ring & golden core jewel.
-        p->setBrush(centerFill);
-        p->setPen(QPen(strokeCol, penFine * 0.95));
-        p->drawEllipse(QPointF(rx, 0.0), medR * 0.50, medR * 0.50);
-
-        p->setBrush(wingFill);
-        p->setPen(QPen(strokeCol, penFine * 0.85));
-        p->drawEllipse(QPointF(rx, 0.0), medR * 0.26, medR * 0.26);
-
-        p->setPen(Qt::NoPen);
-        p->setBrush(strokeCol);
-        p->drawEllipse(QPointF(rx, 0.0), qMax(1.1, medR * 0.11), qMax(1.1, medR * 0.11));
-
-        // 2d. Outer scalloped ogee end-cap anchored cleanly to the vertical frame border.
-        const qreal capDepth = qMin(wingSpan * 0.26, iH * 0.44);
-        QPainterPath endCap;
-        endCap.moveTo(edgeX + 1.0, -halfH * 0.82);
-        endCap.cubicTo(edgeX - capDepth * 0.22, -halfH * 0.72,
-                       edgeX - capDepth * 0.30, -halfH * 0.34,
-                       edgeX - capDepth, 0.0);
-        endCap.cubicTo(edgeX - capDepth * 0.30, halfH * 0.34,
-                       edgeX - capDepth * 0.22, halfH * 0.72,
-                       edgeX + 1.0, halfH * 0.82);
-        endCap.closeSubpath();
-
-        p->setPen(QPen(strokeCol, penMain * 0.92, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p->setBrush(centerFill);
-        p->drawPath(endCap);
-
-        // Delicate inner echo line inside the outer end-cap.
-        QPainterPath endCapIn;
-        const qreal inDepth = capDepth * 0.68;
-        endCapIn.moveTo(edgeX + 1.0, -halfH * 0.58);
-        endCapIn.cubicTo(edgeX - inDepth * 0.22, -halfH * 0.48,
-                         edgeX - inDepth * 0.32, -halfH * 0.22,
-                         edgeX - inDepth, 0.0);
-        endCapIn.cubicTo(edgeX - inDepth * 0.32, halfH * 0.22,
-                         edgeX - inDepth * 0.22, halfH * 0.48,
-                         edgeX + 1.0, halfH * 0.58);
-        p->setPen(QPen(strokeSoft, penFine * 0.85));
-        p->setBrush(Qt::NoBrush);
-        p->drawPath(endCapIn);
-
-        p->restore();
-    };
-
-    drawWing(1.0);
-    drawWing(-1.0);
-
-    // 3. Central Pointed Scalloped Ogival Cartouche (Unwan) holding the Surah title.
-    auto buildCartouchePath = [&](qreal halfW, qreal halfH) -> QPainterPath {
-        const qreal shoulder = qMin(halfW * 0.22, halfH * 0.92);
-        const qreal flatX = halfW - shoulder;
-        QPainterPath path;
-        // Start top-left flat corner -> top-right flat corner
-        path.moveTo(cx - flatX, cy - halfH);
-        path.lineTo(cx + flatX, cy - halfH);
-        // Right graceful S-ogee scalloped cusp
-        path.cubicTo(cx + flatX + shoulder * 0.44, cy - halfH,
-                     cx + flatX + shoulder * 0.48, cy - halfH * 0.28,
-                     cx + halfW, cy);
-        path.cubicTo(cx + flatX + shoulder * 0.48, cy + halfH * 0.28,
-                     cx + flatX + shoulder * 0.44, cy + halfH,
-                     cx + flatX, cy + halfH);
-        // Bottom rail right -> left
-        path.lineTo(cx - flatX, cy + halfH);
-        // Left graceful S-ogee scalloped cusp
-        path.cubicTo(cx - flatX - shoulder * 0.44, cy + halfH,
-                     cx - flatX - shoulder * 0.48, cy + halfH * 0.28,
-                     cx - halfW, cy);
-        path.cubicTo(cx - flatX - shoulder * 0.48, cy - halfH * 0.28,
-                     cx - flatX - shoulder * 0.44, cy - halfH,
-                     cx - flatX, cy - halfH);
-        path.closeSubpath();
-        return path;
-    };
-
-    const qreal cartHalfH = iH * 0.455;
-    const QPainterPath cartOuter = buildCartouchePath(halfCartouche, cartHalfH);
-    const QPainterPath cartInner = buildCartouchePath(halfCartouche - gap * 1.15, cartHalfH - gap * 0.62);
-
-    p->setPen(QPen(strokeCol, penMain, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p->setBrush(centerFill);
-    p->drawPath(cartOuter);
-
-    p->setPen(QPen(strokeSoft, penFine * 0.82, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p->setBrush(Qt::NoBrush);
-    p->drawPath(cartInner);
-
-    p->restore(); // unclip innerRect
-
-    // 4. Crisp double rectangular outer borders drawn cleanly on top.
-    p->setBrush(Qt::NoBrush);
-    p->setPen(QPen(strokeCol, penFine, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p->drawRect(innerRect);
-    p->setPen(QPen(strokeCol, penMain, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p->drawRect(outerRect);
-
-    // 5. Clean modern calligraphic Surah title (DigitalKhatt New Madina, unified plain alifs)
-    // optically centered inside the golden cartouche via exact ink bounds, rendered natively
-    // with QPainter::drawText (non-zero fill) so overlapping cursive letter joins stay 100% solid!
-    QString cleanTitle = titleText;
-    cleanTitle.replace(QChar(0x0671), QChar(0x0627));
-    QFont titleFont = baseFont;
-    titleFont.setPixelSize(64);
+    // Render the official V4 calligraphic Surah title (`surahNNN surah-icon`) optically centered
+    // inside the central cartouche via exact ink bounds, drawn natively with QPainter::drawText
+    // (non-zero winding fill) so cursive overlaps stay 100% solid.
+    QFont titleFont(QStringLiteral("surah-name-v4"));
+    QString renderStr;
+    if (surahNum >= 1 && surahNum <= 114) {
+        renderStr = QStringLiteral("surah%1 surah-icon").arg(surahNum, 3, 10, QChar('0'));
+    } else {
+        titleFont = baseFont;
+        renderStr = titleText;
+        renderStr.replace(QChar(0x0671), QChar(0x0627));
+    }
+    titleFont.setPixelSize(68);
     titleFont.setHintingPreference(QFont::PreferNoHinting);
 
     QPainterPath titlePath;
-    titlePath.addText(0.0, 0.0, titleFont, cleanTitle);
+    titlePath.addText(0.0, 0.0, titleFont, renderStr);
     const QRectF br = titlePath.boundingRect();
     if (br.width() > 2.0 && br.height() > 2.0) {
-        const qreal maxTitleH = cartHalfH * 1.48;
-        const qreal maxTitleW = (halfCartouche - cartHalfH * 0.85) * 1.82;
+        // Central cartouche spans ~28% width cleanly between the inner cusps.
+        const qreal maxTitleH = bannerH * 0.68;
+        const qreal maxTitleW = W * 0.285;
         const qreal sc = qMin(maxTitleH / br.height(), maxTitleW / br.width());
         p->save();
         p->translate(cx, cy);
@@ -1000,7 +967,7 @@ void paintSurahBanner(QPainter *p,
         p->translate(-br.center());
         p->setFont(titleFont);
         p->setPen(palette.ink);
-        p->drawText(QPointF(0.0, 0.0), cleanTitle);
+        p->drawText(QPointF(0.0, 0.0), renderStr);
         p->restore();
     }
 
@@ -1231,6 +1198,74 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
         openFont.setWordSpacing(-renderPx * 0.04);
         const QFontMetricsF openFm(openFont);
 
+        // Pre-pass: paint unified warm parchment Ayah highlight behind opening spread text.
+        if (!selectedKey.isEmpty()) {
+            QVector<HighlightSpan> hlSpans;
+            for (int i = 0; i < count; ++i) {
+                const QVariantMap lo = visibleLines[i].toMap();
+                if (lo.value("kind").toString() != "text")
+                    continue;
+                const qreal yCenter = startY + i * lineH + lineH * 0.5;
+                const QVariantList wList = lo.value("words").toList();
+                QVector<ParsedWord> parsed;
+                QStringList tokens;
+                for (const QVariant &wv : wList) {
+                    ParsedWord pwItem = parseWord(wv.toMap());
+                    tokens.append(pwItem.text);
+                    parsed.append(pwItem);
+                }
+                if (parsed.isEmpty())
+                    continue;
+
+                if (pageNum == 1 && parsed.first().key == QLatin1String("1:1") && parsed.last().end) {
+                    if (selectedKey == QLatin1String("1:1")) {
+                        static const QString kMadinaBasmala = QStringLiteral("بِسۡمِ اللَّهِ الرَّحۡمَٰنِ الرَّحِيمِ");
+                        QFont basmFont(fontFamily);
+                        basmFont.setPixelSize(int(renderPx));
+                        basmFont.setHintingPreference(QFont::PreferNoHinting);
+                        basmFont.setFeature(QFont::Tag("basm"), 1);
+                        const QFontMetricsF bfm(basmFont);
+                        const qreal basmW = bfm.horizontalAdvance(kMadinaBasmala);
+                        const QRectF tight = bfm.tightBoundingRect(kMadinaBasmala);
+                        const qreal markDispW = baseFm.horizontalAdvance(parsed.last().text) * openScale;
+                        const qreal gapDisp = renderPx * 0.24 * openScale;
+                        qreal sc = standardScale * 1.03;
+                        if (basmW > 1.0 && basmW * sc > targetW * 0.72) sc = (targetW * 0.72) / basmW;
+                        if (basmW * sc + gapDisp + markDispW > targetW * 0.92) sc = (targetW * 0.92 - gapDisp - markDispW) / qMax(1.0, basmW);
+                        if (tight.height() > 1.0 && tight.height() * sc > standardLineH * 0.90) sc = (standardLineH * 0.90) / tight.height();
+                        const qreal fullW = markDispW + gapDisp + basmW * sc;
+                        const qreal leftX = padX + (targetW - fullW) * 0.5;
+                        hlSpans.append({leftX, leftX + fullW, yCenter - lineH * 0.44, yCenter + lineH * 0.44});
+                    }
+                    continue;
+                }
+
+                const QString fullTxt = tokens.join(QChar(0x0020));
+                const qreal rawW = openFm.horizontalAdvance(fullTxt);
+                const qreal lineRight = padX + (targetW + rawW * openScale) * 0.5;
+                QVector<qreal> wordWidths(parsed.size());
+                qreal sumWW = 0.0;
+                for (int wi = 0; wi < parsed.size(); ++wi) {
+                    wordWidths[wi] = openFm.horizontalAdvance(parsed[wi].text);
+                    sumWW += wordWidths[wi];
+                }
+                const qreal spAdv = (parsed.size() > 1 ? (rawW - sumWW) / qreal(parsed.size() - 1) : 0.0) * openScale;
+                qreal cursor = lineRight;
+                qreal spanL = 1e9, spanR = -1e9;
+                for (int wi = 0; wi < parsed.size(); ++wi) {
+                    const qreal ww = wordWidths[wi] * openScale;
+                    if (parsed[wi].key == selectedKey) {
+                        spanL = qMin(spanL, cursor - ww);
+                        spanR = qMax(spanR, cursor);
+                    }
+                    cursor -= (ww + spAdv);
+                }
+                if (spanR > spanL)
+                    hlSpans.append({spanL, spanR, yCenter - lineH * 0.44, yCenter + lineH * 0.44});
+            }
+            paintVerseHighlight(p, hlSpans, padX, rightX, palette);
+        }
+
         for (int i = 0; i < count; ++i) {
             const QVariantMap lo = visibleLines[i].toMap();
             const QString kind = lo.value("kind").toString();
@@ -1301,14 +1336,9 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 const QRectF box(leftX - 4, yCenter - lineH * 0.44, fullW + 8, lineH * 0.88);
                 if (outHitBoxes)
                     outHitBoxes->append({box, QStringLiteral("1:1")});
-                if (selectedKey == QLatin1String("1:1")) {
-                    QColor hl = palette.accent;
-                    hl.setAlphaF(0.16);
-                    p->fillRect(box, hl);
-                }
                 if (bookmarkedSet.contains(QStringLiteral("1:1"))) {
-                    QColor bm = palette.accent;
-                    bm.setAlphaF(0.82);
+                    QColor bm = ornamentColorsFor(palette).stroke;
+                    bm.setAlphaF(0.86);
                     p->fillRect(QRectF(leftX + markDispW * 0.22, yCenter + lineH * 0.36, markDispW * 0.56, 2.0), bm);
                 }
 
@@ -1348,14 +1378,9 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                 const QRectF box(cursor - ww - 2, yCenter - lineH * 0.44, ww + 4, lineH * 0.88);
                 if (outHitBoxes)
                     outHitBoxes->append({box, parsed[wi].key});
-                if (!selectedKey.isEmpty() && parsed[wi].key == selectedKey) {
-                    QColor hl = palette.accent;
-                    hl.setAlphaF(0.16);
-                    p->fillRect(box, hl);
-                }
                 if (parsed[wi].end && bookmarkedSet.contains(parsed[wi].key)) {
-                    QColor bm = palette.accent;
-                    bm.setAlphaF(0.82);
+                    QColor bm = ornamentColorsFor(palette).stroke;
+                    bm.setAlphaF(0.86);
                     p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.36, ww * 0.56, 2.0), bm);
                 }
                 if (!parsed[wi].waqf.isEmpty()) {
@@ -1546,7 +1571,52 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
             }
         }
 
-        // Pass 2: Paint all 15 lines, selection/bookmark highlights, hitboxes, and 2D ink-aware waqf marks.
+        // Pass 1.5: Paint unified warm parchment Ayah highlight behind all 15 lines before any text!
+        if (!selectedKey.isEmpty()) {
+            QVector<HighlightSpan> hlSpans;
+            for (int i = 0; i < pls.size(); ++i) {
+                const PreparedLine &pl = pls[i];
+                if (!pl.isText)
+                    continue;
+                qreal spanL = 1e9, spanR = -1e9;
+                if (pl.isCenteredSurahEnd) {
+                    qreal cursor = pl.lineRight;
+                    const qreal spaceW = baseFm.horizontalAdvance(QStringLiteral(" ")) * pl.lineScale;
+                    for (int wi = 0; wi < pl.parsed.size(); ++wi) {
+                        const qreal ww = baseFm.horizontalAdvance(pl.words[wi]) * pl.lineScale;
+                        if (pl.parsed[wi].key == selectedKey) {
+                            spanL = qMin(spanL, cursor - ww);
+                            spanR = qMax(spanR, cursor);
+                        }
+                        cursor -= (ww + spaceW);
+                    }
+                } else {
+                    const int spaces = pl.words.size() - 1;
+                    const QFontMetricsF lineFm = (pl.ws > 0.0) ? QFontMetricsF(pl.font) : baseFm;
+                    QVector<qreal> wordWidths(pl.parsed.size());
+                    qreal sumWW = 0.0;
+                    for (int wi = 0; wi < pl.parsed.size(); ++wi) {
+                        wordWidths[wi] = lineFm.horizontalAdvance(pl.words[wi]);
+                        sumWW += wordWidths[wi];
+                    }
+                    const qreal spAdv = (spaces > 0 ? (pl.finalW - sumWW) / qreal(spaces) : 0.0) * pl.lineScale;
+                    qreal cursor = rightX;
+                    for (int wi = 0; wi < pl.parsed.size(); ++wi) {
+                        const qreal ww = wordWidths[wi] * pl.lineScale;
+                        if (pl.parsed[wi].key == selectedKey) {
+                            spanL = qMin(spanL, cursor - ww);
+                            spanR = qMax(spanR, cursor);
+                        }
+                        cursor -= (ww + spAdv);
+                    }
+                }
+                if (spanR > spanL)
+                    hlSpans.append({spanL, spanR, pl.yCenter - lineH * 0.49, pl.yCenter + lineH * 0.49});
+            }
+            paintVerseHighlight(p, hlSpans, padX, rightX, palette);
+        }
+
+        // Pass 2: Paint all 15 lines, bookmark ribbons, hitboxes, and 2D ink-aware waqf marks.
         PrevLineGeometry prevLine;
         const bool needHitBoxesOrHighlights = (outHitBoxes != nullptr) || !selectedKey.isEmpty() || !bookmarkedSet.isEmpty();
 
@@ -1584,11 +1654,6 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                     const QRectF box(cursor - ww - 2, yCenter - lineH * 0.46, ww + 4, lineH * 0.92);
                     if (outHitBoxes)
                         outHitBoxes->append({box, pl.parsed[wi].key});
-                    if (!selectedKey.isEmpty() && pl.parsed[wi].key == selectedKey) {
-                        QColor hl = palette.accent;
-                        hl.setAlphaF(0.16);
-                        p->fillRect(box, hl);
-                    }
                     if (!pl.parsed[wi].waqf.isEmpty()) {
                         const bool isEnd = (wi == pl.parsed.size() - 1);
                         const qreal wordLeftX = cursor - ww;
@@ -1624,14 +1689,9 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
                         const QRectF box(cursor - ww - 2, yCenter - lineH * 0.47, ww + 4, lineH * 0.94);
                         if (outHitBoxes)
                             outHitBoxes->append({box, pl.parsed[wi].key});
-                        if (!selectedKey.isEmpty() && pl.parsed[wi].key == selectedKey) {
-                            QColor hl = palette.accent;
-                            hl.setAlphaF(0.16);
-                            p->fillRect(box, hl);
-                        }
                         if (pl.parsed[wi].end && bookmarkedSet.contains(pl.parsed[wi].key)) {
-                            QColor bm = palette.accent;
-                            bm.setAlphaF(0.82);
+                            QColor bm = ornamentColorsFor(palette).stroke;
+                            bm.setAlphaF(0.86);
                             p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.38, ww * 0.56, 2.0), bm);
                         }
                         if (!pl.parsed[wi].waqf.isEmpty()) {

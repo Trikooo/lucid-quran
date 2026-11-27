@@ -11,6 +11,7 @@
 
 #include "backend.h"
 #include "bookcurlitem.h"
+#include "keyrouter.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -307,23 +308,28 @@ void QuranTests::qmlKeyboardFlipping()
     QQuickStyle::setStyle("Material");
     qmlRegisterType<BookCurlItem>("Quran", 1, 0, "BookCurlView");
     QFontDatabase::addApplicationFont(":/fonts/madina.otf");
+    QFontDatabase::addApplicationFont(":/fonts/surah-name-v4.ttf");
     QFontDatabase::addApplicationFont(":/fonts/Amiri-Regular.ttf");
 
     Translator translator(themeDir.path() + "/language", ":/i18n");
     Theme theme(themeDir.path());
     Backend backend(":/data/mushaf.json", state.path());
+    KeyRouter keyRouter;
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("keyRouter", &keyRouter);
     engine.rootContext()->setContextProperty("quranFontFamily", QStringLiteral("DigitalKhatt New Madina"));
+    engine.rootContext()->setContextProperty("surahNameFontFamily", QStringLiteral("surah-name-v4"));
     engine.rootContext()->setContextProperty("startFullscreen", false);
     engine.load(QUrl("qrc:/Main.qml"));
     QVERIFY(!engine.rootObjects().isEmpty());
 
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     QVERIFY(window != nullptr);
+    keyRouter.attachWindow(window);
     QCOMPARE(window->visibility(), QWindow::Windowed);
     QVERIFY(QTest::qWaitForWindowExposed(window));
 
@@ -392,6 +398,33 @@ void QuranTests::qmlKeyboardFlipping()
     QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
     QTest::keyClick(window, Qt::Key_T);
     QTRY_COMPARE(theme.paperMode(), int(Theme::Night));
+
+    // Regression test for centralized KeyRouter: opening Surah drawer (S), navigating with
+    // Up/Down, closing with Esc, and confirming reading shortcuts STILL work afterward!
+    QTest::keyClick(window, Qt::Key_S);
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("surahs"));
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Up);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("none"));
+
+    const int pageAfterSurahEsc = backend.page();
+    QTest::keyClick(window, Qt::Key_Right);
+    QTRY_VERIFY(backend.page() != pageAfterSurahEsc);
+
+    // Omni-search (/) -> filter -> Down/Up -> Enter -> reading shortcuts STILL work!
+    QTest::keyClick(window, Qt::Key_Slash);
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("search"));
+    QTest::keyClick(window, Qt::Key_1);
+    QTest::keyClick(window, Qt::Key_8);
+    QTest::qWait(150);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Up);
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("none"));
+    QTRY_COMPARE(backend.page(), 18);
+    QTest::keyClick(window, Qt::Key_Right);
+    QTRY_COMPARE(backend.page(), 19);
 }
 
 QTEST_MAIN(QuranTests)

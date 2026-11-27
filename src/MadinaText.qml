@@ -11,12 +11,13 @@ Item {
     property int wrapMode: Text.NoWrap
     property int maximumLineCount: 1
     property int elide: Text.ElideNone
+    property real lineHeight: 0.78
 
     readonly property int renderSize: Math.max(40, Math.round(pixelSize))
     readonly property real downScale: pixelSize / renderSize
 
-    implicitWidth: inner.implicitWidth * downScale
-    implicitHeight: inner.implicitHeight * downScale
+    implicitWidth: Math.ceil(inner.implicitWidth * downScale)
+    implicitHeight: Math.ceil(inner.contentHeight * downScale) + 6
 
     Text {
         id: inner
@@ -25,6 +26,8 @@ Item {
         text: root.text
         font.family: quranFontFamily
         font.pixelSize: root.renderSize
+        lineHeight: root.lineHeight
+        lineHeightMode: Text.ProportionalHeight
         color: root.color
         horizontalAlignment: root.horizontalAlignment
         verticalAlignment: Text.AlignVCenter
