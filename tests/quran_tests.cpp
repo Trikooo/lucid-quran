@@ -234,6 +234,77 @@ void QuranTests::surahFilter()
     const QVariantList byNum = backend.filterSurahs("114");
     QCOMPARE(byNum.size(), 1);
     QCOMPARE(byNum.first().toMap().value("number").toInt(), 114);
+
+    // Arabizi / Algerian / Maghrebi & Latin dialect variants in BOTH S (filterSurahs) and Ctrl+K (search)!
+    const struct { const char *query; int expectedSurah; } kDialectCases[] = {
+        { "fati7a",      1 },
+        { "fati7ah",     1 },
+        { "fatiha",      1 },
+        { "fatihah",     1 },
+        { "el fati7a",   1 },
+        { "ba9ara",      2 },
+        { "el ba9arah",  2 },
+        { "3imran",      3 },
+        { "ali 3imran",  3 },
+        { "ma2ida",      5 },
+        { "an3am",       6 },
+        { "a3raf",       7 },
+        { "ra3d",       13 },
+        { "na7l",       16 },
+        { "2isra",      17 },
+        { "7aj",        22 },
+        { "mu2minun",   23 },
+        { "fur9an",     25 },
+        { "cho3ara",    26 },
+        { "3ankabout",  29 },
+        { "lo9mane",    31 },
+        { "yassine",    36 },
+        { "zu5ruf",     43 },
+        { "du5an",      44 },
+        { "a79af",      46 },
+        { "mo7amed",    47 },
+        { "9af",        50 },
+        { "ra7man",     55 },
+        { "el ra7mane", 55 },
+        { "wa9i3a",     56 },
+        { "7adid",      57 },
+        { "jomo3a",     62 },
+        { "7a99a",      69 },
+        { "nu7",        71 },
+        { "3abasa",     80 },
+        { "tari9",      86 },
+        { "a3la",       87 },
+        { "el chams",   91 },
+        { "do7a",       93 },
+        { "char7",      94 },
+        { "3ala9",      96 },
+        { "9adr",       97 },
+        { "9ari3a",    101 },
+        { "3asr",      103 },
+        { "al 3asr",   103 },
+        { "9oraych",   106 },
+        { "ma3oun",    107 },
+        { "ma3un",     107 },
+        { "maun",      107 },
+        { "tauba",       9 },
+        { "kauthar",   108 },
+        { "i5las",     112 },
+        { "2i5las",    112 },
+        { "fala9",     113 },
+        { "el nas",    114 },
+    };
+
+    for (const auto &tc : kDialectCases) {
+        const QString q = QString::fromUtf8(tc.query);
+        const QVariantList sRes = backend.filterSurahs(q);
+        QVERIFY2(!sRes.isEmpty(), qPrintable("filterSurahs empty for: " + q));
+        QCOMPARE(sRes.first().toMap().value("number").toInt(), tc.expectedSurah);
+
+        const QVariantList oRes = backend.search(q);
+        QVERIFY2(!oRes.isEmpty(), qPrintable("omni search empty for: " + q));
+        QCOMPARE(oRes.first().toMap().value("kind").toString(), QStringLiteral("surah"));
+        QCOMPARE(oRes.first().toMap().value("surah").toInt(), tc.expectedSurah);
+    }
 }
 
 void QuranTests::pageAndVerseBookmarksPersist()

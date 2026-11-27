@@ -104,9 +104,12 @@ private:
         int number = 0;
         PreparedText name;
         PreparedText nameCompact;
+        PreparedText phoneticFull;
+        PreparedText phoneticStem;
         PreparedText arabicImla;
         PreparedText arabicBare;
         PreparedText meaning;
+        uint8_t arabiziMask = 0; // bitmask of exact Arabic consonants present in Surah name
     };
 
     std::vector<IndexedSurah> m_surahs;

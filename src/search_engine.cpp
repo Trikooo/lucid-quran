@@ -170,6 +170,262 @@ void buildCompactLatinArabic(const QString &input, QuranSearchEngine::PreparedTe
     buildPreparedFromBuf(compact, map, out);
 }
 
+// Arabizi consonant hint bits for high-precision disambiguation when users type 2/3/5/6/7/8/9.
+enum ArabiziBit : uint8_t {
+    kArBitHamza = 1 << 0, // 2 -> أ / إ / آ / ء / ؤ / ئ
+    kArBitAyn   = 1 << 1, // 3 -> ع
+    kArBitKha   = 1 << 2, // 5 / 7' -> خ
+    kArBitTa    = 1 << 3, // 6 -> ط
+    kArBitHa    = 1 << 4, // 7 -> ح
+    kArBitGhayn = 1 << 5, // 8 / 3' -> غ
+    kArBitQaf   = 1 << 6, // 9 -> ق
+};
+
+bool hasAsciiLatin(const QString &s) {
+    for (const QChar c : s) {
+        const ushort u = c.unicode();
+        if ((u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z'))
+            return true;
+    }
+    return false;
+}
+
+uint8_t computeArabicSurahMask(const QString &rawArabic) {
+    // Strip the leading "سورة " prefix so only the actual Surah name contributes consonant bits.
+    QString body = rawArabic;
+    const int sp = body.indexOf(QLatin1Char(' '));
+    if (sp > 0 && sp + 1 < body.size())
+        body = body.mid(sp + 1);
+
+    uint8_t mask = 0;
+    for (int i = 0; i < body.size(); ++i) {
+        const ushort u = body.at(i).unicode();
+        switch (u) {
+        case 0x0621: // ء
+        case 0x0622: // آ
+        case 0x0623: // أ
+        case 0x0624: // ؤ
+        case 0x0625: // إ
+        case 0x0626: // ئ
+            mask |= kArBitHamza;
+            break;
+        case 0x0639: mask |= kArBitAyn;   break; // ع
+        case 0x062E: mask |= kArBitKha;   break; // خ
+        case 0x0637: mask |= kArBitTa;    break; // ط
+        case 0x062D: mask |= kArBitHa;    break; // ح
+        case 0x063A: mask |= kArBitGhayn; break; // غ
+        case 0x0642: mask |= kArBitQaf;   break; // ق
+        default: break;
+        }
+    }
+    return mask;
+}
+
+bool isArabicDefiniteArticleWord(const QString &w) {
+    return w == QLatin1String("al") || w == QLatin1String("an") || w == QLatin1String("ar")
+        || w == QLatin1String("as") || w == QLatin1String("ash") || w == QLatin1String("at")
+        || w == QLatin1String("az") || w == QLatin1String("ad") || w == QLatin1String("adh")
+        || w == QLatin1String("l");
+}
+
+bool isSurahPrefixWord(const QString &w) {
+    return w == QLatin1String("sura") || w == QLatin1String("surah")
+        || w == QLatin1String("surat") || w == QLatin1String("sur");
+}
+
+// Normalizes Latin & Arabizi/Franco-Arabic transliterations (Algerian/Maghrebi + pan-Arabic
+// conventions: 3=ع, 7=ح, 9=ق, 2=أ/ء, 5=خ, 6=ط, 8/3'=غ, 7'=خ, ch=sh, ou=u, o=u, e=a,
+// optional trailing h/e, doubled letters) into canonical phonetic full & stem forms.
+void normalizePhoneticLatin(const QString &input,
+                            QString &outFull,
+                            QString &outStem,
+                            uint8_t *outArabiziHint = nullptr) {
+    outFull.clear();
+    outStem.clear();
+    if (outArabiziHint)
+        *outArabiziHint = 0;
+
+    if (!hasAsciiLatin(input))
+        return;
+
+    // 1. Lowercase, strip Latin accents, convert Arabic-Indic digits -> ASCII.
+    QString raw;
+    raw.reserve(input.size() + 4);
+    for (const QChar qc : input) {
+        const ushort u = qc.unicode();
+        if (u >= 0x0660 && u <= 0x0669) {
+            raw.append(QChar('0' + (u - 0x0660)));
+        } else if (u >= 0x06F0 && u <= 0x06F9) {
+            raw.append(QChar('0' + (u - 0x06F0)));
+        } else if (u >= 0x00C0 && u <= 0x024F) {
+            const QString nfd = QString(qc).normalized(QString::NormalizationForm_D);
+            for (const QChar dc : nfd) {
+                if (dc.category() != QChar::Mark_NonSpacing)
+                    raw.append(dc.toLower());
+            }
+        } else if (u < 128) {
+            raw.append(qc.toLower());
+        } else {
+            raw.append(QLatin1Char(' '));
+        }
+    }
+
+    // 2. Decode Arabizi digits & digraphs while preserving word boundaries on spaces/hyphens.
+    QString decoded;
+    decoded.reserve(raw.size() + 8);
+    uint8_t hint = 0;
+    const int rn = raw.size();
+    for (int i = 0; i < rn; ++i) {
+        const QChar c = raw.at(i);
+        const QChar next = (i + 1 < rn) ? raw.at(i + 1) : QChar();
+        if (c == QLatin1Char('3') && next == QLatin1Char('\'')) {
+            decoded.append(QStringLiteral("gh"));
+            hint |= kArBitGhayn;
+            ++i;
+            continue;
+        }
+        if (c == QLatin1Char('7') && next == QLatin1Char('\'')) {
+            decoded.append(QStringLiteral("kh"));
+            hint |= kArBitKha;
+            ++i;
+            continue;
+        }
+        if (c == QLatin1Char('6') && next == QLatin1Char('\'')) {
+            decoded.append(QStringLiteral("dh"));
+            ++i;
+            continue;
+        }
+        switch (c.unicode()) {
+        case '2': hint |= kArBitHamza; break; // hamza/alef (matches stripped apostrophe in Ma'idah, Isra, Mu'minun)
+        case '3': hint |= kArBitAyn;   break; // ع (matches stripped apostrophe in 'Asr, 'Imran, Waqi'ah, Ra'd)
+        case '4': decoded.append(QStringLiteral("dh")); break;
+        case '5': decoded.append(QStringLiteral("kh")); hint |= kArBitKha; break;
+        case '6': decoded.append(QLatin1Char('t'));     hint |= kArBitTa;  break;
+        case '7': decoded.append(QLatin1Char('h'));     hint |= kArBitHa;  break;
+        case '8': decoded.append(QStringLiteral("gh")); hint |= kArBitGhayn; break;
+        case '9': decoded.append(QLatin1Char('q'));     hint |= kArBitQaf; break;
+        case '\'':
+        case '`':
+        case 0x2019:
+            // Apostrophe inside Arabic transliteration (e.g. Al-'Asr, Ar-Ra'd, Al-Ma'idah) is silent!
+            break;
+        default:
+            if (c >= QLatin1Char('a') && c <= QLatin1Char('z'))
+                decoded.append(c);
+            else if (c == QLatin1Char(' ') || c == QLatin1Char('-') || c == QLatin1Char('_'))
+                decoded.append(QLatin1Char(' '));
+            break;
+        }
+    }
+    if (outArabiziHint)
+        *outArabiziHint = hint;
+
+    // 3. Phonetic canonicalization per word (French/Maghrebi + English transliteration harmony).
+    auto canonWord = [](const QString &w) -> QString {
+        if (w.isEmpty())
+            return {};
+        QString s;
+        s.reserve(w.size());
+        const int n = w.size();
+        for (int i = 0; i < n; ++i) {
+            const QChar c = w.at(i);
+            const QChar next = (i + 1 < n) ? w.at(i + 1) : QChar();
+            if (c == QLatin1Char('c') && next == QLatin1Char('h')) {
+                s.append(QStringLiteral("sh"));
+                ++i;
+            } else if (c == QLatin1Char('p') && next == QLatin1Char('h')) {
+                s.append(QLatin1Char('f'));
+                ++i;
+            } else if ((c == QLatin1Char('o') && next == QLatin1Char('u'))
+                       || (c == QLatin1Char('o') && next == QLatin1Char('o'))) {
+                s.append(QLatin1Char('u'));
+                ++i;
+            } else if (c == QLatin1Char('e') && next == QLatin1Char('e')) {
+                s.append(QLatin1Char('i'));
+                ++i;
+            } else if (c == QLatin1Char('a') && next == QLatin1Char('w')) {
+                s.append(QStringLiteral("au"));
+                ++i;
+            } else if ((c == QLatin1Char('e') && next == QLatin1Char('i'))
+                       || (c == QLatin1Char('e') && next == QLatin1Char('y'))) {
+                s.append(QStringLiteral("ai"));
+                ++i;
+            } else if (c == QLatin1Char('o')) {
+                s.append(QLatin1Char('u'));
+            } else if (c == QLatin1Char('y')) {
+                s.append(QLatin1Char('i'));
+            } else {
+                s.append(c);
+            }
+        }
+
+        // Strip silent French-style trailing 'e' after a consonant (e.g. rahmane -> rahman, yassine -> yasin).
+        if (s.size() >= 4 && s.endsWith(QLatin1Char('e'))) {
+            const QChar prev = s.at(s.size() - 2);
+            if (prev != QLatin1Char('a') && prev != QLatin1Char('e')
+                && prev != QLatin1Char('i') && prev != QLatin1Char('u')) {
+                s.chop(1);
+            }
+        }
+
+        // Map remaining 'e' -> 'a' (el->al, mohamed->muhamad, beled->balad, qelem->qalam).
+        for (int i = 0; i < s.size(); ++i) {
+            if (s.at(i) == QLatin1Char('e'))
+                s[i] = QLatin1Char('a');
+        }
+
+        // Collapse consecutive duplicate characters (muhammad->muhamad, haqqa->haqa, shuraa->shura, hajj->haj).
+        QString dedup;
+        dedup.reserve(s.size());
+        for (const QChar c : s) {
+            if (dedup.isEmpty() || dedup.back() != c)
+                dedup.append(c);
+        }
+
+        // Normalize Arabic ta marbuta trailing "-ah" -> "-a" (fatihah == fatiha, baqarah == baqara, waqiah == waqia).
+        if (dedup.size() >= 4 && dedup.endsWith(QLatin1String("ah")))
+            dedup.chop(1);
+
+        return dedup;
+    };
+
+    const QStringList rawWords = decoded.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QStringList words;
+    words.reserve(rawWords.size());
+    for (const QString &rw : rawWords) {
+        const QString cw = canonWord(rw);
+        if (!cw.isEmpty())
+            words.append(cw);
+    }
+    if (words.isEmpty())
+        return;
+
+    // Drop optional leading "surah" / "sura" / "sourat" prefix word if followed by the Surah name.
+    if (words.size() >= 2 && isSurahPrefixWord(words.first()))
+        words.removeFirst();
+
+    outFull = words.join(QString());
+
+    // Build stem form by stripping Arabic definite article ("al-", "el-", "ar-", "as-", "ash-", etc.).
+    if (words.size() >= 2 && isArabicDefiniteArticleWord(words.first())) {
+        QStringList stemWords = words.mid(1);
+        outStem = stemWords.join(QString());
+    } else if (words.size() == 1 && outFull.size() >= 5 && outFull.startsWith(QLatin1String("al"))) {
+        // Also support compact "alfati7a" / "elba9ara" / "el3asr" / "alra7man" without spaces!
+        outStem = outFull.mid(2);
+    } else {
+        outStem = outFull;
+    }
+}
+
+void buildPreparedSimple(const QString &text, QuranSearchEngine::PreparedText &out) {
+    std::vector<int> map;
+    map.reserve(size_t(text.size()));
+    for (int i = 0; i < text.size(); ++i)
+        map.push_back(i);
+    buildPreparedFromBuf(text, map, out);
+}
+
 // Kite-style Flea matcher with reusable zero-allocation DP & Damerau-Levenshtein buffers.
 class TokenMatcher {
 public:
@@ -548,8 +804,13 @@ void QuranSearchEngine::indexSurahs(const QVector<SurahInput> &surahs) {
         PreparedText dummy;
         normalizeDual(s.name, idx.name, dummy);
         buildCompactLatinArabic(s.name, idx.nameCompact);
+        QString phonFull, phonStem;
+        normalizePhoneticLatin(s.name, phonFull, phonStem);
+        buildPreparedSimple(phonFull, idx.phoneticFull);
+        buildPreparedSimple(phonStem, idx.phoneticStem);
         normalizeDual(s.arabic, idx.arabicImla, idx.arabicBare);
         normalizeDual(s.meaning, idx.meaning, dummy);
+        idx.arabiziMask = computeArabicSurahMask(s.arabic);
         m_surahs.push_back(std::move(idx));
     }
 }
@@ -590,6 +851,14 @@ QVector<QuranSearchEngine::SurahHit> QuranSearchEngine::searchSurahs(const QStri
     TokenMatcher matcher(normQ);
     TokenMatcher compactMatcher(compactQ);
 
+    QString phonFullQ, phonStemQ;
+    uint8_t arabiziHint = 0;
+    if (!isNum)
+        normalizePhoneticLatin(trimmed, phonFullQ, phonStemQ, &arabiziHint);
+
+    TokenMatcher phonFullMatcher(phonFullQ);
+    TokenMatcher phonStemMatcher((phonStemQ != phonFullQ) ? phonStemQ : QString());
+
     QVector<SurahHit> hits;
     hits.reserve(16);
 
@@ -613,6 +882,31 @@ QVector<QuranSearchEngine::SurahHit> QuranSearchEngine::searchSurahs(const QStri
             const int cScore = compactMatcher.matchField(s.nameCompact);
             if (cScore >= 0)
                 best = std::max(best, cScore - 50000);
+        }
+        if (!phonFullMatcher.empty()) {
+            int pBest = -1;
+            const int pf = phonFullMatcher.matchField(s.phoneticFull);
+            if (pf >= 0)
+                pBest = std::max(pBest, pf - 20000);
+            const int ps = phonFullMatcher.matchField(s.phoneticStem);
+            if (ps >= 0)
+                pBest = std::max(pBest, ps - 10000);
+            if (!phonStemMatcher.empty()) {
+                const int ps2 = phonStemMatcher.matchField(s.phoneticStem);
+                if (ps2 >= 0)
+                    pBest = std::max(pBest, ps2 - 15000);
+                const int pf2 = phonStemMatcher.matchField(s.phoneticFull);
+                if (pf2 >= 0)
+                    pBest = std::max(pBest, pf2 - 35000);
+            }
+            if (pBest >= 0 && arabiziHint != 0) {
+                // Boost Surahs whose Arabic name actually contains the Arabizi-indicated consonants (3=ع, 7=ح, 9=ق, 5=خ, 2=أ/ء, 6=ط).
+                if ((s.arabiziMask & arabiziHint) == arabiziHint)
+                    pBest += 120000;
+                else
+                    pBest -= 250000;
+            }
+            best = std::max(best, pBest);
         }
         if (best >= 0)
             hits.append({s.surahIndex, best});
