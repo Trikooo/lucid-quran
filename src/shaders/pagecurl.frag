@@ -18,9 +18,22 @@ layout(binding = 2) uniform sampler2D uBackTex;
 const float PI = 3.14159265359;
 const float HALF_PI = 1.57079632679;
 
-float sdLeaf(vec2 q, float leafX0, float leafW, float leafH) {
-    vec2 halfSz = vec2(leafW * 0.5, leafH * 0.5);
-    vec2 center = vec2(leafX0 + halfSz.x, halfSz.y);
+// Exact signed distance to the page leaf, matching the 3D gull-wing spine dip on
+// two-page spreads so grabbed/curling sheets stay seamlessly bound inside the spine
+// saddle with zero flat-edge snap or detachment!
+float sdLeaf(vec2 q, float leafX0, float leafW, float leafH, float spineX, bool twoPage) {
+    float dipTop = 0.0;
+    float dipBot = 0.0;
+    if (twoPage) {
+        float u = clamp(1.0 - abs(q.x - spineX) / 86.0, 0.0, 1.0);
+        float curve = u * u * (0.35 + 0.65 * u);
+        dipTop = 9.5 * curve;
+        dipBot = 8.5 * curve;
+    }
+    float yTop = dipTop;
+    float yBot = leafH - dipBot;
+    vec2 halfSz = vec2(leafW * 0.5, max(1.0, (yBot - yTop) * 0.5));
+    vec2 center = vec2(leafX0 + halfSz.x, (yTop + yBot) * 0.5);
     vec2 d = abs(q - center) - halfSz;
     return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0);
 }
@@ -71,6 +84,7 @@ void main() {
     float blurPx = ubuf.uHiCol.a;       // 0 on calm single turns / drags; ramps smoothly with gust velocity!
     bool drawFronts = (passMode < 1.5);
     bool drawBacks  = (passMode < 0.5 || passMode > 1.5);
+    bool twoPage    = (abs(dir) < 1.5);
     float spineX = (dir >= 0.0) ? (leafX0 + leafW) : leafX0;
 
     vec2 P = vBookPos;
@@ -87,7 +101,7 @@ void main() {
     if (drawFronts && d < -R * 0.4) {
         float distOut = max(0.0, -d - R);
         vec2 qSil = P - N * (d + R * HALF_PI);
-        float sdSil = sdLeaf(qSil, leafX0, leafW, leafH);
+        float sdSil = sdLeaf(qSil, leafX0, leafW, leafH, spineX, twoPage);
         float blurEdge = max(8.0, R * 0.48) + blurPx * 0.25;
         float alongMask = smoothstep(blurEdge, -blurEdge * 0.25, sdSil);
 
@@ -120,7 +134,7 @@ void main() {
             frontMotion = uCyl * 0.55;
         }
 
-        float sdF = sdLeaf(qFront, leafX0, leafW, leafH);
+        float sdF = sdLeaf(qFront, leafX0, leafW, leafH, spineX, twoPage);
         float covF = smoothstep(0.65, -0.65, sdF) * cylCov;
         if (covF > 0.001) {
             vec2 uvFront = leafUV(qFront, leafX0, leafW, leafH);
@@ -172,7 +186,7 @@ void main() {
             float leverB = clamp(abs(qBack.x - spineX) / max(1.0, leafW), 0.0, 1.0);
             float localBlurPx = blurPx * (0.08 + 0.92 * pow(leverB, 1.12));
 
-            float sdB = sdLeaf(qBack, leafX0, leafW, leafH);
+            float sdB = sdLeaf(qBack, leafX0, leafW, leafH, spineX, twoPage);
             // Soften the moving paper silhouette edge proportionally to local shutter velocity
             // so flying pages look captured through a cinema lens rather than razor-cut cardboard.
             float edgeBlur = localBlurPx * 0.26;
@@ -257,13 +271,13 @@ void main() {
             float sdSh;
             if (dSh >= 0.0) {
                 vec2 qSh = pSh - N * (2.0 * dSh + PI * R);
-                sdSh = sdLeaf(qSh, leafX0, leafW, leafH);
+                sdSh = sdLeaf(qSh, leafX0, leafW, leafH, spineX, twoPage);
             } else {
                 float uSh = clamp(-dSh / R, 0.0, 1.0);
                 float aSh = asin(uSh);
                 vec2 qSh = pSh - N * (dSh + R * (PI - aSh));
                 float beyondRoll = max(0.0, -dSh - R);
-                sdSh = sdLeaf(qSh, leafX0, leafW, leafH) + beyondRoll;
+                sdSh = sdLeaf(qSh, leafX0, leafW, leafH, spineX, twoPage) + beyondRoll;
             }
 
             float blurFlap = mix(6.0, max(22.0, R * 0.85), pow(zNorm, 0.72)) + blurPx * 0.32;

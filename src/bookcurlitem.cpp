@@ -1,8 +1,10 @@
 #include "bookcurlitem.h"
 
 #include <QCursor>
+#include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPointer>
 #include <QQuickWindow>
 #include <QScreen>
@@ -214,7 +216,7 @@ QSGGeometryNode *createPersistentColoredNode(QSGGeometry::DataPattern pattern) {
     return node;
 }
 
-QSGGeometryNode *createPersistentTexturedNode() {
+QSGGeometryNode *createPersistentTexturedNode(bool alphaBlend = false) {
     auto *node = new QSGGeometryNode();
     auto *geom = new QSGGeometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 0);
     geom->setDrawingMode(QSGGeometry::DrawTriangles);
@@ -223,12 +225,196 @@ QSGGeometryNode *createPersistentTexturedNode() {
     node->setFlag(QSGNode::OwnsGeometry);
     auto *mat = new QSGTextureMaterial();
     mat->setFiltering(QSGTexture::Linear);
-    mat->setMipmapFiltering(QSGTexture::Linear);
-    mat->setAnisotropyLevel(QSGTexture::Anisotropy4x);
-    mat->setFlag(QSGMaterial::Blending, false);
+    mat->setMipmapFiltering(alphaBlend ? QSGTexture::None : QSGTexture::Linear);
+    mat->setAnisotropyLevel(alphaBlend ? QSGTexture::AnisotropyNone : QSGTexture::Anisotropy4x);
+    mat->setFlag(QSGMaterial::Blending, alphaBlend);
     node->setMaterial(mat);
     node->setFlag(QSGNode::OwnsMaterial);
     return node;
+}
+
+// Pre-renders a razor-smooth supersampled HiDPI gull-wing headcap/tailcap sprite (196x26 logical px)
+// matching the exact cubic-parabolic spine dip in pagecurl.frag (halfW = 86, dipTop = 9.5, dipBot = 8.5),
+// with anti-aliased curved hardcover hollow, braided silk headband (shirazah), layered page-edge rim,
+// and feathered gutter shadow — zero polygon stair-stepping or pixelation!
+constexpr qreal kCapLogicalW = 196.0;
+constexpr qreal kCapLogicalH = 26.0;
+constexpr qreal kCapCoverPad = 3.5;
+
+QImage renderSpineCapSprite(bool isTop, const MushafRenderer::Palette &pal, qreal dpr) {
+    const qreal scale = qBound(2.5, dpr * 2.0, 4.0);
+    const int pw = qRound(kCapLogicalW * scale);
+    const int ph = qRound(kCapLogicalH * scale);
+    QImage img(pw, ph, QImage::Format_ARGB32_Premultiplied);
+    img.setDevicePixelRatio(scale);
+    img.fill(Qt::transparent);
+
+    QPainter p(&img);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform, true);
+
+    const qreal cx = kCapLogicalW * 0.5;
+    const qreal halfW = 86.0;
+    const qreal maxDip = isTop ? 9.5 : 8.5;
+    const qreal edgeY = isTop ? kCapCoverPad : (kCapLogicalH - kCapCoverPad);
+    const qreal dirY = isTop ? 1.0 : -1.0;
+
+    auto curveAt = [&](qreal dx) -> qreal {
+        const qreal u = qBound(0.0, 1.0 - std::abs(dx) / halfW, 1.0);
+        return u * u * (0.35 + 0.65 * u);
+    };
+    auto lipYAt = [&](qreal dx) -> qreal {
+        return edgeY + dirY * (maxDip * curveAt(dx));
+    };
+
+    // Build smooth 64-step paths for outer cover contour, hollow inner contour, and curved paper lip.
+    constexpr int kSteps = 64;
+    QPainterPath hollowPath;
+    QPainterPath lipCurve;
+    QPainterPath rimPath;
+
+    for (int i = 0; i <= kSteps; ++i) {
+        const qreal t = qreal(i) / kSteps;
+        const qreal dx = -halfW + 2.0 * halfW * t;
+        const qreal x = cx + dx;
+        const qreal f = curveAt(dx);
+        const qreal covY = edgeY - dirY * (2.6 * f);
+        if (i == 0)
+            hollowPath.moveTo(x, covY);
+        else
+            hollowPath.lineTo(x, covY);
+    }
+    for (int i = kSteps; i >= 0; --i) {
+        const qreal t = qreal(i) / kSteps;
+        const qreal dx = -halfW + 2.0 * halfW * t;
+        const qreal x = cx + dx;
+        const qreal ly = lipYAt(dx);
+        hollowPath.lineTo(x, ly);
+    }
+    hollowPath.closeSubpath();
+
+    for (int i = 0; i <= kSteps; ++i) {
+        const qreal t = qreal(i) / kSteps;
+        const qreal dx = -halfW + 2.0 * halfW * t;
+        const qreal x = cx + dx;
+        const qreal ly = lipYAt(dx);
+        if (i == 0)
+            lipCurve.moveTo(x, ly);
+        else
+            lipCurve.lineTo(x, ly);
+    }
+
+    // Note: Smooth 2D headcap/tailcap ambient occlusion is already baked directly into each page's
+    // warm-radiosity gutter (so resting AND grabbed/turning pages match seamlessly with zero seams!).
+    // Therefore this sprite strictly renders what sits OUTSIDE the curved page lip (y <= lipYAt):
+    // 1. Recessed dark hardcover spine hollow (smooth anti-aliased fill).
+    {
+        QLinearGradient hGrad(cx, edgeY - dirY * 2.6, cx, edgeY + dirY * maxDip);
+        if (pal.dark) {
+            hGrad.setColorAt(0.0, QColor("#151822"));
+            hGrad.setColorAt(0.45, QColor("#0b0d12"));
+            hGrad.setColorAt(1.0, QColor("#040508"));
+        } else {
+            hGrad.setColorAt(0.0, QColor("#3a2b1e"));
+            hGrad.setColorAt(0.48, QColor("#241911"));
+            hGrad.setColorAt(1.0, QColor("#140d08"));
+        }
+        p.setPen(Qt::NoPen);
+        p.setBrush(hGrad);
+        p.drawPath(hollowPath);
+    }
+
+    // 3. Refined braided silk headband (shirazah) tucked neatly inside the hollow, clipped smoothly
+    //    behind the curved paper-edge rim so it looks woven and physically recessed (zero blocky bars!).
+    {
+        p.save();
+        p.setClipPath(hollowPath);
+
+        const qreal bandW = 28.0;
+        const qreal bandH = isTop ? 4.4 : 4.0;
+        const qreal bandTop = isTop ? (edgeY + 1.2) : (edgeY - 1.2 - bandH);
+        const QRectF bandRect(cx - bandW * 0.5, bandTop, bandW, bandH);
+
+        QPainterPath cordPath;
+        cordPath.addRoundedRect(bandRect, bandH * 0.48, bandH * 0.48);
+        p.setClipPath(cordPath, Qt::IntersectClip);
+
+        // Base deep silk tone.
+        const QColor silkBase = pal.dark ? QColor("#2a2230") : QColor("#652420");
+        const QColor silkGold = pal.dark ? QColor("#8a744a") : QColor("#c99e4e");
+        const QColor silkGoldHi = pal.dark ? QColor("#b39b6c") : QColor("#e5c47c");
+        p.fillRect(bandRect, silkBase);
+
+        // Fine diagonal braided gold silk threads (tilted ~38 deg, smooth antialiased strokes).
+        const qreal pitch = 2.6;
+        for (qreal x = bandRect.left() - bandH; x <= bandRect.right() + bandH; x += pitch) {
+            QPen threadPen(silkGold, 1.15, Qt::SolidLine, Qt::RoundCap);
+            p.setPen(threadPen);
+            p.drawLine(QPointF(x, bandRect.bottom() + 0.5), QPointF(x + bandH * 0.78, bandRect.top() - 0.5));
+            QPen glintPen(silkGoldHi, 0.45, Qt::SolidLine, Qt::RoundCap);
+            p.setPen(glintPen);
+            p.drawLine(QPointF(x + 0.25, bandRect.bottom() + 0.2), QPointF(x + bandH * 0.78 + 0.25, bandRect.top() - 0.2));
+        }
+
+        // Cylindrical 3D cord shading (vertical tube sheen + horizontal hollow edge darkening).
+        QLinearGradient tubeV(0.0, bandRect.top(), 0.0, bandRect.bottom());
+        tubeV.setColorAt(0.0, QColor(0, 0, 0, 125));
+        tubeV.setColorAt(0.32, QColor(255, 248, 232, pal.dark ? 28 : 48));
+        tubeV.setColorAt(0.68, QColor(0, 0, 0, 28));
+        tubeV.setColorAt(1.0, QColor(0, 0, 0, 145));
+        p.fillRect(bandRect, tubeV);
+
+        QLinearGradient tubeH(bandRect.left(), 0.0, bandRect.right(), 0.0);
+        tubeH.setColorAt(0.0, QColor(0, 0, 0, 195));
+        tubeH.setColorAt(0.22, QColor(0, 0, 0, 35));
+        tubeH.setColorAt(0.50, QColor(0, 0, 0, 0));
+        tubeH.setColorAt(0.78, QColor(0, 0, 0, 35));
+        tubeH.setColorAt(1.0, QColor(0, 0, 0, 195));
+        p.fillRect(bandRect, tubeH);
+
+        p.restore();
+    }
+
+    // 4. Curved layered cream page-edge thickness crescent right along the gull-wing lip.
+    {
+        for (int i = 0; i <= kSteps; ++i) {
+            const qreal t = qreal(i) / kSteps;
+            const qreal dx = -halfW + 2.0 * halfW * t;
+            const qreal x = cx + dx;
+            const qreal f = curveAt(dx);
+            const qreal ly = lipYAt(dx);
+            const qreal thick = 2.3 * f;
+            const qreal yInner = ly - dirY * thick;
+            if (i == 0) rimPath.moveTo(x, yInner);
+            else rimPath.lineTo(x, yInner);
+        }
+        for (int i = kSteps; i >= 0; --i) {
+            const qreal t = qreal(i) / kSteps;
+            const qreal dx = -halfW + 2.0 * halfW * t;
+            rimPath.lineTo(cx + dx, lipYAt(dx));
+        }
+        rimPath.closeSubpath();
+
+        QLinearGradient rimGrad(cx, edgeY, cx, edgeY + dirY * maxDip);
+        if (pal.dark) {
+            rimGrad.setColorAt(0.0, QColor("#181b24"));
+            rimGrad.setColorAt(1.0, QColor("#272b38"));
+        } else {
+            rimGrad.setColorAt(0.0, QColor("#c4b08e"));
+            rimGrad.setColorAt(1.0, QColor("#e8dcc5"));
+        }
+        p.setPen(Qt::NoPen);
+        p.setBrush(rimGrad);
+        p.drawPath(rimPath);
+
+        // Delicate sunlit paper-lip highlight tracing the smooth gull-wing arch.
+        QColor hiLip = pal.dark ? QColor(195, 208, 234, 34) : QColor(255, 252, 244, 118);
+        p.setPen(QPen(hiLip, 0.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(lipCurve);
+    }
+
+    p.end();
+    return img;
 }
 
 QSGGeometryNode *createPersistentCurlNode(QSGTexture *fallback) {
@@ -377,6 +563,30 @@ public:
         softwareFrameTex = nullptr;
         delete dummyTex;
         dummyTex = nullptr;
+        delete topCapTex;
+        topCapTex = nullptr;
+        delete botCapTex;
+        botCapTex = nullptr;
+        capCacheKey = 0;
+    }
+
+    void ensureCapTextures(QQuickWindow *win, const MushafRenderer::Palette &pal, qreal dpr) {
+        const quint64 key = (quint64(pal.paper.rgb()) << 16)
+                          ^ (quint64(pal.dark ? 1 : 0) << 12)
+                          ^ quint64(qRound(dpr * 100.0));
+        if (key == capCacheKey && !topCapImg.isNull() && !botCapImg.isNull() && (!win || (topCapTex && botCapTex)))
+            return;
+        topCapImg = renderSpineCapSprite(true, pal, dpr);
+        botCapImg = renderSpineCapSprite(false, pal, dpr);
+        if (win) {
+            delete topCapTex;
+            delete botCapTex;
+            topCapTex = win->createTextureFromImage(topCapImg);
+            botCapTex = win->createTextureFromImage(botCapImg);
+            if (topCapTex) topCapTex->setFiltering(QSGTexture::Linear);
+            if (botCapTex) botCapTex->setFiltering(QSGTexture::Linear);
+        }
+        capCacheKey = key;
     }
 
     QSGTexture *ensureDummyTexture(QQuickWindow *win) {
@@ -412,7 +622,15 @@ public:
         spineNode = createPersistentColoredNode(QSGGeometry::StaticPattern);
         appendChildNode(spineNode);
 
-        // One single 2-triangle GPU fragment-shader quad per curl pass (up to 6 simultaneous 2-pass wind sheets!).
+        topCapNode = createPersistentTexturedNode(true);
+        if (fallback) static_cast<QSGTextureMaterial *>(topCapNode->material())->setTexture(fallback);
+        appendChildNode(topCapNode);
+
+        botCapNode = createPersistentTexturedNode(true);
+        if (fallback) static_cast<QSGTextureMaterial *>(botCapNode->material())->setTexture(fallback);
+        appendChildNode(botCapNode);
+
+        // One single 2-triangle GPU fragment-shader quad per curl pass (up to 4 simultaneous 2-pass wind sheets!).
         for (int i = 0; i < kMaxCurlNodes; ++i) {
             curlNodes[i] = createPersistentCurlNode(fallback);
             appendChildNode(curlNodes[i]);
@@ -429,7 +647,7 @@ public:
             removeChildNode(c);
             delete c;
         }
-        frameNode = spineNode = baseLeftNode = baseRightNode = nullptr;
+        frameNode = spineNode = baseLeftNode = baseRightNode = topCapNode = botCapNode = nullptr;
         for (int i = 0; i < kMaxCurlNodes; ++i)
             curlNodes[i] = nullptr;
         swOutputNode = new QSGSimpleTextureNode();
@@ -523,6 +741,11 @@ public:
     QVector<PooledPageTexture *> freePool;
     QSGTexture *softwareFrameTex = nullptr;
     QSGTexture *dummyTex = nullptr;
+    QSGTexture *topCapTex = nullptr;
+    QSGTexture *botCapTex = nullptr;
+    QImage topCapImg;
+    QImage botCapImg;
+    quint64 capCacheKey = 0;
     quint64 frameCounter = 0;
 
     bool gpuTreeBuilt = false;
@@ -532,6 +755,8 @@ public:
     QSGGeometryNode *baseLeftNode = nullptr;
     QSGGeometryNode *baseRightNode = nullptr;
     QSGGeometryNode *spineNode = nullptr;
+    QSGGeometryNode *topCapNode = nullptr;
+    QSGGeometryNode *botCapNode = nullptr;
     QSGGeometryNode *curlNodes[kMaxCurlNodes] = {};
     QSGSimpleTextureNode *swOutputNode = nullptr;
 
@@ -2284,36 +2509,26 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         else
             updateColoredNode(root->frameNode, fv);
 
-        // -------------------- 3D SCULPTED OPEN-BOOK SPINE GUTTER & GULL-WING HEADCAPS --------------------
-        // Replaces the flat 1D vertical stripe with:
-        // 1. Dynamic stack-height asymmetry (updates smoothly with m_visualPage from Page 1 -> 604)
-        // 2. Vertically modulated, organically breathing micro-crevice (deeper at head/tail, softer mid-page)
-        // 3. True 3D curved gull-wing top & bottom page dip exposing the recessed hardcover spine hollow,
-        //    layered curved page-edge rim, and woven silk headband (shirazah)!
+        // -------------------- 3D DYNAMIC SPINE CREVICE & ANTI-ALIASED GULL-WING HEADCAPS --------------------
         auto &sv = root->spineVerts;
         sv.clear();
         if (!single) {
             const qreal sx = m.innerRect.left() + m.leafW;
             const qreal topY = m.innerRect.top();
-            const qreal botY = m.innerRect.bottom();
             const qreal pageProg = m_backend ? qBound(0.0, (m_visualPage - 1.0) / 603.0, 1.0) : 0.0;
             // Asymmetry [-1..+1]: -1 near Page 1 (thick left stack), +1 near Page 604 (thick right stack).
             const qreal asym = (pageProg - 0.5) * 2.0;
-            const qreal leftWeight = 1.0 - 0.55 * asym;   // [0.45..1.55] thicker on left near Page 1
-            const qreal rightWeight = 1.0 + 0.55 * asym;  // [0.45..1.55] thicker on right near Page 604
+            const qreal leftWeight = 1.0 - 0.55 * asym;
+            const qreal rightWeight = 1.0 + 0.55 * asym;
 
             // Warm sepia-umber tint in light modes (never dull gray), deep obsidian in Night.
             const int gR = pal.dark ? 2 : 66;
             const int gG = pal.dark ? 3 : 42;
             const int gB = pal.dark ? 7 : 18;
-            const int rimR = pal.dark ? 190 : 255;
-            const int rimG = pal.dark ? 202 : 250;
-            const int rimB = pal.dark ? 228 : 238;
 
-            // 1. Dynamic stack-height cast shadow + organic 2D binding crevice (24 vertical slices).
+            // Dynamic stack-height cast shadow + organic 2D binding crevice (24 vertical slices).
             const qreal leftSpan = qBound(18.0, 34.0 * leftWeight, 58.0);
             const qreal rightSpan = qBound(14.0, 28.0 * rightWeight, 50.0);
-            // Extra shadow cast into the thinner side when the opposite stack arches taller.
             const qreal leftExtraA = (pal.dark ? 0.16 : 0.075) * qMax(0.0, asym);
             const qreal rightExtraA = (pal.dark ? 0.16 : 0.082) * qMax(0.0, -asym);
             const qreal baseCreviceA = pal.dark ? 0.34 : 0.145;
@@ -2336,7 +2551,6 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
                 const qreal eb0 = endBoostAt(v0);
                 const qreal eb1 = endBoostAt(v1);
 
-                // Soft feathered micro-crevice (3.6px each side, zero harsh ruler-straight edge).
                 const float cA0 = float(qMin(0.68, baseCreviceA * eb0));
                 const float cA1 = float(qMin(0.68, baseCreviceA * eb1));
                 const qreal cw = 3.8;
@@ -2351,7 +2565,6 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
                                   gR, gG, gB, cA0, gR, gG, gB, 0.0f,
                                   gR, gG, gB, cA1, gR, gG, gB, 0.0f);
 
-                // Dynamic asymmetric stack-height shadow (gently shifts as you flip Page 1 -> 604).
                 if (leftExtraA > 0.004) {
                     const float a0 = float(leftExtraA * (0.82 + 0.18 * eb0));
                     const float a1 = float(leftExtraA * (0.82 + 0.18 * eb1));
@@ -2371,134 +2584,23 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
                                       gR, gG, gB, a1, gR, gG, gB, 0.0f);
                 }
             }
-
-            // 2. True 3D Curved Gull-Wing Top & Bottom Silhouette (Headcap & Tailcap V-Saddle)
-            //    with exposed hardcover spine hollow, curved layered page-edge rim, and woven silk headband!
-            auto appendGullWingEndcap = [&](bool isTop) {
-                const qreal dirY = isTop ? 1.0 : -1.0;
-                const qreal edgeY = isTop ? topY : botY;
-
-                const qreal halfWLeft = qBound(64.0, 86.0 * (0.88 + 0.16 * leftWeight), 108.0);
-                const qreal halfWRight = qBound(64.0, 86.0 * (0.88 + 0.16 * rightWeight), 108.0);
-                const qreal maxDip = isTop ? 10.5 : 9.2;
-
-                auto dipAt = [&](qreal x) -> qreal {
-                    const qreal dx = x - sx;
-                    const qreal span = (dx < 0.0) ? halfWLeft : halfWRight;
-                    const qreal u = qBound(0.0, std::abs(dx) / span, 1.0);
-                    // Smooth cubic-parabolic gull-wing arch into the central binding V-notch.
-                    const qreal c = 1.0 - u;
-                    return maxDip * c * c * (0.35 + 0.65 * c);
-                };
-
-                const QColor hollowDeep = pal.dark ? QColor("#050609") : QColor("#1e150e");
-                const QColor hollowMid = pal.dark ? QColor("#12151e") : QColor("#36271a");
-                const QColor edgeBandInner = pal.dark ? QColor("#222633") : QColor("#e3d6be");
-                const QColor edgeBandOuter = pal.dark ? QColor("#12151d") : QColor("#b9a585");
-
-                constexpr int kHalfSegs = 14;
-                for (int side = -1; side <= 1; side += 2) {
-                    const qreal span = (side < 0) ? halfWLeft : halfWRight;
-                    for (int i = 0; i < kHalfSegs; ++i) {
-                        const qreal u0 = qreal(i) / kHalfSegs;
-                        const qreal u1 = qreal(i + 1) / kHalfSegs;
-                        const qreal xa = sx + side * span * u0;
-                        const qreal xb = sx + side * span * u1;
-                        const qreal x0 = qMin(xa, xb);
-                        const qreal x1 = qMax(xa, xb);
-                        const qreal d0 = dipAt(x0);
-                        const qreal d1 = dipAt(x1);
-                        const qreal f0 = d0 / maxDip;
-                        const qreal f1 = d1 / maxDip;
-
-                        const qreal pageLip0 = edgeY + dirY * d0;
-                        const qreal pageLip1 = edgeY + dirY * d1;
-                        // Thin curved crescent of exposed stacked paper edges descending into the hollow.
-                        const qreal thickness0 = (1.1 + 2.4 * f0) * (d0 > 0.15 ? 1.0 : 0.0);
-                        const qreal thickness1 = (1.1 + 2.4 * f1) * (d1 > 0.15 ? 1.0 : 0.0);
-                        const qreal hollowY0 = edgeY + dirY * qMax(0.0, d0 - thickness0);
-                        const qreal hollowY1 = edgeY + dirY * qMax(0.0, d1 - thickness1);
-
-                        // A. Recessed hardcover spine hollow behind the curving pages (tapers cleanly into cover rim).
-                        const qreal covY0 = edgeY - dirY * (2.8 * f0);
-                        const qreal covY1 = edgeY - dirY * (2.8 * f1);
-                        appendColoredQuad(sv,
-                                          QPointF(x0, covY0), QPointF(x1, covY1),
-                                          QPointF(x0, hollowY0), QPointF(x1, hollowY1),
-                                          hollowMid.red(), hollowMid.green(), hollowMid.blue(), 1.0f,
-                                          hollowMid.red(), hollowMid.green(), hollowMid.blue(), 1.0f,
-                                          hollowDeep.red(), hollowDeep.green(), hollowDeep.blue(), 1.0f,
-                                          hollowDeep.red(), hollowDeep.green(), hollowDeep.blue(), 1.0f);
-
-                        // B. Curved layered cream page-edge thickness crescent right beneath the top lip.
-                        appendColoredQuad(sv,
-                                          QPointF(x0, hollowY0), QPointF(x1, hollowY1),
-                                          QPointF(x0, pageLip0), QPointF(x1, pageLip1),
-                                          edgeBandOuter.red(), edgeBandOuter.green(), edgeBandOuter.blue(), 1.0f,
-                                          edgeBandOuter.red(), edgeBandOuter.green(), edgeBandOuter.blue(), 1.0f,
-                                          edgeBandInner.red(), edgeBandInner.green(), edgeBandInner.blue(), 1.0f,
-                                          edgeBandInner.red(), edgeBandInner.green(), edgeBandInner.blue(), 1.0f);
-
-                        // C. Crisp sunlit 1.2px bevel catching light along the curved paper edge lip.
-                        const float lipHi0 = float((pal.dark ? 0.14 : 0.42) * f0);
-                        const float lipHi1 = float((pal.dark ? 0.14 : 0.42) * f1);
-                        appendColoredQuad(sv,
-                                          QPointF(x0, pageLip0), QPointF(x1, pageLip1),
-                                          QPointF(x0, pageLip0 + dirY * 1.4), QPointF(x1, pageLip1 + dirY * 1.4),
-                                          rimR, rimG, rimB, lipHi0, rimR, rimG, rimB, lipHi1,
-                                          rimR, rimG, rimB, 0.0f, rimR, rimG, rimB, 0.0f);
-
-                        // D. Soft ambient shadow bleeding inward from the curved V-notch onto the gutter.
-                        const float notchSh0 = float((pal.dark ? 0.34 : 0.16) * f0 * f0);
-                        const float notchSh1 = float((pal.dark ? 0.34 : 0.16) * f1 * f1);
-                        const qreal bleedDepth = 15.0;
-                        appendColoredQuad(sv,
-                                          QPointF(x0, pageLip0), QPointF(x1, pageLip1),
-                                          QPointF(x0, pageLip0 + dirY * bleedDepth), QPointF(x1, pageLip1 + dirY * bleedDepth),
-                                          gR, gG, gB, notchSh0, gR, gG, gB, notchSh1,
-                                          gR, gG, gB, 0.0f, gR, gG, gB, 0.0f);
-                    }
-                }
-
-                // E. Authentic miniature woven silk headband (shirazah) tucked neatly inside the spine hollow!
-                //    Alternating antique-gold & deep burgundy stitched bands shaded cylindrically in 3D.
-                const qreal bandHalfW = 13.5;
-                const qreal bandH = isTop ? 3.8 : 3.4;
-                const qreal bandBaseY = isTop ? (edgeY + 1.4) : (edgeY - 1.4 - bandH);
-                const QColor silkA = pal.dark ? QColor("#6e5c3a") : QColor("#b88d42"); // antique gold thread
-                const QColor silkB = pal.dark ? QColor("#302633") : QColor("#6b2722"); // deep burgundy silk
-                constexpr int kStitches = 11;
-                const qreal stitchW = (bandHalfW * 2.0) / kStitches;
-                for (int k = 0; k < kStitches; ++k) {
-                    const qreal sx0 = sx - bandHalfW + k * stitchW;
-                    const qreal sx1 = sx0 + stitchW;
-                    const qreal midNorm = std::abs(((k + 0.5) / kStitches) * 2.0 - 1.0);
-                    // Cylindrical lighting across the curved silk headband (brighter in center, tucked at edges).
-                    const qreal cylShade = 0.52 + 0.48 * std::sqrt(qMax(0.0, 1.0 - midNorm * midNorm * 0.88));
-                    const QColor &baseC = (k % 2 == 0) ? silkA : silkB;
-                    const int sr = qBound(0, int(baseC.red() * cylShade), 255);
-                    const int sg = qBound(0, int(baseC.green() * cylShade), 255);
-                    const int sb = qBound(0, int(baseC.blue() * cylShade), 255);
-                    const int dr = qBound(0, int(sr * 0.55), 255);
-                    const int dg = qBound(0, int(sg * 0.55), 255);
-                    const int db = qBound(0, int(sb * 0.55), 255);
-                    // Slight vertical arch following the spine saddle.
-                    const qreal archOff = (1.0 - midNorm * midNorm) * 1.1 * dirY;
-                    appendColoredQuad(sv,
-                                      QPointF(sx0, bandBaseY + archOff), QPointF(sx1, bandBaseY + archOff),
-                                      QPointF(sx0, bandBaseY + bandH + archOff), QPointF(sx1, bandBaseY + bandH + archOff),
-                                      isTop ? dr : sr, isTop ? dg : sg, isTop ? db : sb, 0.96f,
-                                      isTop ? dr : sr, isTop ? dg : sg, isTop ? db : sb, 0.96f,
-                                      isTop ? sr : dr, isTop ? sg : dg, isTop ? sb : db, 0.96f,
-                                      isTop ? sr : dr, isTop ? sg : dg, isTop ? sb : db, 0.96f);
-                }
-            };
-
-            appendGullWingEndcap(true);
-            appendGullWingEndcap(false);
         }
-        if (!softwareMode)
+        if (!softwareMode) {
             updateColoredNode(root->spineNode, sv);
+            if (!single) {
+                root->ensureCapTextures(win, pal, dpr);
+                const qreal sx = m.innerRect.left() + m.leafW;
+                const QRectF topRect(sx - kCapLogicalW * 0.5, m.innerRect.top() - kCapCoverPad, kCapLogicalW, kCapLogicalH);
+                const QRectF botRect(sx - kCapLogicalW * 0.5, m.innerRect.bottom() + kCapCoverPad - kCapLogicalH, kCapLogicalW, kCapLogicalH);
+                buildFlatRectVerts(root->flatVerts, topRect);
+                updateTexturedNode(root->topCapNode, root->flatVerts, root->topCapTex, fallbackTex);
+                buildFlatRectVerts(root->flatVerts, botRect);
+                updateTexturedNode(root->botCapNode, root->flatVerts, root->botCapTex, fallbackTex);
+            } else {
+                updateTexturedNode(root->topCapNode, {}, nullptr, fallbackTex);
+                updateTexturedNode(root->botCapNode, {}, nullptr, fallbackTex);
+            }
+        }
 
         m_frameDirty = false;
     }
@@ -2555,8 +2657,15 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         }
     }
 
-    if (softwareMode && !single)
+    if (softwareMode && !single) {
         rasterizeColoredTriangles(swFrame, dpr, root->spineVerts);
+        root->ensureCapTextures(nullptr, pal, dpr);
+        const qreal sx = m.innerRect.left() + m.leafW;
+        QPainter cp(&swFrame);
+        cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        cp.drawImage(QRectF(sx - kCapLogicalW * 0.5, m.innerRect.top() - kCapCoverPad, kCapLogicalW, kCapLogicalH), root->topCapImg);
+        cp.drawImage(QRectF(sx - kCapLogicalW * 0.5, m.innerRect.bottom() + kCapCoverPad - kCapLogicalH, kCapLogicalW, kCapLogicalH), root->botCapImg);
+    }
 
     // -------------------- 3. PER-PIXEL GPU FRAGMENT-SHADER CURL QUADS --------------------
     // Precompute uniforms + texture refs for all active curls.
@@ -2644,7 +2753,9 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         pc.u.uFold[2] = float(N.x());
         pc.u.uFold[3] = float(N.y());
         pc.u.uParams[0] = float(bell);
-        pc.u.uParams[1] = float(c.dir);
+        // Encode two-page (+1/-1) vs single-page (+2/-2) in dir so pagecurl.frag matches the
+        // 3D gull-wing spine dip seamlessly on two-page spreads (and stays flat in single-page mode).
+        pc.u.uParams[1] = float(c.single ? (c.dir * 2) : c.dir);
         pc.u.uParams[2] = pal.dark ? 1.0f : 0.0f;
         pc.u.uParams[3] = 1.0f;
         pc.u.uShadowCol[0] = float(shR) / 255.0f;
