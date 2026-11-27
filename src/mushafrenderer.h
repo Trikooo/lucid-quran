@@ -34,6 +34,7 @@ public:
         qreal padX = 0.0;
         qreal rightX = 0.0;
         QString spineSide;
+        int pageNum = 0;
         bool valid = false;
     };
 
