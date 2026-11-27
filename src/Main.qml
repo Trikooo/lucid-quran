@@ -30,7 +30,6 @@ ApplicationWindow {
 
     readonly property bool overlayOpen: commandPalette.open || surahDrawer.open
                                         || bookmarksSheet.open || shortcutsModal.open
-                                        || tajweedLegend.open
     readonly property bool flipping: mushafBook.flipping
     property string toastText: ""
     property bool statusVisible: false
@@ -68,9 +67,10 @@ ApplicationWindow {
     }
 
     function openTajweedLegend() {
-        closeAllOverlays()
         clearPendingMotion()
-        tajweedLegend.show()
+        if (overlayOpen)
+            closeAllOverlays()
+        tajweedLegend.toggle()
     }
 
     function previewFlip(t) {
@@ -123,6 +123,8 @@ ApplicationWindow {
         clearPendingMotion()
         if (overlayOpen)
             closeAllOverlays()
+        else if (tajweedLegend.open)
+            tajweedLegend.close()
         else if (statusVisible)
             statusVisible = false
         else if (backend.selectedKey)
@@ -165,7 +167,6 @@ ApplicationWindow {
              : surahDrawer.open    ? "surahs"
              : bookmarksSheet.open ? "bookmarks"
              : shortcutsModal.open ? "help"
-             : tajweedLegend.open  ? "tajweed"
              : "none"
     }
 
@@ -429,10 +430,6 @@ ApplicationWindow {
         TajweedLegend {
             id: tajweedLegend
             anchors.fill: parent
-            onToggleTajweedRequested: {
-                backend.toggleTajweed()
-                win.showToast(backend.tajweed ? qsTr("Tajweed colors on") : qsTr("Tajweed colors off"))
-            }
         }
 
         // Fatal data error modal.

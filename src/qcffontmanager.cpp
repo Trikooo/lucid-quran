@@ -65,42 +65,44 @@ struct RgbaColor {
 // WCAG AA+ legibility on desktop displays.
 QColor tunedTajweedColor(int themeMode, int cpalIdx) {
     const int m = qBound(0, themeMode, 2);
-    // [0] Cream, [1] Sepia, [2] Night
+    // [0] Cream (#f8f3e6), [1] Sepia (#ecdfc5), [2] Night (#13151b)
+    // Cream/Sepia use vivid, high-chroma Dar Al-Ma'rifah printed-Mushaf pigments so thin 2px
+    // calligraphic strokes pop unmistakably against jet-black ink without washing out.
     switch (cpalIdx) {
     case 1:
     case 2:
-    case 15: // Silent / unpronounced letter or Idgham without Ghunnah (warm muted gray)
+    case 15: // Silent / unpronounced letter or Idgham without Ghunnah (clear muted gray)
         return (m == 2) ? QColor(0x89, 0x8E, 0x99)
-             : (m == 1) ? QColor(0x6B, 0x63, 0x56)
-                        : QColor(0x79, 0x72, 0x66);
-    case 3:  // Madd Lazim — 6 counts (deep crimson-burgundy)
+             : (m == 1) ? QColor(0x80, 0x79, 0x6C)
+                        : QColor(0x8F, 0x89, 0x7D);
+    case 3:  // Madd Lazim — 6 counts (vivid deep crimson)
         return (m == 2) ? QColor(0xF2, 0x5C, 0x69)
-             : (m == 1) ? QColor(0x7C, 0x0A, 0x16)
-                        : QColor(0x8E, 0x0F, 0x1C);
-    case 9:  // Madd Wajib Muttasil / Ja'iz Munfasil — 4–5 counts (rich vermilion-red)
+             : (m == 1) ? QColor(0xA8, 0x0A, 0x1F)
+                        : QColor(0xB8, 0x0D, 0x24);
+    case 9:  // Madd Wajib Muttasil / Ja'iz Munfasil — 4–5 counts (vibrant scarlet red)
         return (m == 2) ? QColor(0xFF, 0x7A, 0x73)
-             : (m == 1) ? QColor(0xB3, 0x19, 0x24)
-                        : QColor(0xC6, 0x1F, 0x2A);
-    case 4:  // Madd Arid lil-Sukun — 2/4/6 counts (burnt saffron-orange)
+             : (m == 1) ? QColor(0xD6, 0x1C, 0x28)
+                        : QColor(0xE6, 0x22, 0x2E);
+    case 4:  // Madd Arid lil-Sukun — 2/4/6 counts (vivid saffron-tangerine orange)
         return (m == 2) ? QColor(0xFF, 0xA6, 0x4D)
-             : (m == 1) ? QColor(0xAE, 0x45, 0x04)
-                        : QColor(0xC2, 0x51, 0x06);
-    case 5:  // Madd Tabi'i / Silah Sughra — 2 counts (antique amber-gold)
+             : (m == 1) ? QColor(0xD4, 0x55, 0x00)
+                        : QColor(0xE5, 0x60, 0x00);
+    case 5:  // Madd Tabi'i / Silah Sughra — 2 counts (rich bright golden-amber)
         return (m == 2) ? QColor(0xEB, 0xC0, 0x54)
-             : (m == 1) ? QColor(0x8A, 0x5B, 0x00)
-                        : QColor(0x9D, 0x6A, 0x00);
-    case 6:  // Ghunnah / Ikhfa' / Idgham with Ghunnah / Iqlab (emerald-forest green)
+             : (m == 1) ? QColor(0xB2, 0x79, 0x00)
+                        : QColor(0xC4, 0x88, 0x00);
+    case 6:  // Ghunnah / Ikhfa' / Idgham with Ghunnah / Iqlab (vivid emerald green)
         return (m == 2) ? QColor(0x4C, 0xD4, 0x7E)
-             : (m == 1) ? QColor(0x0D, 0x6B, 0x34)
-                        : QColor(0x10, 0x7A, 0x3D);
-    case 7:  // Tafkheem — heavy/emphatic letters (royal cobalt-navy blue)
+             : (m == 1) ? QColor(0x0E, 0x8A, 0x3C)
+                        : QColor(0x11, 0x99, 0x44);
+    case 7:  // Tafkheem — heavy/emphatic letters (bright royal cobalt blue)
         return (m == 2) ? QColor(0x6F, 0xA0, 0xFF)
-             : (m == 1) ? QColor(0x1B, 0x34, 0x87)
-                        : QColor(0x20, 0x3D, 0x9A);
-    case 8:  // Qalqalah — echoing bounce on ق ط ب ج د (deep cerulean sky blue)
+             : (m == 1) ? QColor(0x1F, 0x46, 0xBF)
+                        : QColor(0x24, 0x50, 0xD4);
+    case 8:  // Qalqalah — echoing bounce on ق ط ب ج د (vivid cerulean sky blue)
         return (m == 2) ? QColor(0x4E, 0xD8, 0xFF)
-             : (m == 1) ? QColor(0x00, 0x65, 0xA3)
-                        : QColor(0x00, 0x73, 0xB6);
+             : (m == 1) ? QColor(0x00, 0x84, 0xC7)
+                        : QColor(0x00, 0x94, 0xDC);
     case 14: // Stray KFGQPC stop-rule hairline box overlay (always hidden)
         return QColor(0, 0, 0, 0);
     default:

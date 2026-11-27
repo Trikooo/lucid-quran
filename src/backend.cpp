@@ -405,33 +405,26 @@ QVariantList Backend::tajweedLegend(int paperMode) const {
     // Map Theme::PaperMode (0=Cream, 1=Night, 2=Sepia) -> QcfFontManager themeMode (0=Cream, 1=Sepia, 2=Night).
     const int themeMode = (paperMode == 1) ? 2 : (paperMode == 2 ? 1 : 0);
 
+    // Classic Dar Al-Ma'rifah printed-Mushaf 2-row legend order (4 columns x 2 rows, RTL):
+    // Row 0: [مدّ ٦ حركات لزوماً]  [مدّ ٢ أو ٤ أو ٦ جوازاً]  [إخفاء، ومواقع الغنّة (حركتان)]  [تفخيم]
+    // Row 1: [مدّ واجب ٤ أو ٥ حركات] [مدّ حركتان]            [إدغام، وما لا يُلفَظ]            [قلقلة]
     struct RuleDef {
         int cpalIdx;
-        const char *group;
+        int row;
+        int col;
         const char *arabic;
-        const char *title;
-        const char *counts;
-        const char *detail;
-        const char *example;
+        const char *english;
     };
 
     static const RuleDef kRules[] = {
-        { 3, "madd", "مَدّ لازِم",           "Madd Lazim",            "6 counts",
-          "Necessary elongation before a sukun or shaddah.", "ٱلضَّآلِّينَ" },
-        { 9, "madd", "مَدّ وَاجِب / جَائِز",  "Madd Wajib / Ja'iz",    "4–5 counts",
-          "Connected (muttasil) or separated (munfasil) elongation before hamzah.", "أَوْلِيَآءَ" },
-        { 4, "madd", "مَدّ عَارِض لِلسُّكُون", "Madd Arid lil-Sukun",  "2 · 4 · 6",
-          "Elongation permitted when stopping on the final letter of a word.", "ٱلْعَـٰلَمِينَ" },
-        { 5, "madd", "مَدّ طَبِيعِي",        "Madd Tabi'i",           "2 counts",
-          "Natural elongation on small alif, waw, or ya (and silah sughra).", "دَاوُۥدَ" },
-        { 6, "cons", "غُنَّة / إِخْفَاء / إِدْغَام", "Ghunnah · Ikhfa' · Idgham", "2 counts",
-          "Nasalization on نّ / مّ, hiding (ikhfa'), merging with ghunnah, or iqlab.", "وَمِمَّا" },
-        { 7, "cons", "تَفْخِيم",             "Tafkheem (Heavy)",      "خُصَّ ضَغْطٍ قِظْ",
-          "Full-mouth emphasis on heavy letters, heavy ra', and the lam of Allah.", "ٱلصِّرَٰطَ" },
-        { 8, "cons", "قَلْقَلَة",            "Qalqalah (Bounce)",     "ق ط ب ج د",
-          "Echoing rebound when one of the five qalqalah letters carries sukun.", "أَقْرَبَهُم" },
-        { 1, "cons", "حَرْف لا يُنْطَق",      "Silent / Merged",       "Silent",
-          "Unpronounced alif/lam, hamzat al-wasl in connection, or idgham without ghunnah.", "ٱلرَّسُولِ" },
+        { 3, 0, 0, "مدّ ٦ حركات لزوماً",             "Madd 6" },
+        { 4, 0, 1, "مدّ ٢ أو ٤ أو ٦ جوازاً",         "Madd 2·4·6" },
+        { 6, 0, 2, "إخفاء، ومواقع الغنّة (حركتان)",   "Ghunnah · Ikhfa'" },
+        { 7, 0, 3, "تفخيم",                          "Tafkheem" },
+        { 9, 1, 0, "مدّ واجب ٤ أو ٥ حركات",          "Madd 4–5" },
+        { 5, 1, 1, "مدّ حركتان",                     "Madd 2" },
+        { 1, 1, 2, "إدغام، وما لا يُلفَظ",            "Silent · Idgham" },
+        { 8, 1, 3, "قلقلة",                          "Qalqalah" },
     };
 
     QVariantList list;
@@ -439,12 +432,10 @@ QVariantList Backend::tajweedLegend(int paperMode) const {
     for (const auto &r : kRules) {
         QVariantMap m;
         m.insert("color", QcfFontManager::tajweedColor(themeMode, r.cpalIdx).name());
-        m.insert("group", QString::fromUtf8(r.group));
+        m.insert("row", r.row);
+        m.insert("col", r.col);
         m.insert("arabic", QString::fromUtf8(r.arabic));
-        m.insert("title", QString::fromUtf8(r.title));
-        m.insert("counts", QString::fromUtf8(r.counts));
-        m.insert("detail", QString::fromUtf8(r.detail));
-        m.insert("example", QString::fromUtf8(r.example));
+        m.insert("english", QString::fromUtf8(r.english));
         list.append(m);
     }
     return list;
