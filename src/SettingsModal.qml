@@ -17,7 +17,7 @@ Item {
     property bool quickHudVisible: false
     property bool perfHudVisible: false
     property bool isFullscreen: false
-    property int activeTab: 0 // 0=Appearance, 1=Reading, 2=Shortcuts, 3=System
+    property int activeTab: 0 // 0=Appearance, 1=Reading, 2=Offline, 3=Shortcuts, 4=System
 
     signal closed()
     signal toggleQuickHudRequested()
@@ -28,7 +28,7 @@ Item {
     Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
     function show(tabIndex) {
-        const idx = (typeof tabIndex === "number" && tabIndex >= 0 && tabIndex <= 3) ? tabIndex : 0
+        const idx = (typeof tabIndex === "number" && tabIndex >= 0 && tabIndex <= 4) ? tabIndex : 0
         activeTab = idx
         keyRouter.cancelCapture()
         open = true
@@ -45,6 +45,7 @@ Item {
     readonly property var navItems: [
         qsTr("Appearance"),
         qsTr("Reading"),
+        qsTr("Offline"),
         qsTr("Shortcuts"),
         qsTr("System")
     ]
@@ -330,9 +331,38 @@ Item {
 
                     Item { Layout.fillWidth: true }
 
+                    // Clear all offline data button (only in Offline pane when cache > 0)
+                    Rectangle {
+                        visible: root.activeTab === 2 && (tafsir.cacheBytes + audio.cacheBytes) > 0 && !tafsir.bulkDownloading && !audio.bulkDownloading
+                        Layout.preferredWidth: clrAllLbl.implicitWidth + 16
+                        Layout.preferredHeight: 28
+                        radius: 7
+                        color: clrAllH.hovered ? theme.surfaceRaised : "transparent"
+                        border.color: theme.surfaceBorder
+                        border.width: 1
+                        HoverHandler { id: clrAllH }
+
+                        Text {
+                            id: clrAllLbl
+                            anchors.centerIn: parent
+                            text: qsTr("Clear all")
+                            color: theme.uiText
+                            font.pixelSize: 11
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                tafsir.clearCache()
+                                audio.clearCache()
+                            }
+                        }
+                    }
+
                     // Reset all shortcuts button (only in Shortcuts pane when customized)
                     Rectangle {
-                        visible: root.activeTab === 2 && keyRouter.hasCustomShortcuts
+                        visible: root.activeTab === 3 && keyRouter.hasCustomShortcuts
                         Layout.preferredWidth: rstAllLbl.implicitWidth + 16
                         Layout.preferredHeight: 28
                         radius: 7
@@ -757,10 +787,432 @@ Item {
                 }
 
                 // ============================================================
-                // PANE 2: SHORTCUTS (Live click-to-rebind table)
+                // PANE 2: OFFLINE (Recitation + Tafasir downloads with sizes, progress, speed & ETA)
                 // ============================================================
                 ColumnLayout {
                     visible: root.activeTab === 2
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 12
+
+                    // Card 1: Full-Quran Al-Minshawi Recitation Offline Download
+                    GroupCard {
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.margins: 14
+                            Layout.topMargin: 10
+                            Layout.bottomMargin: 10
+                            spacing: 8
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+
+                                    RowLayout {
+                                        spacing: 8
+                                        Text {
+                                            text: qsTr("Al-Minshawi · Murattal")
+                                            color: theme.uiText
+                                            font.pixelSize: 13
+                                            font.bold: true
+                                            Layout.alignment: Qt.AlignVCenter
+                                        }
+                                        Rectangle {
+                                            visible: audio.offlineComplete
+                                            Layout.preferredWidth: offBadgeTxt.implicitWidth + 10
+                                            Layout.preferredHeight: 18
+                                            radius: 9
+                                            color: theme.accent
+                                            Text {
+                                                id: offBadgeTxt
+                                                anchors.centerIn: parent
+                                                text: qsTr("Offline")
+                                                color: theme.accentForeground
+                                                font.pixelSize: 10
+                                                font.bold: true
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: audio.bulkDownloading
+                                              ? qsTr("Downloading full Quran · 6,236 ayahs")
+                                              : (audio.offlineComplete
+                                                 ? qsTr("All 6,236 ayahs stored locally · %1").arg(audio.cacheSummary)
+                                                 : (audio.cachedAyahCount > 0
+                                                    ? qsTr("%1 / 6,236 ayahs cached (%2) · %3 remaining").arg(audio.cachedAyahCount).arg(audio.cacheSummary).arg(audio.estimatedOfflineSize)
+                                                    : qsTr("Full Quran (6,236 ayahs) · %1").arg(audio.estimatedOfflineSize)))
+                                        color: theme.uiMuted
+                                        font.pixelSize: 11
+                                        horizontalAlignment: Text.AlignLeft
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                // Delete cached audio button
+                                Rectangle {
+                                    visible: audio.cacheBytes > 0 && !audio.bulkDownloading
+                                    Layout.preferredWidth: 28
+                                    Layout.preferredHeight: 28
+                                    radius: 7
+                                    color: delAudH.hovered ? theme.surfaceRaised : "transparent"
+                                    border.color: delAudH.hovered ? theme.surfaceBorder : "transparent"
+                                    border.width: 1
+                                    HoverHandler { id: delAudH }
+                                    UiIcon { anchors.centerIn: parent; name: "close"; size: 12; color: delAudH.hovered ? theme.uiText : theme.uiMuted }
+                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: audio.clearCache() }
+                                }
+
+                                // Primary Download / Resume / Cancel button
+                                Rectangle {
+                                    visible: !audio.offlineComplete || audio.bulkDownloading
+                                    Layout.preferredWidth: audActLbl.implicitWidth + 20
+                                    Layout.preferredHeight: 28
+                                    radius: 7
+                                    color: audio.bulkDownloading
+                                           ? (audActH.hovered ? theme.surfaceRaised : "transparent")
+                                           : theme.accent
+                                    border.color: audio.bulkDownloading ? theme.surfaceBorder : theme.accent
+                                    border.width: 1
+                                    HoverHandler { id: audActH }
+
+                                    Text {
+                                        id: audActLbl
+                                        anchors.centerIn: parent
+                                        text: audio.bulkDownloading
+                                              ? qsTr("Cancel")
+                                              : (audio.cachedAyahCount > 0 ? qsTr("Resume") : qsTr("Download"))
+                                        color: audio.bulkDownloading ? theme.uiText : theme.accentForeground
+                                        font.pixelSize: 11
+                                        font.bold: !audio.bulkDownloading
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (audio.bulkDownloading)
+                                                audio.cancelOfflineDownload()
+                                            else
+                                                audio.downloadAllOffline()
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Live Audio Download Progress + Speed + ETA bar
+                            ColumnLayout {
+                                visible: audio.bulkDownloading || audio.bulkError !== ""
+                                Layout.fillWidth: true
+                                spacing: 5
+
+                                Item {
+                                    LayoutMirroring.enabled: false
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 5
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 2.5
+                                        color: theme.surfaceBorder
+                                        opacity: 0.65
+                                    }
+
+                                    Rectangle {
+                                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                                        width: Math.max(0, Math.min(parent.width, parent.width * audio.bulkProgress))
+                                        radius: 2.5
+                                        color: theme.accent
+                                        Behavior on width { NumberAnimation { duration: 140 } }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: audio.bulkError !== ""
+                                              ? audio.bulkError
+                                              : (Math.round(audio.bulkProgress * 100) + "% · " + audio.bulkDone + " / " + audio.bulkTotal)
+                                        color: audio.bulkError !== "" ? "#c44536" : theme.uiMuted
+                                        font.family: audio.bulkError !== "" ? "" : "monospace"
+                                        font.pixelSize: 11
+                                        horizontalAlignment: Text.AlignLeft
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Text {
+                                        visible: audio.bulkDownloading
+                                        text: audio.bulkEtaLabel !== ""
+                                              ? (audio.bulkSpeedLabel + " · " + audio.bulkEtaLabel)
+                                              : audio.bulkSpeedLabel
+                                        color: theme.accent
+                                        font.family: "monospace"
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Card 2: Official Tafasir Offline Downloads (10 Editions)
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: 10
+                        color: theme.isDark ? Qt.rgba(1, 1, 1, 0.025) : Qt.rgba(0, 0, 0, 0.018)
+                        border.color: theme.surfaceBorder
+                        border.width: 1
+                        clip: true
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 4
+                                Layout.rightMargin: 4
+
+                                Text {
+                                    text: qsTr("Tafasir")
+                                    color: theme.uiText
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Text {
+                                    text: tafsir.cacheSummary
+                                    color: theme.uiMuted
+                                    font.family: "monospace"
+                                    font.pixelSize: 11
+                                }
+                            }
+
+                            ListView {
+                                id: tafOffList
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 4
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: tafsir.offlineEditions
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                delegate: Rectangle {
+                                    id: tRow
+                                    required property var modelData
+                                    readonly property bool downloadingThis: tafsir.bulkDownloading && tafsir.bulkSlug === modelData.slug
+                                    readonly property bool isOffline: modelData.isOffline && !downloadingThis
+                                    readonly property bool isPartial: modelData.isPartial && !downloadingThis
+
+                                    x: translator.isRtl ? 8 : 0
+                                    width: tafOffList.width - 8
+                                    height: downloadingThis ? 76 : 48
+                                    radius: 7
+                                    color: downloadingThis ? theme.surfaceRaised
+                                         : (tRowH.hovered ? theme.surfaceRaised : "transparent")
+                                    border.color: downloadingThis ? theme.accent : "transparent"
+                                    border.width: downloadingThis ? 1 : 0
+
+                                    HoverHandler { id: tRowH }
+
+                                    ColumnLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        anchors.topMargin: 6
+                                        anchors.bottomMargin: 6
+                                        spacing: 6
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 1
+
+                                                RowLayout {
+                                                    spacing: 6
+                                                    Text {
+                                                        text: tRow.modelData.fullName
+                                                        color: theme.uiText
+                                                        font.pixelSize: 12
+                                                        font.bold: true
+                                                        horizontalAlignment: Text.AlignLeft
+                                                        elide: Text.ElideRight
+                                                        Layout.maximumWidth: 260
+                                                    }
+                                                    Rectangle {
+                                                        visible: tRow.isOffline
+                                                        Layout.preferredWidth: tOffLbl.implicitWidth + 8
+                                                        Layout.preferredHeight: 16
+                                                        radius: 8
+                                                        color: theme.accent
+                                                        Text {
+                                                            id: tOffLbl
+                                                            anchors.centerIn: parent
+                                                            text: qsTr("Offline")
+                                                            color: theme.accentForeground
+                                                            font.pixelSize: 9
+                                                            font.bold: true
+                                                        }
+                                                    }
+                                                }
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: tRow.isOffline
+                                                          ? (tRow.modelData.cachedLabel + " · " + tRow.modelData.sourceLabel)
+                                                          : (tRow.isPartial
+                                                             ? (tRow.modelData.cachedSurahs + "/114 · " + tRow.modelData.cachedLabel + " (" + tRow.modelData.remainingLabel + " " + qsTr("left") + ")")
+                                                             : (tRow.modelData.estimatedLabel + " · " + tRow.modelData.sourceLabel))
+                                                    color: theme.uiMuted
+                                                    font.pixelSize: 10
+                                                    horizontalAlignment: Text.AlignLeft
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            // Per-edition delete cache button
+                                            Rectangle {
+                                                visible: tRow.modelData.cachedBytes > 0 && !tRow.downloadingThis
+                                                Layout.preferredWidth: 26
+                                                Layout.preferredHeight: 26
+                                                radius: 6
+                                                color: tDelH.hovered ? theme.surface : "transparent"
+                                                border.color: tDelH.hovered ? theme.surfaceBorder : "transparent"
+                                                border.width: 1
+                                                HoverHandler { id: tDelH }
+                                                UiIcon { anchors.centerIn: parent; name: "close"; size: 11; color: tDelH.hovered ? theme.uiText : theme.uiMuted }
+                                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: tafsir.deleteEditionCache(tRow.modelData.slug) }
+                                            }
+
+                                            // Download / Resume / Cancel button
+                                            Rectangle {
+                                                visible: !tRow.isOffline || tRow.downloadingThis
+                                                Layout.preferredWidth: tActTxt.implicitWidth + 16
+                                                Layout.preferredHeight: 26
+                                                radius: 6
+                                                color: tRow.downloadingThis
+                                                       ? (tActH.hovered ? theme.surface : "transparent")
+                                                       : (tActH.hovered ? theme.accent : theme.surface)
+                                                border.color: tRow.downloadingThis ? theme.surfaceBorder : theme.accent
+                                                border.width: 1
+                                                HoverHandler { id: tActH }
+
+                                                Text {
+                                                    id: tActTxt
+                                                    anchors.centerIn: parent
+                                                    text: tRow.downloadingThis
+                                                          ? qsTr("Cancel")
+                                                          : (tRow.isPartial ? qsTr("Resume") : qsTr("Download"))
+                                                    color: tRow.downloadingThis
+                                                           ? theme.uiText
+                                                           : (tActH.hovered ? theme.accentForeground : theme.accent)
+                                                    font.pixelSize: 11
+                                                    font.bold: !tRow.downloadingThis
+                                                }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        if (tRow.downloadingThis)
+                                                            tafsir.cancelOfflineDownload()
+                                                        else
+                                                            tafsir.downloadEditionOffline(tRow.modelData.slug)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Live progress bar + speed + ETA for active Tafsir download
+                                        ColumnLayout {
+                                            visible: tRow.downloadingThis
+                                            Layout.fillWidth: true
+                                            spacing: 3
+
+                                            Item {
+                                                LayoutMirroring.enabled: false
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 4
+
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    radius: 2
+                                                    color: theme.surfaceBorder
+                                                    opacity: 0.65
+                                                }
+
+                                                Rectangle {
+                                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                                                    width: Math.max(0, Math.min(parent.width, parent.width * tafsir.bulkProgress))
+                                                    radius: 2
+                                                    color: theme.accent
+                                                    Behavior on width { NumberAnimation { duration: 120 } }
+                                                }
+                                            }
+
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 8
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: Math.round(tafsir.bulkProgress * 100) + "% · " + tafsir.bulkDone + " / " + tafsir.bulkTotal
+                                                    color: theme.uiMuted
+                                                    font.family: "monospace"
+                                                    font.pixelSize: 10
+                                                    horizontalAlignment: Text.AlignLeft
+                                                }
+
+                                                Text {
+                                                    text: tafsir.bulkEtaLabel !== ""
+                                                          ? (tafsir.bulkSpeedLabel + " · " + tafsir.bulkEtaLabel)
+                                                          : tafsir.bulkSpeedLabel
+                                                    color: theme.accent
+                                                    font.family: "monospace"
+                                                    font.pixelSize: 10
+                                                    font.bold: true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: tafsir.bulkError !== "" && !tafsir.bulkDownloading
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 4
+                                text: tafsir.bulkError
+                                color: "#c44536"
+                                font.pixelSize: 11
+                                horizontalAlignment: Text.AlignLeft
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                }
+
+                // ============================================================
+                // PANE 3: SHORTCUTS (Live click-to-rebind table)
+                // ============================================================
+                ColumnLayout {
+                    visible: root.activeTab === 3
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     spacing: 10
@@ -885,10 +1337,10 @@ Item {
                 }
 
                 // ============================================================
-                // PANE 3: SYSTEM (Interface + Offline Storage — zero scroll!)
+                // PANE 4: SYSTEM (Interface — zero scroll!)
                 // ============================================================
                 ColumnLayout {
-                    visible: root.activeTab === 3
+                    visible: root.activeTab === 4
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     spacing: 12
@@ -920,60 +1372,6 @@ Item {
                             keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("togglePerfHud") : ["F3"]
                             checked: root.perfHudVisible
                             onToggled: root.togglePerfHudRequested()
-                        }
-                    }
-
-                    GroupCard {
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.margins: 14
-                            Layout.topMargin: 10
-                            Layout.bottomMargin: 10
-                            spacing: 12
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-
-                                Text { text: qsTr("Offline cache"); color: theme.uiText; font.pixelSize: 13; font.bold: true }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Tafsir: %1 · Audio: %2").arg(tafsir.cacheSummary).arg(audio.cacheSummary)
-                                    color: theme.uiMuted
-                                    font.pixelSize: 11
-                                    horizontalAlignment: Text.AlignLeft
-                                }
-                            }
-
-                            Rectangle {
-                                readonly property bool hasCache: (tafsir.cacheBytes + audio.cacheBytes) > 0
-                                Layout.preferredWidth: clrLbl.implicitWidth + 18
-                                Layout.preferredHeight: 28
-                                radius: 7
-                                opacity: hasCache ? 1.0 : 0.45
-                                color: clrH.hovered && hasCache ? theme.surfaceRaised : "transparent"
-                                border.color: theme.surfaceBorder
-                                border.width: 1
-                                HoverHandler { id: clrH }
-
-                                Text {
-                                    id: clrLbl
-                                    anchors.centerIn: parent
-                                    text: qsTr("Clear cache")
-                                    color: theme.uiText
-                                    font.pixelSize: 11
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    enabled: parent.hasCache
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        tafsir.clearCache()
-                                        audio.clearCache()
-                                    }
-                                }
-                            }
                         }
                     }
 

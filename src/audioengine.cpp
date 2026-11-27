@@ -16,10 +16,13 @@ namespace {
 
 constexpr int kAudioTimeoutMs = 20000;
 constexpr int kMaxBgDownloads = 2;
+constexpr int kMaxBulkAudio = 8;
+constexpr qint64 kEstimatedFullAudioBytes = 1630LL * 1024LL * 1024LL; // ~1.6 GB (Al-Minshawi Murattal 128kbps, 6236 ayahs)
 
 QNetworkRequest makeAudioRequest(const QUrl &url) {
     QNetworkRequest req(url);
     req.setTransferTimeout(kAudioTimeoutMs);
+    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
     req.setRawHeader("User-Agent", "QuranDesktopMushaf/1.0");
     return req;
 }
@@ -65,6 +68,8 @@ AudioEngine::AudioEngine(Backend *backend, const QString &cacheRootDir, QObject 
     });
     m_progressTimer.setInterval(50);
     connect(&m_progressTimer, &QTimer::timeout, this, &AudioEngine::syncPlaybackProgress);
+    m_dlSpeedTimer.setInterval(250);
+    connect(&m_dlSpeedTimer, &QTimer::timeout, this, &AudioEngine::updateBulkSpeedTick);
     connect(&m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &msg) {
         if (m_active && !m_loading) {
             m_error = msg.isEmpty() ? tr("Audio playback error") : msg;
@@ -78,6 +83,7 @@ AudioEngine::AudioEngine(Backend *backend, const QString &cacheRootDir, QObject 
 }
 
 AudioEngine::~AudioEngine() {
+    cancelOfflineDownload();
     abortPriorityReply();
     cancelSurahCaching();
     m_player.stop();
@@ -634,6 +640,7 @@ void AudioEngine::onMediaStatusChanged(QMediaPlayer::MediaStatus status) {
 }
 
 void AudioEngine::clearCache() {
+    cancelOfflineDownload();
     stop();
     if (m_cacheDir.isEmpty())
         return;
@@ -645,19 +652,198 @@ void AudioEngine::clearCache() {
 
 void AudioEngine::refreshCacheStats() {
     qint64 total = 0;
+    int ayahs = 0;
     if (!m_cacheDir.isEmpty() && QDir(m_cacheDir).exists()) {
         QDirIterator it(m_cacheDir, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             it.next();
-            total += it.fileInfo().size();
+            const QFileInfo fi = it.fileInfo();
+            total += fi.size();
+            if (fi.fileName().endsWith(QLatin1String(".mp3")) && fi.size() > 1024)
+                ayahs++;
         }
     }
-    if (total != m_cacheBytes) {
+    if (total != m_cacheBytes || ayahs != m_cachedAyahCount) {
         m_cacheBytes = total;
+        m_cachedAyahCount = qMin(6236, ayahs);
         emit cacheChanged();
     }
 }
 
 QString AudioEngine::cacheSummary() const {
     return TafsirManager::formatSize(m_cacheBytes);
+}
+
+QString AudioEngine::estimatedOfflineSize() const {
+    if (offlineComplete())
+        return cacheSummary();
+    const qint64 rem = qMax<qint64>(1024 * 1024, (kEstimatedFullAudioBytes * (6236 - m_cachedAyahCount)) / 6236);
+    return QStringLiteral("~%1").arg(TafsirManager::formatSize(rem));
+}
+
+QString AudioEngine::bulkSpeedLabel() const {
+    return TafsirManager::formatSpeed(m_dlSpeedBps);
+}
+
+QString AudioEngine::bulkEtaLabel() const {
+    return TafsirManager::formatEta(m_dlEtaSec);
+}
+
+void AudioEngine::downloadAllOffline() {
+    if (m_dlActive || m_cacheDir.isEmpty() || !m_backend)
+        return;
+
+    m_dlQueue.clear();
+    m_dlError.clear();
+    m_dlFailures = 0;
+    m_dlTotal = 6236;
+    m_dlDone = 0;
+    m_dlBytesReceived = 0;
+    m_dlWindowBytes = 0;
+    m_dlSpeedBps = 0.0;
+    m_dlEtaSec = -1;
+
+    // Resume-friendly: skip every ayah already cached on disk!
+    for (int s = 1; s <= 114; ++s) {
+        const int count = m_backend->surahAyahCount(s);
+        for (int a = 1; a <= count; ++a) {
+            const QFileInfo fi(ayahFilePath(s, a));
+            if (fi.exists() && fi.size() > 1024)
+                m_dlDone++;
+            else
+                m_dlQueue.enqueue({s, a});
+        }
+    }
+
+    if (m_dlQueue.isEmpty()) {
+        refreshCacheStats();
+        emit bulkDownloadChanged();
+        return;
+    }
+
+    m_dlActive = true;
+    m_dlSpeedClock.restart();
+    m_dlSpeedTimer.start();
+    emit bulkDownloadChanged();
+    pumpBulkQueue();
+}
+
+void AudioEngine::cancelOfflineDownload() {
+    m_dlSpeedTimer.stop();
+    m_dlQueue.clear();
+    const QList<QPointer<QNetworkReply>> replies = m_dlReplies;
+    m_dlReplies.clear();
+    m_dlReplyLastBytes.clear();
+    for (const QPointer<QNetworkReply> &rp : replies) {
+        if (rp) {
+            rp->abort();
+            rp->deleteLater();
+        }
+    }
+    const bool wasActive = m_dlActive;
+    m_dlActive = false;
+    m_dlSpeedBps = 0.0;
+    m_dlEtaSec = -1;
+    if (wasActive) {
+        refreshCacheStats();
+        emit bulkDownloadChanged();
+    }
+}
+
+void AudioEngine::pumpBulkQueue() {
+    if (!m_dlActive)
+        return;
+    while (m_dlReplies.size() < kMaxBulkAudio && !m_dlQueue.isEmpty()) {
+        const auto next = m_dlQueue.dequeue();
+        downloadBulkAyah(next.first, next.second, false);
+    }
+    if (m_dlReplies.isEmpty() && m_dlQueue.isEmpty()) {
+        m_dlActive = false;
+        m_dlSpeedTimer.stop();
+        m_dlSpeedBps = 0.0;
+        m_dlEtaSec = 0;
+        refreshCacheStats();
+        emit bulkDownloadChanged();
+    }
+}
+
+void AudioEngine::downloadBulkAyah(int surah, int ayah, bool useFallback) {
+    const QUrl url = useFallback ? fallbackUrl(surah, ayah) : primaryUrl(surah, ayah);
+    QNetworkReply *reply = m_nam.get(makeAudioRequest(url));
+    m_dlReplies.append(reply);
+    m_dlReplyLastBytes.insert(reply, 0);
+
+    connect(reply, &QNetworkReply::downloadProgress, this, [this, reply](qint64 received, qint64) {
+        if (!m_dlActive || !m_dlReplyLastBytes.contains(reply))
+            return;
+        const qint64 prev = m_dlReplyLastBytes.value(reply, 0);
+        const qint64 delta = qMax<qint64>(0, received - prev);
+        m_dlReplyLastBytes.insert(reply, received);
+        m_dlBytesReceived += delta;
+        m_dlWindowBytes += delta;
+    });
+
+    connect(reply, &QNetworkReply::finished, this, [this, reply, surah, ayah, useFallback]() {
+        m_dlReplies.removeAll(reply);
+        const qint64 lastTracked = m_dlReplyLastBytes.take(reply);
+        const QNetworkReply::NetworkError netErr = reply->error();
+        const QByteArray bytes = (netErr == QNetworkReply::NoError) ? reply->readAll() : QByteArray();
+        reply->deleteLater();
+
+        if (!m_dlActive)
+            return;
+
+        if (bytes.size() > lastTracked) {
+            const qint64 delta = bytes.size() - lastTracked;
+            m_dlBytesReceived += delta;
+            m_dlWindowBytes += delta;
+        }
+
+        if (netErr != QNetworkReply::NoError || bytes.size() < 1024) {
+            if (!useFallback) {
+                downloadBulkAyah(surah, ayah, true);
+                return;
+            }
+            m_dlFailures++;
+            if (m_dlFailures >= 8) {
+                m_dlError = tr("Download paused — check your connection and resume.");
+                cancelOfflineDownload();
+                return;
+            }
+            pumpBulkQueue();
+            return;
+        }
+
+        m_dlFailures = 0;
+        const QString dest = ayahFilePath(surah, ayah);
+        QDir().mkpath(QFileInfo(dest).absolutePath());
+        QSaveFile f(dest);
+        if (f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size() && f.commit()) {
+            m_dlDone = qMin(m_dlTotal, m_dlDone + 1);
+            m_cachedAyahCount = qMax(m_cachedAyahCount, m_dlDone);
+            m_cacheBytes += bytes.size();
+            if ((m_dlDone % 25) == 0)
+                emit cacheChanged();
+        }
+        emit bulkDownloadChanged();
+        pumpBulkQueue();
+    });
+}
+
+void AudioEngine::updateBulkSpeedTick() {
+    if (!m_dlActive)
+        return;
+    const qint64 elapsedMs = qMax<qint64>(50, m_dlSpeedClock.restart());
+    const double instBps = (double(m_dlWindowBytes) * 1000.0) / double(elapsedMs);
+    m_dlWindowBytes = 0;
+    m_dlSpeedBps = (m_dlSpeedBps <= 1.0) ? instBps : (m_dlSpeedBps * 0.65 + instBps * 0.35);
+
+    if (m_dlSpeedBps > 1024.0 && m_dlTotal > m_dlDone) {
+        const double avgPerAyah = double(kEstimatedFullAudioBytes) / 6236.0;
+        const double remBytes = avgPerAyah * double(m_dlTotal - m_dlDone);
+        m_dlEtaSec = qMax(1, qRound(remBytes / m_dlSpeedBps));
+    } else {
+        m_dlEtaSec = -1;
+    }
+    emit bulkDownloadChanged();
 }

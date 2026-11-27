@@ -20,11 +20,13 @@
 
 namespace {
 
-constexpr int kRequestTimeoutMs = 15000;
+constexpr int kRequestTimeoutMs = 20000;
+constexpr int kMaxBulkTafsir = 6;
 
 QNetworkRequest makeOfficialRequest(const QUrl &url) {
     QNetworkRequest req(url);
     req.setTransferTimeout(kRequestTimeoutMs);
+    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
     req.setRawHeader("Accept", "application/json");
     req.setRawHeader("User-Agent", "QuranDesktopMushaf/1.0");
     return req;
@@ -41,58 +43,60 @@ TafsirManager::TafsirManager(Backend *backend, const QString &cacheRootDir, QObj
     if (!baseDir.isEmpty())
         m_cacheDir = baseDir + QStringLiteral("/tafsir");
 
-    // 10 verified official Tafasir (live-verified against api.qurancdn.com v4 and quranenc.com v1).
+    // 10 verified official Tafasir (live-verified against api.qurancdn.com v4 and quranenc.com v1),
+    // with honest pre-download full-Quran storage size estimates so users know size before clicking Download.
+    constexpr qint64 kMB = 1024LL * 1024LL;
     m_editions = {
         { QStringLiteral("ar-tafsir-muyassar"), 16, QString(),
           QStringLiteral("الميسر"),
           QStringLiteral("التفسير الميسر"),
           QStringLiteral("مجمع الملك فهد لطباعة المصحف الشريف"),
-          QStringLiteral("Quran.com API v4"), true, true },
+          QStringLiteral("Quran.com API v4"), true, true, qint64(2.4 * kMB) },
         { QStringLiteral("arabic_mokhtasar"), 0, QStringLiteral("arabic_mokhtasar"),
           QStringLiteral("المختصر"),
           QStringLiteral("المختصر في تفسير القرآن الكريم"),
           QStringLiteral("مركز تفسير للدراسات القرآنية"),
-          QStringLiteral("QuranEnc API v1"), true, true },
+          QStringLiteral("QuranEnc API v1"), true, true, qint64(2.2 * kMB) },
         { QStringLiteral("ar-tafseer-al-saddi"), 91, QString(),
           QStringLiteral("السعدي"),
           QStringLiteral("تيسير الكريم الرحمن — السعدي"),
           QStringLiteral("الشيخ عبد الرحمن بن ناصر السعدي"),
-          QStringLiteral("Quran.com API v4"), true, true },
+          QStringLiteral("Quran.com API v4"), true, true, qint64(6.8 * kMB) },
         { QStringLiteral("ar-tafsir-ibn-kathir"), 14, QString(),
           QStringLiteral("ابن كثير"),
           QStringLiteral("تفسير القرآن العظيم — ابن كثير"),
           QStringLiteral("الحافظ عماد الدين ابن كثير"),
-          QStringLiteral("Quran.com API v4"), true, false },
+          QStringLiteral("Quran.com API v4"), true, false, qint64(26.0 * kMB) },
         { QStringLiteral("ar-tafsir-al-tabari"), 15, QString(),
           QStringLiteral("الطبري"),
           QStringLiteral("جامع البيان — الطبري"),
           QStringLiteral("الإمام محمد بن جرير الطبري"),
-          QStringLiteral("Quran.com API v4"), true, false },
+          QStringLiteral("Quran.com API v4"), true, false, qint64(65.0 * kMB) },
         { QStringLiteral("ar-tafseer-al-qurtubi"), 90, QString(),
           QStringLiteral("القرطبي"),
           QStringLiteral("الجامع لأحكام القرآن — القرطبي"),
           QStringLiteral("الإمام شمس الدين القرطبي"),
-          QStringLiteral("Quran.com API v4"), true, false },
+          QStringLiteral("Quran.com API v4"), true, false, qint64(42.0 * kMB) },
         { QStringLiteral("ar-tafsir-al-baghawi"), 94, QString(),
           QStringLiteral("البغوي"),
           QStringLiteral("معالم التنزيل — البغوي"),
           QStringLiteral("الإمام محيي السنة البغوي"),
-          QStringLiteral("Quran.com API v4"), true, true },
+          QStringLiteral("Quran.com API v4"), true, true, qint64(14.0 * kMB) },
         { QStringLiteral("ar-tafsir-al-wasit"), 93, QString(),
           QStringLiteral("الوسيط"),
           QStringLiteral("التفسير الوسيط للقرآن الكريم"),
           QStringLiteral("الشيخ محمد سيد طنطاوي"),
-          QStringLiteral("Quran.com API v4"), true, false },
+          QStringLiteral("Quran.com API v4"), true, false, qint64(22.0 * kMB) },
         { QStringLiteral("en-tafisr-ibn-kathir"), 169, QString(),
           QStringLiteral("Ibn Kathir (EN)"),
           QStringLiteral("Tafsir Ibn Kathir (Abridged)"),
           QStringLiteral("Hafiz Ibn Kathir"),
-          QStringLiteral("Quran.com API v4"), false, false },
+          QStringLiteral("Quran.com API v4"), false, false, qint64(12.0 * kMB) },
         { QStringLiteral("en-tafsir-maarif-ul-quran"), 168, QString(),
           QStringLiteral("Ma'arif (EN)"),
           QStringLiteral("Ma'arif al-Qur'an"),
           QStringLiteral("Mufti Muhammad Shafi"),
-          QStringLiteral("Quran.com API v4"), false, false },
+          QStringLiteral("Quran.com API v4"), false, false, qint64(14.0 * kMB) },
     };
 
     m_activeSlug = m_editions.first().slug;
@@ -102,10 +106,14 @@ TafsirManager::TafsirManager(Backend *backend, const QString &cacheRootDir, QObj
         m_fontSize = m_backend->savedTafsirFontSize();
     }
 
+    m_dlSpeedTimer.setInterval(250);
+    connect(&m_dlSpeedTimer, &QTimer::timeout, this, &TafsirManager::updateBulkSpeedTick);
+
     refreshCacheStats();
 }
 
 TafsirManager::~TafsirManager() {
+    cancelOfflineDownload();
     abortActiveReply();
 }
 
@@ -181,7 +189,7 @@ bool TafsirManager::isCachedForVerse(const QString &slug, const QString &verseKe
     int s = 0, a = 0;
     if (!ed || !parseVerseKey(verseKey, s, a))
         return false;
-    if (ed->perChapter && QFile::exists(chapterCachePath(slug, s)))
+    if (QFile::exists(chapterCachePath(slug, s)))
         return true;
     return QFile::exists(ayahCachePath(slug, verseKey));
 }
@@ -329,9 +337,9 @@ void TafsirManager::loadForVerse(const QString &verseKey) {
     m_activeVerseKey = verseKey;
     m_error.clear();
 
-    // 1. Instant local cache hit!
+    // 1. Instant local cache hit (check full chapter cache first for ALL editions, then single-ayah cache)!
     CachedEntry cached;
-    if ((ed->perChapter && readChapterCache(*ed, surah, verseKey, cached))
+    if (readChapterCache(*ed, surah, verseKey, cached)
         || readAyahCache(*ed, verseKey, cached)) {
         m_rawHtml = cached.html;
         m_verseRangeLabel = cached.rangeLabel;
@@ -633,6 +641,7 @@ bool TafsirManager::copyCurrent(const QString &verseReference, const QString &ve
 }
 
 void TafsirManager::clearCache() {
+    cancelOfflineDownload();
     if (m_cacheDir.isEmpty())
         return;
     QDir dir(m_cacheDir);
@@ -641,19 +650,322 @@ void TafsirManager::clearCache() {
     refreshCacheStats();
 }
 
+void TafsirManager::deleteEditionCache(const QString &slug) {
+    if (m_dlActive && m_dlSlug == slug)
+        cancelOfflineDownload();
+    if (m_cacheDir.isEmpty() || slug.isEmpty())
+        return;
+    QDir dir(m_cacheDir + QLatin1Char('/') + slug);
+    if (dir.exists())
+        dir.removeRecursively();
+    refreshCacheStats();
+}
+
+int TafsirManager::countCachedSurahs(const QString &slug, qint64 *outBytes) const {
+    qint64 bytes = 0;
+    int surahs = 0;
+    if (!m_cacheDir.isEmpty()) {
+        const QDir dir(m_cacheDir + QLatin1Char('/') + slug);
+        if (dir.exists()) {
+            const QFileInfoList files = dir.entryInfoList(QDir::Files);
+            for (const QFileInfo &fi : files) {
+                bytes += fi.size();
+                const QString name = fi.fileName();
+                if (name.startsWith(QLatin1Char('s')) && name.endsWith(QLatin1String(".json")) && fi.size() > 64)
+                    surahs++;
+            }
+        }
+    }
+    if (outBytes)
+        *outBytes = bytes;
+    return qMin(114, surahs);
+}
+
 void TafsirManager::refreshCacheStats() {
     qint64 total = 0;
-    if (!m_cacheDir.isEmpty() && QDir(m_cacheDir).exists()) {
-        QDirIterator it(m_cacheDir, QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            it.next();
-            total += it.fileInfo().size();
-        }
+    m_cachedSurahCounts.clear();
+    m_cachedEditionBytes.clear();
+    for (const Edition &e : m_editions) {
+        qint64 eb = 0;
+        const int sc = countCachedSurahs(e.slug, &eb);
+        m_cachedSurahCounts.insert(e.slug, sc);
+        m_cachedEditionBytes.insert(e.slug, eb);
+        total += eb;
     }
     if (total != m_cacheBytes) {
         m_cacheBytes = total;
         emit cacheChanged();
     }
+    emit offlineChanged();
+}
+
+QVariantList TafsirManager::offlineEditions() const {
+    QVariantList list;
+    list.reserve(m_editions.size());
+    for (const Edition &e : m_editions) {
+        const int cachedSurahs = m_cachedSurahCounts.value(e.slug, 0);
+        const qint64 cachedBytes = m_cachedEditionBytes.value(e.slug, 0);
+        const bool isOffline = (cachedSurahs >= 114);
+        const bool isDownloading = (m_dlActive && m_dlSlug == e.slug);
+        const qint64 remEst = isOffline
+            ? 0
+            : qMax<qint64>(64 * 1024, (e.estimatedBytes * (114 - cachedSurahs)) / 114);
+
+        QVariantMap m;
+        m.insert("slug", e.slug);
+        m.insert("shortName", e.shortName);
+        m.insert("fullName", e.fullName);
+        m.insert("sourceLabel", e.sourceLabel);
+        m.insert("estimatedBytes", e.estimatedBytes);
+        m.insert("estimatedLabel", QStringLiteral("~%1").arg(formatSize(e.estimatedBytes)));
+        m.insert("remainingLabel", QStringLiteral("~%1").arg(formatSize(remEst)));
+        m.insert("cachedSurahs", cachedSurahs);
+        m.insert("totalSurahs", 114);
+        m.insert("cachedBytes", cachedBytes);
+        m.insert("cachedLabel", formatSize(cachedBytes));
+        m.insert("isOffline", isOffline);
+        m.insert("isPartial", cachedSurahs > 0 && cachedSurahs < 114);
+        m.insert("isDownloading", isDownloading);
+        list.append(m);
+    }
+    return list;
+}
+
+void TafsirManager::downloadEditionOffline(const QString &slug) {
+    const Edition *ed = editionForSlug(slug);
+    if (!ed || m_cacheDir.isEmpty())
+        return;
+    if (m_dlActive && m_dlSlug == slug)
+        return;
+
+    cancelOfflineDownload();
+
+    m_dlSlug = slug;
+    m_dlError.clear();
+    m_dlQueue.clear();
+    m_dlTotalSurahs = 114;
+    m_dlDoneSurahs = 0;
+    m_dlBytesReceived = 0;
+    m_dlWindowBytes = 0;
+    m_dlSpeedBps = 0.0;
+    m_dlEtaSec = -1;
+
+    // Resume-friendly: skip any surah chapter JSON already stored on disk!
+    for (int s = 1; s <= 114; ++s) {
+        const QFileInfo fi(chapterCachePath(slug, s));
+        if (fi.exists() && fi.size() > 64) {
+            m_dlDoneSurahs++;
+        } else {
+            m_dlQueue.enqueue(s);
+        }
+    }
+
+    if (m_dlQueue.isEmpty()) {
+        refreshCacheStats();
+        emit downloadProgressChanged();
+        return;
+    }
+
+    m_dlActive = true;
+    m_dlSpeedClock.restart();
+    m_dlSpeedTimer.start();
+    emit offlineChanged();
+    emit downloadProgressChanged();
+    pumpBulkQueue();
+}
+
+void TafsirManager::cancelOfflineDownload() {
+    m_dlSpeedTimer.stop();
+    m_dlQueue.clear();
+    const QList<QPointer<QNetworkReply>> replies = m_dlReplies;
+    m_dlReplies.clear();
+    m_dlReplyLastBytes.clear();
+    for (const QPointer<QNetworkReply> &rp : replies) {
+        if (rp) {
+            rp->abort();
+            rp->deleteLater();
+        }
+    }
+    const bool wasActive = m_dlActive;
+    m_dlActive = false;
+    m_dlSpeedBps = 0.0;
+    m_dlEtaSec = -1;
+    if (wasActive) {
+        refreshCacheStats();
+        emit downloadProgressChanged();
+    }
+}
+
+void TafsirManager::pumpBulkQueue() {
+    if (!m_dlActive)
+        return;
+    const Edition *ed = editionForSlug(m_dlSlug);
+    if (!ed) {
+        cancelOfflineDownload();
+        return;
+    }
+    while (m_dlReplies.size() < kMaxBulkTafsir && !m_dlQueue.isEmpty()) {
+        const int surah = m_dlQueue.dequeue();
+        auto accum = QSharedPointer<QHash<QString, CachedEntry>>::create();
+        fetchBulkSurahPage(*ed, surah, 1, accum);
+    }
+    if (m_dlReplies.isEmpty() && m_dlQueue.isEmpty()) {
+        m_dlActive = false;
+        m_dlSpeedTimer.stop();
+        m_dlSpeedBps = 0.0;
+        m_dlEtaSec = 0;
+        refreshCacheStats();
+        emit downloadProgressChanged();
+    }
+}
+
+void TafsirManager::fetchBulkSurahPage(const Edition &ed, int surah, int pageNum,
+                                       const QSharedPointer<QHash<QString, CachedEntry>> &accum) {
+    QUrl url;
+    const bool isQuranEnc = !ed.quranEncKey.isEmpty();
+    if (isQuranEnc) {
+        url = QUrl(QStringLiteral("https://quranenc.com/api/v1/translation/sura/%1/%2")
+                       .arg(ed.quranEncKey).arg(surah));
+    } else {
+        url = QUrl(QStringLiteral("https://api.qurancdn.com/api/v4/tafsirs/%1/by_chapter/%2?per_page=300&page=%3")
+                       .arg(ed.quranComId).arg(surah).arg(pageNum));
+    }
+
+    const QString slug = ed.slug;
+    const bool isRtl = ed.rtl;
+    QNetworkReply *reply = m_nam.get(makeOfficialRequest(url));
+    m_dlReplies.append(reply);
+    m_dlReplyLastBytes.insert(reply, 0);
+
+    connect(reply, &QNetworkReply::downloadProgress, this, [this, reply](qint64 received, qint64) {
+        if (!m_dlActive || !m_dlReplyLastBytes.contains(reply))
+            return;
+        const qint64 prev = m_dlReplyLastBytes.value(reply, 0);
+        const qint64 delta = qMax<qint64>(0, received - prev);
+        m_dlReplyLastBytes.insert(reply, received);
+        m_dlBytesReceived += delta;
+        m_dlWindowBytes += delta;
+    });
+
+    connect(reply, &QNetworkReply::finished, this, [this, reply, slug, surah, pageNum, isQuranEnc, isRtl, accum]() {
+        m_dlReplies.removeAll(reply);
+        const qint64 lastTracked = m_dlReplyLastBytes.take(reply);
+        const QNetworkReply::NetworkError netErr = reply->error();
+        const QByteArray body = (netErr == QNetworkReply::NoError) ? reply->readAll() : QByteArray();
+        reply->deleteLater();
+
+        if (!m_dlActive || m_dlSlug != slug)
+            return;
+
+        if (body.size() > lastTracked) {
+            const qint64 delta = body.size() - lastTracked;
+            m_dlBytesReceived += delta;
+            m_dlWindowBytes += delta;
+        }
+
+        if (netErr != QNetworkReply::NoError || body.isEmpty()) {
+            m_dlError = tr("Download paused — check your connection and resume.");
+            cancelOfflineDownload();
+            return;
+        }
+
+        const QJsonObject root = QJsonDocument::fromJson(body).object();
+        int nextPage = 0;
+
+        if (isQuranEnc) {
+            const QJsonArray arr = root.value("result").toArray();
+            for (const QJsonValue &v : arr) {
+                const QJsonObject o = v.toObject();
+                const QString k = QStringLiteral("%1:%2").arg(o.value("sura").toString(), o.value("aya").toString());
+                const QString text = o.value("translation").toString().trimmed();
+                if (!text.isEmpty())
+                    accum->insert(k, { QStringLiteral("<p>%1</p>").arg(text.toHtmlEscaped()), QString() });
+            }
+        } else {
+            const QJsonArray arr = root.value("tafsirs").toArray();
+            for (const QJsonValue &v : arr) {
+                const QJsonObject o = v.toObject();
+                const QString text = o.value("text").toString().trimmed();
+                if (text.isEmpty())
+                    continue;
+                const QJsonObject versesObj = o.value("verses").toObject();
+                if (!versesObj.isEmpty()) {
+                    const QStringList keys = versesObj.keys();
+                    const QString range = makeRangeLabel(keys, isRtl);
+                    for (const QString &vk : keys)
+                        accum->insert(vk, { text, range });
+                } else {
+                    const QString k = o.value("verse_key").toString();
+                    if (!k.isEmpty())
+                        accum->insert(k, { text, QString() });
+                }
+            }
+            const QJsonObject pag = root.value("pagination").toObject();
+            if (!pag.value("next_page").isNull())
+                nextPage = pag.value("next_page").toInt(0);
+        }
+
+        if (nextPage > pageNum && nextPage <= 10) {
+            if (const Edition *edPtr = editionForSlug(slug)) {
+                fetchBulkSurahPage(*edPtr, surah, nextPage, accum);
+                return;
+            }
+        }
+
+        if (!accum->isEmpty()) {
+            const QString path = chapterCachePath(slug, surah);
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QJsonObject entriesObj;
+            for (auto it = accum->cbegin(); it != accum->cend(); ++it) {
+                QJsonObject item;
+                item.insert("html", it.value().html);
+                if (!it.value().rangeLabel.isEmpty())
+                    item.insert("range", it.value().rangeLabel);
+                entriesObj.insert(it.key(), item);
+            }
+            QJsonObject docObj;
+            docObj.insert("slug", slug);
+            docObj.insert("surah", surah);
+            docObj.insert("entries", entriesObj);
+            QSaveFile f(path);
+            if (f.open(QIODevice::WriteOnly)) {
+                f.write(QJsonDocument(docObj).toJson(QJsonDocument::Compact));
+                f.commit();
+            }
+        }
+
+        m_dlDoneSurahs = qMin(m_dlTotalSurahs, m_dlDoneSurahs + 1);
+        m_cachedSurahCounts.insert(slug, m_dlDoneSurahs);
+        emit downloadProgressChanged();
+        pumpBulkQueue();
+    });
+}
+
+void TafsirManager::updateBulkSpeedTick() {
+    if (!m_dlActive)
+        return;
+    const qint64 elapsedMs = qMax<qint64>(50, m_dlSpeedClock.restart());
+    const double instBps = (double(m_dlWindowBytes) * 1000.0) / double(elapsedMs);
+    m_dlWindowBytes = 0;
+    m_dlSpeedBps = (m_dlSpeedBps <= 1.0) ? instBps : (m_dlSpeedBps * 0.65 + instBps * 0.35);
+
+    const Edition *ed = editionForSlug(m_dlSlug);
+    if (ed && m_dlSpeedBps > 512.0 && m_dlTotalSurahs > m_dlDoneSurahs) {
+        const double remFrac = double(m_dlTotalSurahs - m_dlDoneSurahs) / double(m_dlTotalSurahs);
+        const double remBytes = double(ed->estimatedBytes) * remFrac;
+        m_dlEtaSec = qMax(1, qRound(remBytes / m_dlSpeedBps));
+    } else {
+        m_dlEtaSec = -1;
+    }
+    emit downloadProgressChanged();
+}
+
+QString TafsirManager::bulkSpeedLabel() const {
+    return formatSpeed(m_dlSpeedBps);
+}
+
+QString TafsirManager::bulkEtaLabel() const {
+    return formatEta(m_dlEtaSec);
 }
 
 QString TafsirManager::cacheSummary() const {
@@ -665,5 +977,27 @@ QString TafsirManager::formatSize(qint64 bytes) {
         return QStringLiteral("0 KB");
     if (bytes < 1024 * 1024)
         return QStringLiteral("%1 KB").arg(qMax<qint64>(1, bytes / 1024));
-    return QStringLiteral("%1 MB").arg(double(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+    if (bytes < 1024LL * 1024LL * 1024LL)
+        return QStringLiteral("%1 MB").arg(double(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+    return QStringLiteral("%1 GB").arg(double(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+}
+
+QString TafsirManager::formatSpeed(double bytesPerSec) {
+    if (bytesPerSec < 1024.0)
+        return QStringLiteral("0 KB/s");
+    if (bytesPerSec < 1024.0 * 1024.0)
+        return QStringLiteral("%1 KB/s").arg(qRound(bytesPerSec / 1024.0));
+    return QStringLiteral("%1 MB/s").arg(bytesPerSec / (1024.0 * 1024.0), 0, 'f', 1);
+}
+
+QString TafsirManager::formatEta(int seconds) {
+    if (seconds <= 0)
+        return {};
+    if (seconds < 60)
+        return QStringLiteral("~%1s").arg(seconds);
+    const int mins = seconds / 60;
+    const int secs = seconds % 60;
+    if (mins < 60)
+        return QStringLiteral("~%1m %2s").arg(mins).arg(secs, 2, 10, QLatin1Char('0'));
+    return QStringLiteral("~%1h %2m").arg(mins / 60).arg(mins % 60);
 }

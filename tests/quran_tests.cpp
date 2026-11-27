@@ -377,6 +377,28 @@ void QuranTests::tafsirAndAudioOfflineCache()
     QCOMPARE(backend.savedTafsirFontSize(), 21);
     QCOMPARE(backend.savedAudioMode(), int(AudioEngine::RepeatAyah));
 
+    // Verify offline edition pre-download size estimates, per-edition surah count, speed/ETA formatters,
+    // and Audio full-Quran size estimate before downloading!
+    QCOMPARE(tafsir.offlineEditions().size(), 10);
+    const QVariantMap firstEd = tafsir.offlineEditions().first().toMap();
+    QVERIFY(firstEd.value("estimatedBytes").toLongLong() > 1000000);
+    QVERIFY(firstEd.value("estimatedLabel").toString().startsWith("~"));
+    QCOMPARE(firstEd.value("cachedSurahs").toInt(), 1);
+    QVERIFY(!firstEd.value("isOffline").toBool());
+    QVERIFY(firstEd.value("isPartial").toBool());
+    QCOMPARE(TafsirManager::formatSize(1630LL * 1024LL * 1024LL), QStringLiteral("1.59 GB"));
+    QCOMPARE(TafsirManager::formatSpeed(512 * 1024), QStringLiteral("512 KB/s"));
+    QCOMPARE(TafsirManager::formatSpeed(3.5 * 1024 * 1024), QStringLiteral("3.5 MB/s"));
+    QCOMPARE(TafsirManager::formatEta(45), QStringLiteral("~45s"));
+    QCOMPARE(TafsirManager::formatEta(135), QStringLiteral("~2m 15s"));
+    QVERIFY(audio.estimatedOfflineSize().contains(QStringLiteral("GB")));
+    QVERIFY(!audio.offlineComplete());
+
+    // Per-edition delete removes only that edition cleanly.
+    tafsir.deleteEditionCache("ar-tafsir-muyassar");
+    QCOMPARE(tafsir.cacheBytes(), qint64(0));
+    QVERIFY(!tafsir.isCachedForVerse("ar-tafsir-muyassar", "1:1"));
+
     // Cache clearing removes downloaded files cleanly.
     tafsir.clearCache();
     QCOMPARE(tafsir.cacheBytes(), qint64(0));

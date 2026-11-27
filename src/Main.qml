@@ -776,7 +776,7 @@ ApplicationWindow {
         ShortcutsModal {
             id: shortcutsModal
             anchors.fill: parent
-            onCustomizeRequested: win.openSettings(2)
+            onCustomizeRequested: win.openSettings(3)
         }
 
         SettingsModal {

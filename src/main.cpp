@@ -208,10 +208,12 @@ int main(int argc, char *argv[]) {
                 QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 0));
             else if (overlay == "settings-reading")
                 QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 1));
-            else if (overlay == "settings-shortcuts")
+            else if (overlay == "settings-offline")
                 QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 2));
-            else if (overlay == "settings-system")
+            else if (overlay == "settings-shortcuts")
                 QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 3));
+            else if (overlay == "settings-system")
+                QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 4));
             else if (overlay == "audio")
                 QMetaObject::invokeMethod(root, "toggleAudioAction");
             else if (overlay == "hud")

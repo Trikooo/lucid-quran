@@ -41,6 +41,18 @@ class AudioEngine : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
     Q_PROPERTY(qint64 cacheBytes READ cacheBytes NOTIFY cacheChanged)
     Q_PROPERTY(QString cacheSummary READ cacheSummary NOTIFY cacheChanged)
+    Q_PROPERTY(int cachedAyahCount READ cachedAyahCount NOTIFY cacheChanged)
+    Q_PROPERTY(int totalAyahCount READ totalAyahCount CONSTANT)
+    Q_PROPERTY(bool offlineComplete READ offlineComplete NOTIFY cacheChanged)
+    Q_PROPERTY(QString estimatedOfflineSize READ estimatedOfflineSize NOTIFY cacheChanged)
+    Q_PROPERTY(bool bulkDownloading READ bulkDownloading NOTIFY bulkDownloadChanged)
+    Q_PROPERTY(int bulkDone READ bulkDone NOTIFY bulkDownloadChanged)
+    Q_PROPERTY(int bulkTotal READ bulkTotal NOTIFY bulkDownloadChanged)
+    Q_PROPERTY(qreal bulkProgress READ bulkProgress NOTIFY bulkDownloadChanged)
+    Q_PROPERTY(qint64 bulkBytesReceived READ bulkBytesReceived NOTIFY bulkDownloadChanged)
+    Q_PROPERTY(QString bulkSpeedLabel READ bulkSpeedLabel NOTIFY bulkDownloadChanged)
+    Q_PROPERTY(QString bulkEtaLabel READ bulkEtaLabel NOTIFY bulkDownloadChanged)
+    Q_PROPERTY(QString bulkError READ bulkError NOTIFY bulkDownloadChanged)
 
 public:
     enum PlaybackMode {
@@ -73,6 +85,18 @@ public:
     QString error() const { return m_error; }
     qint64 cacheBytes() const { return m_cacheBytes; }
     QString cacheSummary() const;
+    int cachedAyahCount() const { return m_cachedAyahCount; }
+    int totalAyahCount() const { return 6236; }
+    bool offlineComplete() const { return m_cachedAyahCount >= 6236; }
+    QString estimatedOfflineSize() const;
+    bool bulkDownloading() const { return m_dlActive; }
+    int bulkDone() const { return m_dlDone; }
+    int bulkTotal() const { return m_dlTotal; }
+    qreal bulkProgress() const { return (m_dlTotal > 0) ? qBound(0.0, qreal(m_dlDone) / qreal(m_dlTotal), 1.0) : 0.0; }
+    qint64 bulkBytesReceived() const { return m_dlBytesReceived; }
+    QString bulkSpeedLabel() const;
+    QString bulkEtaLabel() const;
+    QString bulkError() const { return m_dlError; }
 
     Q_INVOKABLE void playVerse(const QString &key);
     Q_INVOKABLE void togglePlayPause(const QString &selectedKey = {});
@@ -84,6 +108,8 @@ public:
     Q_INVOKABLE void cyclePlaybackMode();
     Q_INVOKABLE void seekFraction(qreal fraction);
     Q_INVOKABLE bool isVerseCached(const QString &key) const;
+    Q_INVOKABLE void downloadAllOffline();
+    Q_INVOKABLE void cancelOfflineDownload();
     Q_INVOKABLE void clearCache();
     Q_INVOKABLE void refreshCacheStats();
 
@@ -93,6 +119,7 @@ signals:
     void modeChanged();
     void surahCacheChanged();
     void cacheChanged();
+    void bulkDownloadChanged();
     void versePlaybackStarted(const QString &key);
 
 private:
@@ -113,6 +140,9 @@ private:
     void onMediaStatusChanged(QMediaPlayer::MediaStatus status);
     void onPlaybackStateChanged(QMediaPlayer::PlaybackState state);
     void syncPlaybackProgress();
+    void pumpBulkQueue();
+    void downloadBulkAyah(int surah, int ayah, bool useFallback);
+    void updateBulkSpeedTick();
 
     Backend *m_backend = nullptr;
     QString m_cacheDir;
@@ -143,4 +173,21 @@ private:
     QString m_cachingSurahName;
     QString m_error;
     qint64 m_cacheBytes = 0;
+    int m_cachedAyahCount = 0;
+
+    // High-speed parallel full-Quran offline downloader (8 concurrent HTTP/2 streams)
+    bool m_dlActive = false;
+    int m_dlDone = 0;
+    int m_dlTotal = 6236;
+    int m_dlFailures = 0;
+    qint64 m_dlBytesReceived = 0;
+    qint64 m_dlWindowBytes = 0;
+    double m_dlSpeedBps = 0.0;
+    int m_dlEtaSec = -1;
+    QString m_dlError;
+    QQueue<QPair<int, int>> m_dlQueue;
+    QList<QPointer<QNetworkReply>> m_dlReplies;
+    QHash<QNetworkReply *, qint64> m_dlReplyLastBytes;
+    QTimer m_dlSpeedTimer;
+    QElapsedTimer m_dlSpeedClock;
 };
