@@ -457,12 +457,17 @@ void QuranTests::qmlKeyboardFlipping()
     QTest::keyClick(window, Qt::Key_Right);
     QTRY_COMPARE(backend.page(), 19);
 
-    // Toggle Tajweed colors via C and verify it flips cleanly and persists.
+    // Toggle Tajweed colors via C and verify Tajweed Legend modal (R -> C -> Esc).
+    QCOMPARE(backend.tajweedLegend(0).size(), 8);
     QVERIFY(!backend.tajweed());
     QTest::keyClick(window, Qt::Key_C);
     QTRY_VERIFY(backend.tajweed());
+    QTest::keyClick(window, Qt::Key_R);
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("tajweed"));
     QTest::keyClick(window, Qt::Key_C);
     QTRY_VERIFY(!backend.tajweed());
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("none"));
 
     // Arabic keyboard layout shortcuts: physical hjkl / s / c keysyms MUST work in Arabic layout!
     backend.setSinglePage(false);

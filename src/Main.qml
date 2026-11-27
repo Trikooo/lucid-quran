@@ -30,6 +30,7 @@ ApplicationWindow {
 
     readonly property bool overlayOpen: commandPalette.open || surahDrawer.open
                                         || bookmarksSheet.open || shortcutsModal.open
+                                        || tajweedLegend.open
     readonly property bool flipping: mushafBook.flipping
     property string toastText: ""
     property bool statusVisible: false
@@ -66,6 +67,12 @@ ApplicationWindow {
         shortcutsModal.show()
     }
 
+    function openTajweedLegend() {
+        closeAllOverlays()
+        clearPendingMotion()
+        tajweedLegend.show()
+    }
+
     function previewFlip(t) {
         mushafBook.previewCurl(t, 0.78)
     }
@@ -79,6 +86,7 @@ ApplicationWindow {
         if (surahDrawer.open) surahDrawer.close()
         if (bookmarksSheet.open) bookmarksSheet.close()
         if (shortcutsModal.open) shortcutsModal.close()
+        if (tajweedLegend.open) tajweedLegend.close()
         rootMirror.forceActiveFocus()
     }
 
@@ -157,6 +165,7 @@ ApplicationWindow {
              : surahDrawer.open    ? "surahs"
              : bookmarksSheet.open ? "bookmarks"
              : shortcutsModal.open ? "help"
+             : tajweedLegend.open  ? "tajweed"
              : "none"
     }
 
@@ -189,8 +198,9 @@ ApplicationWindow {
         function onOpenSurahs()          { win.openSurahs() }
         function onOpenBookmarks()       { win.openBookmarks() }
         function onOpenHelp()            { win.openHelp() }
+        function onOpenTajweedLegend()   { win.openTajweedLegend() }
         function onCyclePaperMode()      { win.clearPendingMotion(); theme.cyclePaperMode(); win.showToast(theme.paperModeName) }
-        function onToggleTajweed()       { win.clearPendingMotion(); backend.toggleTajweed(); win.showToast(backend.tajweed ? qsTr("Tajweed colors on") : qsTr("Tajweed colors off")) }
+        function onToggleTajweed()       { win.clearPendingMotion(); backend.toggleTajweed(); win.showToast(backend.tajweed ? qsTr("Tajweed colors on · R for rules") : qsTr("Tajweed colors off")) }
         function onToggleViewMode()      { win.clearPendingMotion(); backend.toggleViewMode(); win.showToast(backend.singlePage ? qsTr("Single page") : qsTr("Two-page spread")) }
         function onToggleStatus()        { win.clearPendingMotion(); win.statusVisible = !win.statusVisible; if (win.statusVisible) statusAutoHide.restart() }
         function onToggleFullscreen()    { win.toggleFullscreen() }
@@ -414,6 +424,15 @@ ApplicationWindow {
         ShortcutsModal {
             id: shortcutsModal
             anchors.fill: parent
+        }
+
+        TajweedLegend {
+            id: tajweedLegend
+            anchors.fill: parent
+            onToggleTajweedRequested: {
+                backend.toggleTajweed()
+                win.showToast(backend.tajweed ? qsTr("Tajweed colors on") : qsTr("Tajweed colors off"))
+            }
         }
 
         // Fatal data error modal.

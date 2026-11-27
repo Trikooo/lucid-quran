@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "qcffontmanager.h"
 
 #include <QClipboard>
 #include <QDir>
@@ -398,6 +399,55 @@ QVariantList Backend::filterSurahs(const QString &query) const {
             out.append(surahMap(m_surahs[hit.surahIndex]));
     }
     return out;
+}
+
+QVariantList Backend::tajweedLegend(int paperMode) const {
+    // Map Theme::PaperMode (0=Cream, 1=Night, 2=Sepia) -> QcfFontManager themeMode (0=Cream, 1=Sepia, 2=Night).
+    const int themeMode = (paperMode == 1) ? 2 : (paperMode == 2 ? 1 : 0);
+
+    struct RuleDef {
+        int cpalIdx;
+        const char *group;
+        const char *arabic;
+        const char *title;
+        const char *counts;
+        const char *detail;
+        const char *example;
+    };
+
+    static const RuleDef kRules[] = {
+        { 3, "madd", "مَدّ لازِم",           "Madd Lazim",            "6 counts",
+          "Necessary elongation before a sukun or shaddah.", "ٱلضَّآلِّينَ" },
+        { 9, "madd", "مَدّ وَاجِب / جَائِز",  "Madd Wajib / Ja'iz",    "4–5 counts",
+          "Connected (muttasil) or separated (munfasil) elongation before hamzah.", "أَوْلِيَآءَ" },
+        { 4, "madd", "مَدّ عَارِض لِلسُّكُون", "Madd Arid lil-Sukun",  "2 · 4 · 6",
+          "Elongation permitted when stopping on the final letter of a word.", "ٱلْعَـٰلَمِينَ" },
+        { 5, "madd", "مَدّ طَبِيعِي",        "Madd Tabi'i",           "2 counts",
+          "Natural elongation on small alif, waw, or ya (and silah sughra).", "دَاوُۥدَ" },
+        { 6, "cons", "غُنَّة / إِخْفَاء / إِدْغَام", "Ghunnah · Ikhfa' · Idgham", "2 counts",
+          "Nasalization on نّ / مّ, hiding (ikhfa'), merging with ghunnah, or iqlab.", "وَمِمَّا" },
+        { 7, "cons", "تَفْخِيم",             "Tafkheem (Heavy)",      "خُصَّ ضَغْطٍ قِظْ",
+          "Full-mouth emphasis on heavy letters, heavy ra', and the lam of Allah.", "ٱلصِّرَٰطَ" },
+        { 8, "cons", "قَلْقَلَة",            "Qalqalah (Bounce)",     "ق ط ب ج د",
+          "Echoing rebound when one of the five qalqalah letters carries sukun.", "أَقْرَبَهُم" },
+        { 1, "cons", "حَرْف لا يُنْطَق",      "Silent / Merged",       "Silent",
+          "Unpronounced alif/lam, hamzat al-wasl in connection, or idgham without ghunnah.", "ٱلرَّسُولِ" },
+    };
+
+    QVariantList list;
+    list.reserve(8);
+    for (const auto &r : kRules) {
+        QVariantMap m;
+        m.insert("color", QcfFontManager::tajweedColor(themeMode, r.cpalIdx).name());
+        m.insert("group", QString::fromUtf8(r.group));
+        m.insert("arabic", QString::fromUtf8(r.arabic));
+        m.insert("title", QString::fromUtf8(r.title));
+        m.insert("counts", QString::fromUtf8(r.counts));
+        m.insert("detail", QString::fromUtf8(r.detail));
+        m.insert("example", QString::fromUtf8(r.example));
+        list.append(m);
+    }
+    return list;
 }
 
 QVariantMap Backend::selectedVerse() const {

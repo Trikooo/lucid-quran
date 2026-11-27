@@ -180,6 +180,23 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
         return true; // swallow stray keys while help sheet is open
     }
 
+    if (m_activeModal == QLatin1String("tajweed")) {
+        const bool shift = mods.testFlag(Qt::ShiftModifier);
+        if (!ctrl && !alt && (key == Qt::Key_R || (shift && key == Qt::Key_C))) {
+            emit modalClose();
+            return true;
+        }
+        if (!ctrl && !alt && !shift && key == Qt::Key_C) {
+            emit toggleTajweed();
+            return true;
+        }
+        if (!ctrl && !alt && !shift && key == Qt::Key_T) {
+            emit cyclePaperMode();
+            return true;
+        }
+        return true; // swallow stray keys while tajweed legend is open
+    }
+
     // Unified list navigation across Search, Surahs, and Bookmarks regardless of inner focus.
     if (key == Qt::Key_Down || (ctrl && key == Qt::Key_N) || (ctrl && key == Qt::Key_J)) {
         emit modalMove(1);
@@ -344,6 +361,10 @@ bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QStr
     }
     if ((!shift && key == Qt::Key_C) || (shift && key == Qt::Key_T)) {
         emit toggleTajweed();
+        return true;
+    }
+    if ((!shift && key == Qt::Key_R) || (shift && key == Qt::Key_C)) {
+        emit openTajweedLegend();
         return true;
     }
 

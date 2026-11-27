@@ -94,6 +94,7 @@ public:
     Q_INVOKABLE QString referenceForKey(const QString &key) const;
     Q_INVOKABLE QVariantList search(const QString &query) const;
     Q_INVOKABLE QVariantList filterSurahs(const QString &query) const;
+    Q_INVOKABLE QVariantList tajweedLegend(int paperMode) const;
 
 signals:
     void changed();

@@ -59,45 +59,73 @@ struct RgbaColor {
     uchar r = 0, g = 0, b = 0, a = 0;
 };
 
-// Reads CPAL Palette 0 (or Palette 1 for Night Tajweed) directly from raw TTF bytes and
-// maps it into a fast 16-entry color table with zero TTF mutation or Fontconfig overhead.
+// High-contrast, book-calibrated standardized Tajweed color table (Dar Al-Ma'rifah / KFGQPC
+// hue standard) tuned separately for Cream (#f8f3e6), Sepia (#ecdfc5), and Night (#13151b)
+// so every rule stays unmistakably true to standard color conventions while achieving crisp
+// WCAG AA+ legibility on desktop displays.
+QColor tunedTajweedColor(int themeMode, int cpalIdx) {
+    const int m = qBound(0, themeMode, 2);
+    // [0] Cream, [1] Sepia, [2] Night
+    switch (cpalIdx) {
+    case 1:
+    case 2:
+    case 15: // Silent / unpronounced letter or Idgham without Ghunnah (warm muted gray)
+        return (m == 2) ? QColor(0x89, 0x8E, 0x99)
+             : (m == 1) ? QColor(0x6B, 0x63, 0x56)
+                        : QColor(0x79, 0x72, 0x66);
+    case 3:  // Madd Lazim — 6 counts (deep crimson-burgundy)
+        return (m == 2) ? QColor(0xF2, 0x5C, 0x69)
+             : (m == 1) ? QColor(0x7C, 0x0A, 0x16)
+                        : QColor(0x8E, 0x0F, 0x1C);
+    case 9:  // Madd Wajib Muttasil / Ja'iz Munfasil — 4–5 counts (rich vermilion-red)
+        return (m == 2) ? QColor(0xFF, 0x7A, 0x73)
+             : (m == 1) ? QColor(0xB3, 0x19, 0x24)
+                        : QColor(0xC6, 0x1F, 0x2A);
+    case 4:  // Madd Arid lil-Sukun — 2/4/6 counts (burnt saffron-orange)
+        return (m == 2) ? QColor(0xFF, 0xA6, 0x4D)
+             : (m == 1) ? QColor(0xAE, 0x45, 0x04)
+                        : QColor(0xC2, 0x51, 0x06);
+    case 5:  // Madd Tabi'i / Silah Sughra — 2 counts (antique amber-gold)
+        return (m == 2) ? QColor(0xEB, 0xC0, 0x54)
+             : (m == 1) ? QColor(0x8A, 0x5B, 0x00)
+                        : QColor(0x9D, 0x6A, 0x00);
+    case 6:  // Ghunnah / Ikhfa' / Idgham with Ghunnah / Iqlab (emerald-forest green)
+        return (m == 2) ? QColor(0x4C, 0xD4, 0x7E)
+             : (m == 1) ? QColor(0x0D, 0x6B, 0x34)
+                        : QColor(0x10, 0x7A, 0x3D);
+    case 7:  // Tafkheem — heavy/emphatic letters (royal cobalt-navy blue)
+        return (m == 2) ? QColor(0x6F, 0xA0, 0xFF)
+             : (m == 1) ? QColor(0x1B, 0x34, 0x87)
+                        : QColor(0x20, 0x3D, 0x9A);
+    case 8:  // Qalqalah — echoing bounce on ق ط ب ج د (deep cerulean sky blue)
+        return (m == 2) ? QColor(0x4E, 0xD8, 0xFF)
+             : (m == 1) ? QColor(0x00, 0x65, 0xA3)
+                        : QColor(0x00, 0x73, 0xB6);
+    case 14: // Stray KFGQPC stop-rule hairline box overlay (always hidden)
+        return QColor(0, 0, 0, 0);
+    default:
+        return (m == 2) ? QColor(0xE8, 0xE5, 0xDC) : QColor(0x1A, 0x17, 0x12);
+    }
+}
+
 void buildPalette16(const QByteArray &ttf, int themeMode, bool tajweedEnabled, const QColor &ink, RgbaColor out[16]) {
+    Q_UNUSED(ttf);
     const RgbaColor inkC{uchar(ink.red()), uchar(ink.green()), uchar(ink.blue()), uchar(ink.alpha())};
     for (int i = 0; i < 16; ++i)
         out[i] = inkC;
     out[14] = {0, 0, 0, 0}; // Hide KFGQPC Tajweed stop-rule hairline box overlay!
 
-    if (!tajweedEnabled || ttf.size() < 12)
+    if (!tajweedEnabled)
         return;
 
-    const quint16 numTables = qFromBigEndian<quint16>(reinterpret_cast<const uchar *>(ttf.constData() + 4));
-    for (int i = 0; i < numTables; ++i) {
-        const int rec = 12 + i * 16;
-        if (rec + 16 > ttf.size())
-            break;
-        if (memcmp(ttf.constData() + rec, "CPAL", 4) != 0)
-            continue;
-        const quint32 off = qFromBigEndian<quint32>(reinterpret_cast<const uchar *>(ttf.constData() + rec + 8));
-        if (int(off + 12) > ttf.size())
-            break;
-        const quint16 npe = qFromBigEndian<quint16>(reinterpret_cast<const uchar *>(ttf.constData() + off + 2));
-        const quint16 npal = qFromBigEndian<quint16>(reinterpret_cast<const uchar *>(ttf.constData() + off + 4));
-        const quint16 ncr = qFromBigEndian<quint16>(reinterpret_cast<const uchar *>(ttf.constData() + off + 6));
-        const quint32 frel = qFromBigEndian<quint32>(reinterpret_cast<const uchar *>(ttf.constData() + off + 8));
-        const int foff = int(off + frel);
-
-        const int palIdx = (themeMode == 2 && npal >= 2 && ncr >= 32) ? 1 : 0;
-        const int base = foff + palIdx * npe * 4;
-        if (npe >= 16 && base + 16 * 4 <= ttf.size()) {
-            for (int c = 0; c < 16; ++c) {
-                const uchar *p = reinterpret_cast<const uchar *>(ttf.constData() + base + c * 4);
-                out[c] = {p[2], p[1], p[0], p[3]}; // CPAL is BGRA
-            }
-            out[0] = inkC;
-            out[14] = {0, 0, 0, 0};
-        }
-        break;
+    for (int c = 1; c < 16; ++c) {
+        if (c == 10 || c == 11 || c == 12 || c == 13)
+            continue; // Rosette entries (rendered via classic DigitalKhatt gold rosettes)
+        const QColor tc = tunedTajweedColor(themeMode, c);
+        out[c] = {uchar(tc.red()), uchar(tc.green()), uchar(tc.blue()), uchar(tc.alpha())};
     }
+    out[0] = inkC;
+    out[14] = {0, 0, 0, 0};
 }
 
 // Blits an 8-bit grayscale FreeType bitmap onto a premultiplied QImage (RGBA8888 or ARGB32)
@@ -392,6 +420,10 @@ QcfFontManager::~QcfFontManager() {
 bool QcfFontManager::isAvailable() const {
     d->ensureInitialized();
     return d->mapped != nullptr && d->entries.size() == 604;
+}
+
+QColor QcfFontManager::tajweedColor(int themeMode, int cpalIndex) {
+    return tunedTajweedColor(themeMode, cpalIndex);
 }
 
 QcfPageFace QcfFontManager::openPageFace(int pageNum, int themeMode, bool tajweedEnabled, const QColor &ink) const {

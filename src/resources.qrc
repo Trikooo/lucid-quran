@@ -6,6 +6,7 @@
         <file>SurahDrawer.qml</file>
         <file>BookmarksSheet.qml</file>
         <file>ShortcutsModal.qml</file>
+        <file>TajweedLegend.qml</file>
         <file>i18n/en.json</file>
         <file>i18n/ar.json</file>
         <file>i18n/da.json</file>

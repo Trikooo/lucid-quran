@@ -42,6 +42,7 @@ signals:
     void openSurahs();
     void openBookmarks();
     void openHelp();
+    void openTajweedLegend();
     void cyclePaperMode();
     void toggleTajweed();
     void toggleViewMode();

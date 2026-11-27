@@ -61,6 +61,10 @@ public:
     // from ANY worker thread with zero GUI-thread involvement!
     QcfPageFace openPageFace(int pageNum, int themeMode, bool tajweedEnabled, const QColor &ink) const;
 
+    // Single source of truth for the tuned high-contrast standardized Tajweed color
+    // corresponding to KFGQPC QCF V4 CPAL entry `cpalIndex` in `themeMode` (0=Cream, 1=Sepia, 2=Night).
+    static QColor tajweedColor(int themeMode, int cpalIndex);
+
 private:
     QcfFontManager();
     ~QcfFontManager();
