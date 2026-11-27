@@ -1310,56 +1310,138 @@ QImage createTexturedPaperImage(int pw,
     return out;
 }
 
-void paintSpineGutterOn(QPainter *p,
-                        qreal w,
-                        qreal h,
+void paintSpineGutterOn(QImage &img,
+                        qreal dpr,
                         const QString &spineSide,
                         const MushafRenderer::Palette &palette) {
     if (spineSide != QLatin1String("right") && spineSide != QLatin1String("left"))
         return;
+    if (img.isNull() || img.format() != QImage::Format_RGBA8888_Premultiplied)
+        return;
+
+    const int pw = img.width();
+    const int ph = img.height();
+    if (pw < 16 || ph < 16)
+        return;
+
     const bool onRight = (spineSide == QLatin1String("right"));
-    const qreal gutterW = qMax(54.0, w * 0.175);
-    const QColor umber = palette.dark ? QColor(3, 4, 8) : QColor(58, 39, 18);
-    const QColor crestHi = palette.dark ? QColor(200, 212, 236) : QColor(255, 252, 245);
+    const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
+    const float wLogical = float(pw) / float(qMax(0.5, dpr));
+    const int gutterPx = qBound(16, int(std::lround(qMax(64.0f, wLogical * 0.195f) * float(dpr))), pw / 2);
+    const int outerPx = qBound(8, int(std::lround(qMax(14.0f, wLogical * 0.032f) * float(dpr))), pw / 6);
+    const float invGutter = 1.0f / float(gutterPx);
+    const float invOuter = 1.0f / float(outerPx);
+    const float invH = (ph > 1) ? (1.0f / float(ph - 1)) : 0.0f;
 
-    const qreal x0 = onRight ? (w - gutterW) : 0.0;
-    QLinearGradient g(onRight ? w : 0.0, 0.0, onRight ? (w - gutterW) : gutterW, 0.0);
+    // Warm paper-to-paper radiosity color weights:
+    // Real light bouncing between two facing cream pages shifts shadowed paper WARMER and
+    // richer (blue attenuates faster than green/red), keeping cotton-rag fibers crisp inside
+    // the shadow instead of muddying them with flat gray-brown alpha paint!
+    const float rW = palette.dark ? 1.04f : (isSepia ? 0.74f : 0.78f);
+    const float gW = palette.dark ? 1.00f : (isSepia ? 0.92f : 0.93f);
+    const float bW = palette.dark ? 0.90f : (isSepia ? 1.18f : 1.16f);
 
-    const qreal slopeBoost = onRight ? 0.88 : 1.08;
-    const qreal peakAO = (palette.dark ? 0.64 : 0.34) * slopeBoost;
-    const qreal valleyAO = (palette.dark ? 0.32 : 0.145) * slopeBoost;
+    // Highlight color for convex reading-lamp arch sheen.
+    const float hiR = palette.dark ? 196.0f : 255.0f;
+    const float hiG = palette.dark ? 208.0f : 252.0f;
+    const float hiB = palette.dark ? 234.0f : 243.0f;
 
-    auto umberAt = [&](qreal a) {
-        QColor c = umber;
-        c.setAlphaF(qBound(0.0, a, 0.92));
-        return c;
-    };
-    auto hiAt = [&](qreal a) {
-        QColor c = crestHi;
-        c.setAlphaF(qBound(0.0, a, 0.35));
-        return c;
-    };
+    // Upper-left overhead reading lamp direction in (X, Z) page cross-section.
+    constexpr float kLx = -0.44f;
+    constexpr float kLz = 0.898f;
+    const float normalSign = onRight ? 1.0f : -1.0f;
 
-    g.setColorAt(0.000, umberAt(peakAO));
-    g.setColorAt(0.014, umberAt(peakAO * 0.72));
-    g.setColorAt(0.036, umberAt(peakAO * 0.44 + valleyAO * 0.55));
-    g.setColorAt(0.075, umberAt(valleyAO * 0.95));
-    g.setColorAt(0.140, umberAt(valleyAO * 0.64));
-    g.setColorAt(0.240, umberAt(valleyAO * 0.34));
-    g.setColorAt(0.380, umberAt(valleyAO * 0.13));
-    g.setColorAt(0.540, umberAt(0.0));
-    g.setColorAt(0.720, hiAt(palette.dark ? 0.025 : (onRight ? 0.075 : 0.055)));
-    g.setColorAt(0.880, hiAt(palette.dark ? 0.012 : 0.028));
-    g.setColorAt(1.000, hiAt(0.0));
+    const float aoScale = palette.dark ? 0.56f : (isSepia ? 0.30f : 0.27f);
+    const float dirShadowGain = palette.dark ? 0.24f : (isSepia ? 0.17f : 0.15f);
+    const float crestHiGain = palette.dark ? 0.034f : (onRight ? 0.042f : 0.072f);
+    const float outerEdgeScale = palette.dark ? 0.18f : (isSepia ? 0.075f : 0.062f);
 
-    p->fillRect(QRectF(x0, 0, gutterW, h), g);
+    for (int y = 0; y < ph; ++y) {
+        uchar *row = img.scanLine(y);
+        const float v = float(y) * invH;
 
-    const qreal outerW = qMax(14.0, w * 0.032);
-    QLinearGradient og(onRight ? 0.0 : w, 0.0, onRight ? outerW : (w - outerW), 0.0);
-    og.setColorAt(0.0, umberAt(palette.dark ? 0.18 : 0.065));
-    og.setColorAt(0.45, umberAt(palette.dark ? 0.06 : 0.020));
-    og.setColorAt(1.0, umberAt(0.0));
-    p->fillRect(QRectF(onRight ? 0.0 : (w - outerW), 0, outerW, h), og);
+        // 2D vertical headcap/tailcap ambient-occlusion boost (deepens naturally into top/bottom V-notches)
+        // + gentle upper-lamp warmth gradient + subtle organic binding-tension undulation.
+        const float endAO = 1.0f + 0.26f * (std::exp(-v * 9.0f) + std::exp(-(1.0f - v) * 9.0f));
+        const float lampY = 1.0f - 0.07f * (v - 0.32f);
+        const float wobble = 0.0042f * std::sin(v * 19.0f + 0.7f)
+                           + 0.0024f * std::sin(v * 43.0f + 2.1f)
+                           + 0.0014f * std::cos(v * 79.0f + 0.4f);
+
+        // --- Inner Spine Gutter (2D curved arch + warm paper radiosity + directional lamp) ---
+        for (int i = 0; i < gutterPx; ++i) {
+            const int x = onRight ? (pw - 1 - i) : i;
+            const float tRaw = (float(i) + 0.5f) * invGutter;
+            const float t = std::clamp(tRaw + wobble * std::exp(-tRaw * 8.0f), 0.0f, 1.0f);
+
+            // Physical open-book page arch slope dz/dx: steep near sewn spine, flattening into plateau.
+            const float slope = 1.48f * std::exp(-t * 5.6f);
+            const float invN = 1.0f / std::sqrt(1.0f + slope * slope);
+            const float nx = normalSign * slope * invN;
+            const float nz = invN;
+
+            // Directional lamp shading relative to flat horizontal paper.
+            const float ndotl = std::max(0.0f, nx * kLx + nz * kLz);
+            const float dirDark = std::max(0.0f, (kLz - ndotl) / kLz) * dirShadowGain;
+            const float dirLift = std::max(0.0f, (ndotl - kLz) / (1.0f - kLz));
+
+            // Multi-scale geometric ambient occlusion inside the facing-page V-valley.
+            const float aoCrevice = std::exp(-t * 24.0f);
+            const float aoValley  = std::exp(-t * 5.2f);
+            const float ao = (0.34f * aoCrevice + 0.66f * aoValley) * aoScale * endAO;
+
+            // Subtle warm inter-reflection glow right inside the mid-valley where facing pages bounce light.
+            const float bounceBell = std::exp(-std::pow((t - 0.14f) / 0.13f, 2.0f));
+            const float totalDark = std::clamp(ao + dirDark * (0.78f + 0.22f * endAO), 0.0f, 0.72f);
+
+            // Broad silky convex arch sheen (stronger & closer to seam on the light-facing right page!).
+            const float hiCenter = onRight ? 0.64f : 0.34f;
+            const float hiWidth  = onRight ? 0.26f : 0.24f;
+            const float archBell = std::exp(-std::pow((t - hiCenter) / hiWidth, 2.0f));
+            const float hiAmt = (archBell * crestHiGain + dirLift * (palette.dark ? 0.015f : 0.036f))
+                              * std::clamp(lampY, 0.85f, 1.12f)
+                              * (1.0f - aoCrevice * 0.85f);
+
+            uchar *px = row + x * 4;
+            float r = float(px[0]);
+            float g = float(px[1]);
+            float b = float(px[2]);
+
+            // Multiplicative warm radiosity shading (preserves cotton paper texture & ink sharpness!).
+            r *= std::max(0.10f, 1.0f - totalDark * rW);
+            g *= std::max(0.10f, 1.0f - totalDark * gW);
+            b *= std::max(0.10f, 1.0f - totalDark * bW);
+
+            // Delicate warm golden inter-reflection lift in Cream/Sepia mid-valley.
+            if (!palette.dark && bounceBell > 0.02f) {
+                const float bounce = bounceBell * (isSepia ? 4.2f : 3.0f);
+                r += bounce;
+                g += bounce * 0.62f;
+            }
+
+            // Soft convex arch specular highlight.
+            if (hiAmt > 0.001f) {
+                r += (hiR - r) * hiAmt;
+                g += (hiG - g) * hiAmt;
+                b += (hiB - b) * hiAmt;
+            }
+
+            px[0] = uchar(std::clamp(int(std::lround(r)), 0, 255));
+            px[1] = uchar(std::clamp(int(std::lround(g)), 0, 255));
+            px[2] = uchar(std::clamp(int(std::lround(b)), 0, 255));
+        }
+
+        // --- Subtle Outer Fore-Edge Micro-Bevel (multiplicative, preserves paper fibers) ---
+        for (int i = 0; i < outerPx; ++i) {
+            const int x = onRight ? i : (pw - 1 - i);
+            const float u = (float(i) + 0.5f) * invOuter;
+            const float d = std::pow(1.0f - u, 2.1f) * outerEdgeScale;
+            uchar *px = row + x * 4;
+            px[0] = uchar(std::clamp(int(std::lround(float(px[0]) * (1.0f - d * rW))), 0, 255));
+            px[1] = uchar(std::clamp(int(std::lround(float(px[1]) * (1.0f - d * gW))), 0, 255));
+            px[2] = uchar(std::clamp(int(std::lround(float(px[2]) * (1.0f - d * bW))), 0, 255));
+        }
+    }
 }
 
 MushafRenderer::PageLayers renderPageCore(const QVariantMap &page,
@@ -1829,11 +1911,8 @@ MushafRenderer::PageLayers renderPageCore(const QVariantMap &page,
             }
         }
 
-        if (directRgbaFast) {
-            QPainter gp(&image);
-            paintSpineGutterOn(&gp, w, h, spineSide, palette);
-            gp.end();
-        }
+        if (directRgbaFast)
+            paintSpineGutterOn(image, dpr, spineSide, palette);
         layers.inkLayer = std::move(image);
         layers.valid = !directRgbaFast;
         return layers;
@@ -2416,9 +2495,9 @@ MushafRenderer::PageLayers renderPageCore(const QVariantMap &page,
         }
     }
 
-    if (directRgbaFast)
-        paintSpineGutterOn(p, w, h, spineSide, palette);
     painter.end();
+    if (directRgbaFast)
+        paintSpineGutterOn(image, dpr, spineSide, palette);
     layers.inkLayer = std::move(image);
     layers.valid = !directRgbaFast;
     return layers;
@@ -2460,9 +2539,6 @@ QImage MushafRenderer::compositePage(const PageLayers &layers,
     // 1. Pre-baked archival cotton-rag paper surface (single ~0.18 ms SIMD copy directly in RGBA8888).
     QImage image = createTexturedPaperImage(pw, ph, dpr, palette, layers.pageNum);
 
-    const qreal w = logicalSize.width();
-    const qreal h = logicalSize.height();
-
     QPainter painter(&image);
     QPainter *p = &painter;
 
@@ -2479,10 +2555,9 @@ QImage MushafRenderer::compositePage(const PageLayers &layers,
         p->drawImage(QPointF(0.0, 0.0), layers.inkLayer);
     }
 
-    // 4. Hyper-realistic PBR open-book spine gutter & gentle page-arch curvature lighting.
-    paintSpineGutterOn(p, w, h, layers.spineSide, palette);
-
+    // 4. Hyper-realistic 2D warm-radiosity open-book spine gutter & convex arch curvature lighting.
     painter.end();
+    paintSpineGutterOn(image, dpr, layers.spineSide, palette);
     return image;
 }
 

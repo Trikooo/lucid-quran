@@ -2284,16 +2284,218 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         else
             updateColoredNode(root->frameNode, fv);
 
-        // Soft micro-shadow center crease (no harsh solid bar; the full PBR curved gutter
-        // and convex page-arch highlight live seamlessly in MushafRenderer!).
+        // -------------------- 3D SCULPTED OPEN-BOOK SPINE GUTTER & GULL-WING HEADCAPS --------------------
+        // Replaces the flat 1D vertical stripe with:
+        // 1. Dynamic stack-height asymmetry (updates smoothly with m_visualPage from Page 1 -> 604)
+        // 2. Vertically modulated, organically breathing micro-crevice (deeper at head/tail, softer mid-page)
+        // 3. True 3D curved gull-wing top & bottom page dip exposing the recessed hardcover spine hollow,
+        //    layered curved page-edge rim, and woven silk headband (shirazah)!
         auto &sv = root->spineVerts;
         sv.clear();
         if (!single) {
             const qreal sx = m.innerRect.left() + m.leafW;
-            const QColor cZero(shR, shG, shB, 0);
-            const QColor cMid(shR, shG, shB, pal.dark ? 115 : 42);
-            appendHGradRect(sv, QRectF(sx - 2.5, m.innerRect.top(), 2.5, m.leafH), cZero, cMid);
-            appendHGradRect(sv, QRectF(sx, m.innerRect.top(), 2.5, m.leafH), cMid, cZero);
+            const qreal topY = m.innerRect.top();
+            const qreal botY = m.innerRect.bottom();
+            const qreal pageProg = m_backend ? qBound(0.0, (m_visualPage - 1.0) / 603.0, 1.0) : 0.0;
+            // Asymmetry [-1..+1]: -1 near Page 1 (thick left stack), +1 near Page 604 (thick right stack).
+            const qreal asym = (pageProg - 0.5) * 2.0;
+            const qreal leftWeight = 1.0 - 0.55 * asym;   // [0.45..1.55] thicker on left near Page 1
+            const qreal rightWeight = 1.0 + 0.55 * asym;  // [0.45..1.55] thicker on right near Page 604
+
+            // Warm sepia-umber tint in light modes (never dull gray), deep obsidian in Night.
+            const int gR = pal.dark ? 2 : 66;
+            const int gG = pal.dark ? 3 : 42;
+            const int gB = pal.dark ? 7 : 18;
+            const int rimR = pal.dark ? 190 : 255;
+            const int rimG = pal.dark ? 202 : 250;
+            const int rimB = pal.dark ? 228 : 238;
+
+            // 1. Dynamic stack-height cast shadow + organic 2D binding crevice (24 vertical slices).
+            const qreal leftSpan = qBound(18.0, 34.0 * leftWeight, 58.0);
+            const qreal rightSpan = qBound(14.0, 28.0 * rightWeight, 50.0);
+            // Extra shadow cast into the thinner side when the opposite stack arches taller.
+            const qreal leftExtraA = (pal.dark ? 0.16 : 0.075) * qMax(0.0, asym);
+            const qreal rightExtraA = (pal.dark ? 0.16 : 0.082) * qMax(0.0, -asym);
+            const qreal baseCreviceA = pal.dark ? 0.34 : 0.145;
+
+            constexpr int kVSlices = 24;
+            auto wobbleAt = [](qreal v) -> qreal {
+                return 0.42 * std::sin(v * 15.0 + 0.6) + 0.22 * std::sin(v * 37.0 + 1.9);
+            };
+            auto endBoostAt = [](qreal v) -> qreal {
+                return 1.0 + 0.52 * (std::exp(-v * 11.0) + std::exp(-(1.0 - v) * 11.0));
+            };
+
+            for (int s = 0; s < kVSlices; ++s) {
+                const qreal v0 = qreal(s) / kVSlices;
+                const qreal v1 = qreal(s + 1) / kVSlices;
+                const qreal y0 = topY + m.leafH * v0;
+                const qreal y1 = topY + m.leafH * v1;
+                const qreal cx0 = sx + wobbleAt(v0);
+                const qreal cx1 = sx + wobbleAt(v1);
+                const qreal eb0 = endBoostAt(v0);
+                const qreal eb1 = endBoostAt(v1);
+
+                // Soft feathered micro-crevice (3.6px each side, zero harsh ruler-straight edge).
+                const float cA0 = float(qMin(0.68, baseCreviceA * eb0));
+                const float cA1 = float(qMin(0.68, baseCreviceA * eb1));
+                const qreal cw = 3.8;
+                appendColoredQuad(sv,
+                                  QPointF(cx0 - cw, y0), QPointF(cx0, y0),
+                                  QPointF(cx1 - cw, y1), QPointF(cx1, y1),
+                                  gR, gG, gB, 0.0f, gR, gG, gB, cA0,
+                                  gR, gG, gB, 0.0f, gR, gG, gB, cA1);
+                appendColoredQuad(sv,
+                                  QPointF(cx0, y0), QPointF(cx0 + cw, y0),
+                                  QPointF(cx1, y1), QPointF(cx1 + cw, y1),
+                                  gR, gG, gB, cA0, gR, gG, gB, 0.0f,
+                                  gR, gG, gB, cA1, gR, gG, gB, 0.0f);
+
+                // Dynamic asymmetric stack-height shadow (gently shifts as you flip Page 1 -> 604).
+                if (leftExtraA > 0.004) {
+                    const float a0 = float(leftExtraA * (0.82 + 0.18 * eb0));
+                    const float a1 = float(leftExtraA * (0.82 + 0.18 * eb1));
+                    appendColoredQuad(sv,
+                                      QPointF(cx0 - leftSpan, y0), QPointF(cx0, y0),
+                                      QPointF(cx1 - leftSpan, y1), QPointF(cx1, y1),
+                                      gR, gG, gB, 0.0f, gR, gG, gB, a0,
+                                      gR, gG, gB, 0.0f, gR, gG, gB, a1);
+                }
+                if (rightExtraA > 0.004) {
+                    const float a0 = float(rightExtraA * (0.82 + 0.18 * eb0));
+                    const float a1 = float(rightExtraA * (0.82 + 0.18 * eb1));
+                    appendColoredQuad(sv,
+                                      QPointF(cx0, y0), QPointF(cx0 + rightSpan, y0),
+                                      QPointF(cx1, y1), QPointF(cx1 + rightSpan, y1),
+                                      gR, gG, gB, a0, gR, gG, gB, 0.0f,
+                                      gR, gG, gB, a1, gR, gG, gB, 0.0f);
+                }
+            }
+
+            // 2. True 3D Curved Gull-Wing Top & Bottom Silhouette (Headcap & Tailcap V-Saddle)
+            //    with exposed hardcover spine hollow, curved layered page-edge rim, and woven silk headband!
+            auto appendGullWingEndcap = [&](bool isTop) {
+                const qreal dirY = isTop ? 1.0 : -1.0;
+                const qreal edgeY = isTop ? topY : botY;
+
+                const qreal halfWLeft = qBound(64.0, 86.0 * (0.88 + 0.16 * leftWeight), 108.0);
+                const qreal halfWRight = qBound(64.0, 86.0 * (0.88 + 0.16 * rightWeight), 108.0);
+                const qreal maxDip = isTop ? 10.5 : 9.2;
+
+                auto dipAt = [&](qreal x) -> qreal {
+                    const qreal dx = x - sx;
+                    const qreal span = (dx < 0.0) ? halfWLeft : halfWRight;
+                    const qreal u = qBound(0.0, std::abs(dx) / span, 1.0);
+                    // Smooth cubic-parabolic gull-wing arch into the central binding V-notch.
+                    const qreal c = 1.0 - u;
+                    return maxDip * c * c * (0.35 + 0.65 * c);
+                };
+
+                const QColor hollowDeep = pal.dark ? QColor("#050609") : QColor("#1e150e");
+                const QColor hollowMid = pal.dark ? QColor("#12151e") : QColor("#36271a");
+                const QColor edgeBandInner = pal.dark ? QColor("#222633") : QColor("#e3d6be");
+                const QColor edgeBandOuter = pal.dark ? QColor("#12151d") : QColor("#b9a585");
+
+                constexpr int kHalfSegs = 14;
+                for (int side = -1; side <= 1; side += 2) {
+                    const qreal span = (side < 0) ? halfWLeft : halfWRight;
+                    for (int i = 0; i < kHalfSegs; ++i) {
+                        const qreal u0 = qreal(i) / kHalfSegs;
+                        const qreal u1 = qreal(i + 1) / kHalfSegs;
+                        const qreal xa = sx + side * span * u0;
+                        const qreal xb = sx + side * span * u1;
+                        const qreal x0 = qMin(xa, xb);
+                        const qreal x1 = qMax(xa, xb);
+                        const qreal d0 = dipAt(x0);
+                        const qreal d1 = dipAt(x1);
+                        const qreal f0 = d0 / maxDip;
+                        const qreal f1 = d1 / maxDip;
+
+                        const qreal pageLip0 = edgeY + dirY * d0;
+                        const qreal pageLip1 = edgeY + dirY * d1;
+                        // Thin curved crescent of exposed stacked paper edges descending into the hollow.
+                        const qreal thickness0 = (1.1 + 2.4 * f0) * (d0 > 0.15 ? 1.0 : 0.0);
+                        const qreal thickness1 = (1.1 + 2.4 * f1) * (d1 > 0.15 ? 1.0 : 0.0);
+                        const qreal hollowY0 = edgeY + dirY * qMax(0.0, d0 - thickness0);
+                        const qreal hollowY1 = edgeY + dirY * qMax(0.0, d1 - thickness1);
+
+                        // A. Recessed hardcover spine hollow behind the curving pages (tapers cleanly into cover rim).
+                        const qreal covY0 = edgeY - dirY * (2.8 * f0);
+                        const qreal covY1 = edgeY - dirY * (2.8 * f1);
+                        appendColoredQuad(sv,
+                                          QPointF(x0, covY0), QPointF(x1, covY1),
+                                          QPointF(x0, hollowY0), QPointF(x1, hollowY1),
+                                          hollowMid.red(), hollowMid.green(), hollowMid.blue(), 1.0f,
+                                          hollowMid.red(), hollowMid.green(), hollowMid.blue(), 1.0f,
+                                          hollowDeep.red(), hollowDeep.green(), hollowDeep.blue(), 1.0f,
+                                          hollowDeep.red(), hollowDeep.green(), hollowDeep.blue(), 1.0f);
+
+                        // B. Curved layered cream page-edge thickness crescent right beneath the top lip.
+                        appendColoredQuad(sv,
+                                          QPointF(x0, hollowY0), QPointF(x1, hollowY1),
+                                          QPointF(x0, pageLip0), QPointF(x1, pageLip1),
+                                          edgeBandOuter.red(), edgeBandOuter.green(), edgeBandOuter.blue(), 1.0f,
+                                          edgeBandOuter.red(), edgeBandOuter.green(), edgeBandOuter.blue(), 1.0f,
+                                          edgeBandInner.red(), edgeBandInner.green(), edgeBandInner.blue(), 1.0f,
+                                          edgeBandInner.red(), edgeBandInner.green(), edgeBandInner.blue(), 1.0f);
+
+                        // C. Crisp sunlit 1.2px bevel catching light along the curved paper edge lip.
+                        const float lipHi0 = float((pal.dark ? 0.14 : 0.42) * f0);
+                        const float lipHi1 = float((pal.dark ? 0.14 : 0.42) * f1);
+                        appendColoredQuad(sv,
+                                          QPointF(x0, pageLip0), QPointF(x1, pageLip1),
+                                          QPointF(x0, pageLip0 + dirY * 1.4), QPointF(x1, pageLip1 + dirY * 1.4),
+                                          rimR, rimG, rimB, lipHi0, rimR, rimG, rimB, lipHi1,
+                                          rimR, rimG, rimB, 0.0f, rimR, rimG, rimB, 0.0f);
+
+                        // D. Soft ambient shadow bleeding inward from the curved V-notch onto the gutter.
+                        const float notchSh0 = float((pal.dark ? 0.34 : 0.16) * f0 * f0);
+                        const float notchSh1 = float((pal.dark ? 0.34 : 0.16) * f1 * f1);
+                        const qreal bleedDepth = 15.0;
+                        appendColoredQuad(sv,
+                                          QPointF(x0, pageLip0), QPointF(x1, pageLip1),
+                                          QPointF(x0, pageLip0 + dirY * bleedDepth), QPointF(x1, pageLip1 + dirY * bleedDepth),
+                                          gR, gG, gB, notchSh0, gR, gG, gB, notchSh1,
+                                          gR, gG, gB, 0.0f, gR, gG, gB, 0.0f);
+                    }
+                }
+
+                // E. Authentic miniature woven silk headband (shirazah) tucked neatly inside the spine hollow!
+                //    Alternating antique-gold & deep burgundy stitched bands shaded cylindrically in 3D.
+                const qreal bandHalfW = 13.5;
+                const qreal bandH = isTop ? 3.8 : 3.4;
+                const qreal bandBaseY = isTop ? (edgeY + 1.4) : (edgeY - 1.4 - bandH);
+                const QColor silkA = pal.dark ? QColor("#6e5c3a") : QColor("#b88d42"); // antique gold thread
+                const QColor silkB = pal.dark ? QColor("#302633") : QColor("#6b2722"); // deep burgundy silk
+                constexpr int kStitches = 11;
+                const qreal stitchW = (bandHalfW * 2.0) / kStitches;
+                for (int k = 0; k < kStitches; ++k) {
+                    const qreal sx0 = sx - bandHalfW + k * stitchW;
+                    const qreal sx1 = sx0 + stitchW;
+                    const qreal midNorm = std::abs(((k + 0.5) / kStitches) * 2.0 - 1.0);
+                    // Cylindrical lighting across the curved silk headband (brighter in center, tucked at edges).
+                    const qreal cylShade = 0.52 + 0.48 * std::sqrt(qMax(0.0, 1.0 - midNorm * midNorm * 0.88));
+                    const QColor &baseC = (k % 2 == 0) ? silkA : silkB;
+                    const int sr = qBound(0, int(baseC.red() * cylShade), 255);
+                    const int sg = qBound(0, int(baseC.green() * cylShade), 255);
+                    const int sb = qBound(0, int(baseC.blue() * cylShade), 255);
+                    const int dr = qBound(0, int(sr * 0.55), 255);
+                    const int dg = qBound(0, int(sg * 0.55), 255);
+                    const int db = qBound(0, int(sb * 0.55), 255);
+                    // Slight vertical arch following the spine saddle.
+                    const qreal archOff = (1.0 - midNorm * midNorm) * 1.1 * dirY;
+                    appendColoredQuad(sv,
+                                      QPointF(sx0, bandBaseY + archOff), QPointF(sx1, bandBaseY + archOff),
+                                      QPointF(sx0, bandBaseY + bandH + archOff), QPointF(sx1, bandBaseY + bandH + archOff),
+                                      isTop ? dr : sr, isTop ? dg : sg, isTop ? db : sb, 0.96f,
+                                      isTop ? dr : sr, isTop ? dg : sg, isTop ? db : sb, 0.96f,
+                                      isTop ? sr : dr, isTop ? sg : dg, isTop ? sb : db, 0.96f,
+                                      isTop ? sr : dr, isTop ? sg : dg, isTop ? sb : db, 0.96f);
+                }
+            };
+
+            appendGullWingEndcap(true);
+            appendGullWingEndcap(false);
         }
         if (!softwareMode)
             updateColoredNode(root->spineNode, sv);
