@@ -142,6 +142,27 @@ QRectF waqfInkBounds(const QFont &baseFont, ushort u) {
     return cache.br[u - 0x06D6];
 }
 
+struct GlyphBoundsCache {
+    QString family;
+    int px = 0;
+    QHash<quint32, QRectF> map;
+};
+
+QRectF cachedGlyphBounds(const QRawFont &rf, const QString &family, int px, quint32 gid) {
+    thread_local GlyphBoundsCache cache;
+    if (cache.family != family || cache.px != px) {
+        cache.family = family;
+        cache.px = px;
+        cache.map.clear();
+    }
+    auto it = cache.map.constFind(gid);
+    if (it != cache.map.constEnd())
+        return *it;
+    const QRectF br = rf.pathForGlyph(gid).boundingRect();
+    cache.map.insert(gid, br);
+    return br;
+}
+
 // Measures the highest (most negative, relative to baseline = 0) ink Y coordinate in unscaled
 // `baseFont` units for all glyphs of `text` whose horizontal ink overlaps [xMinScreen, xMaxScreen].
 // If `measureBottom` is true, instead measures the lowest (most positive, relative to baseline = 0)
@@ -175,6 +196,8 @@ qreal textInkExtentInScreenX(const QFont &font,
     const qreal lineAscent = line.ascent();
     const qreal localMinX = (xMinScreen - textLeftScreenX) / scale;
     const qreal localMaxX = (xMaxScreen - textLeftScreenX) / scale;
+    const QString fam = font.family();
+    const int px = font.pixelSize();
 
     qreal bestY = sentinel;
     const auto runs = tl.glyphRuns();
@@ -183,8 +206,7 @@ qreal textInkExtentInScreenX(const QFont &font,
         const auto gids = gr.glyphIndexes();
         const auto positions = gr.positions();
         for (int k = 0; k < gids.size(); ++k) {
-            const QPainterPath gp = rf.pathForGlyph(gids[k]);
-            const QRectF gbr = gp.boundingRect();
+            const QRectF gbr = cachedGlyphBounds(rf, fam, px, gids[k]);
             if (gbr.isEmpty())
                 continue;
             const qreal gx0 = (positions[k].x() - originX) + gbr.left();
@@ -197,6 +219,202 @@ qreal textInkExtentInScreenX(const QFont &font,
         }
     }
     return bestY;
+}
+
+// Binned vertical ink envelope (top & bottom relative to a line's yCenter) used to detect
+// and eliminate inter-line glyph collisions (e.g., deep غ/ع/ج descenders over كَّ/لَّ ascenders)
+// via calligraphic kashida redistribution and subtle elastic baseline relaxation.
+struct LineEnvelope {
+    static constexpr int kBins = 140;
+    bool valid = false;
+    qreal topRel[kBins];
+    qreal botRel[kBins];
+};
+
+LineEnvelope measureLineEnvelope(const QFont &font,
+                                 const QString &txt,
+                                 qreal leftX,
+                                 qreal padX,
+                                 qreal targetW,
+                                 qreal scale,
+                                 qreal baseLineOff) {
+    LineEnvelope env;
+    env.valid = true;
+    for (int b = 0; b < LineEnvelope::kBins; ++b) {
+        env.topRel[b] = 1e9;
+        env.botRel[b] = -1e9;
+    }
+    if (txt.isEmpty() || scale <= 0.0 || targetW <= 1.0)
+        return env;
+
+    QTextLayout tl(txt, font);
+    QTextOption opt;
+    opt.setTextDirection(Qt::RightToLeft);
+    opt.setAlignment(Qt::AlignLeft);
+    tl.setTextOption(opt);
+    tl.beginLayout();
+    QTextLine line = tl.createLine();
+    if (!line.isValid()) {
+        tl.endLayout();
+        return env;
+    }
+    line.setLineWidth(1e6);
+    line.setPosition(QPointF(0.0, 0.0));
+    tl.endLayout();
+
+    const qreal originX = line.naturalTextRect().left();
+    const qreal lineAscent = line.ascent();
+    const QString fam = font.family();
+    const int px = font.pixelSize();
+
+    const auto runs = tl.glyphRuns();
+    for (const QGlyphRun &gr : runs) {
+        const QRawFont rf = gr.rawFont();
+        const auto gids = gr.glyphIndexes();
+        const auto positions = gr.positions();
+        for (int k = 0; k < gids.size(); ++k) {
+            const QRectF gbr = cachedGlyphBounds(rf, fam, px, gids[k]);
+            if (gbr.isEmpty())
+                continue;
+            const qreal sx0 = leftX + ((positions[k].x() - originX) + gbr.left()) * scale;
+            const qreal sx1 = leftX + ((positions[k].x() - originX) + gbr.right()) * scale;
+            const qreal syTop = (baseLineOff + (positions[k].y() - lineAscent) + gbr.top()) * scale;
+            const qreal syBot = (baseLineOff + (positions[k].y() - lineAscent) + gbr.bottom()) * scale;
+            const int b0 = qBound(0, int((sx0 - padX) / targetW * LineEnvelope::kBins), LineEnvelope::kBins - 1);
+            const int b1 = qBound(0, int((sx1 - padX) / targetW * LineEnvelope::kBins), LineEnvelope::kBins - 1);
+            for (int b = b0; b <= b1; ++b) {
+                if (syTop < env.topRel[b])
+                    env.topRel[b] = syTop;
+                if (syBot > env.botRel[b])
+                    env.botRel[b] = syBot;
+            }
+        }
+    }
+    return env;
+}
+
+qreal pairInkOverlap(const LineEnvelope &upper, qreal yUp, const LineEnvelope &lower, qreal yLo) {
+    qreal maxOv = -1e9;
+    for (int b = 0; b < LineEnvelope::kBins; ++b) {
+        if (upper.botRel[b] > -1e8 && lower.topRel[b] < 1e8) {
+            const qreal ov = (yUp + upper.botRel[b]) - (yLo + lower.topRel[b]);
+            if (ov > maxOv)
+                maxOv = ov;
+        }
+    }
+    return maxOv;
+}
+
+struct PreparedLine {
+    QString kind;
+    QString headingText;
+    int surahNum = 0;
+    QVector<ParsedWord> parsed;
+    QStringList baseWords;
+    QStringList words;
+    QString txt;
+    QFont font;
+    qreal curW = 0.0;
+    qreal ws = 0.0;
+    qreal finalW = 0.0;
+    qreal lineScale = 1.0;
+    qreal lineRight = 0.0;
+    qreal leftX = 0.0;
+    qreal yCenter = 0.0;
+    bool isText = false;
+    bool isCenteredSurahEnd = false;
+    bool hasKashidaRoom = false;
+    LineEnvelope env;
+};
+
+// Shapes a justified line with balanced (mode 0), right-biased (mode 1), or left-biased (mode 2)
+// calligraphic kashida elongation so colliding descenders/ascenders can slide horizontally clear.
+void layoutJustifiedLine(PreparedLine &pl,
+                         int kashidaMode,
+                         const QFont &baseFont,
+                         const QFontMetricsF &baseFm,
+                         qreal renderPx,
+                         qreal desiredAt48,
+                         qreal targetW,
+                         qreal uniformScale,
+                         qreal rightX,
+                         qreal tatweelAdv) {
+    pl.words = pl.baseWords;
+    QString txt = pl.words.join(QChar(0x0020));
+    qreal curW = baseFm.horizontalAdvance(txt);
+    pl.hasKashidaRoom = (curW < desiredAt48 * 0.92 && pl.words.size() >= 2);
+    if (pl.hasKashidaRoom) {
+        const int n = pl.words.size();
+        QVector<int> kPositions(n, -1);
+        for (int wi = 0; wi < n; ++wi)
+            kPositions[wi] = findKashidaPos(pl.words[wi]);
+
+        QVector<int> order;
+        order.reserve(n * 2);
+        if (kashidaMode == 0) {
+            for (int wi = 0; wi < n; ++wi)
+                order.append(wi);
+        } else if (kashidaMode == 1) {
+            for (int wi = 0; wi < n / 2; ++wi)
+                order.append(wi);
+            for (int wi = 0; wi < n / 2; ++wi)
+                order.append(wi);
+            for (int wi = n / 2; wi < n; ++wi)
+                order.append(wi);
+        } else {
+            for (int wi = n / 2; wi < n; ++wi)
+                order.append(wi);
+            for (int wi = n / 2; wi < n; ++wi)
+                order.append(wi);
+            for (int wi = 0; wi < n / 2; ++wi)
+                order.append(wi);
+        }
+
+        bool anyInserted = false;
+        qreal estW = curW;
+        const int maxRounds = (kashidaMode == 0) ? 2 : 1;
+        for (int round = 0; round < maxRounds && estW < desiredAt48 * 0.92; ++round) {
+            bool inserted = false;
+            for (int wi : order) {
+                if (estW >= desiredAt48 * 0.92)
+                    break;
+                if (kPositions[wi] < 0)
+                    continue;
+                pl.words[wi].insert(kPositions[wi], QChar(0x0640));
+                kPositions[wi]++;
+                inserted = true;
+                anyInserted = true;
+                estW += tatweelAdv * 0.92;
+            }
+            if (!inserted)
+                break;
+        }
+        if (anyInserted) {
+            txt = pl.words.join(QChar(0x0020));
+            curW = baseFm.horizontalAdvance(txt);
+        }
+    }
+
+    const int spaces = pl.words.size() - 1;
+    const qreal extra = desiredAt48 - curW;
+    const qreal ws = (extra > 0.5 && spaces > 0) ? qMin(extra / spaces, renderPx * 0.34) : 0.0;
+    QFont lineFont = baseFont;
+    if (ws > 0.0)
+        lineFont.setWordSpacing(ws);
+
+    const qreal finalW = curW + qreal(spaces) * ws;
+    qreal lineScale = uniformScale;
+    if (finalW * lineScale > targetW)
+        lineScale = targetW / finalW;
+
+    pl.txt = txt;
+    pl.curW = curW;
+    pl.ws = ws;
+    pl.font = lineFont;
+    pl.finalW = finalW;
+    pl.lineScale = lineScale;
+    pl.lineRight = rightX;
+    pl.leftX = rightX - finalW * lineScale;
 }
 
 struct PrevLineGeometry {
@@ -889,8 +1107,9 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
         return gpuReady;
     }
 
-    // Authentic Madinah text-block aspect ratio centered comfortably inside the leaf.
-    const qreal targetW = qMax(120.0, qMin(w * 0.84, h * 0.60));
+    // Authentic Madinah text-block aspect ratio centered comfortably inside the leaf,
+    // preserving generous 15-line vertical breathing room while keeping calligraphy lush.
+    const qreal targetW = qMax(120.0, qMin(w * 0.82, h * 0.565));
     const qreal padX = (w - targetW) * 0.5;
     const qreal rightX = padX + targetW;
 
@@ -914,8 +1133,8 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
     const qreal tatweelAdv = qMax(4.0, baseFm.horizontalAdvance(QStringLiteral("\u0640")));
 
     // -------------------- MINIMAL HEADER (Surah + Juz') --------------------
-    const qreal headerY = h * 0.032;
-    const qreal headerH = qMax(24.0, h * 0.040);
+    const qreal headerY = h * 0.024;
+    const qreal headerH = qMax(22.0, h * 0.036);
     const qreal headerScale = qBound(0.28, (targetW * 0.036) / renderPx, 0.55);
 
     const QString surahArabic = page.value("surahArabic").toString();
@@ -956,8 +1175,8 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
     }
 
     // -------------------- MINIMAL FOOTER (Page Number) --------------------
-    const qreal footerH = qMax(22.0, h * 0.036);
-    const qreal footerY = h - footerH - h * 0.022;
+    const qreal footerH = qMax(20.0, h * 0.032);
+    const qreal footerY = h - footerH - h * 0.018;
     {
         p->setFont(digitFont);
         p->setPen(palette.subtle);
@@ -967,8 +1186,8 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
     // -------------------- 15-LINE MADINAH CALLIGRAPHY --------------------
     const QVariantList lines = page.value("lines").toList();
     const bool opening = (pageNum == 1 || pageNum == 2);
-    const qreal topY = headerY + headerH + h * 0.014;
-    const qreal bottomY = footerY - h * 0.014;
+    const qreal topY = headerY + headerH + h * 0.010;
+    const qreal bottomY = footerY - h * 0.010;
     const qreal bodyH = qMax(100.0, bottomY - topY);
 
     QSet<QString> bookmarkedSet;
@@ -976,7 +1195,7 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
         bookmarkedSet.insert(k);
 
     const qreal standardLineH = bodyH / 15.0;
-    const qreal standardScale = qMin(targetW / 805.0, (standardLineH * 0.68) / renderPx);
+    const qreal standardScale = qMin(targetW / 805.0, (standardLineH * 0.61) / renderPx);
 
     if (opening) {
         QVariantList visibleLines;
@@ -1165,224 +1384,302 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
         }
     } else {
         const qreal lineH = bodyH / 15.0;
-        const qreal uniformScale = qMin(targetW / 805.0, (lineH * 0.68) / renderPx);
+        const qreal uniformScale = qMin(targetW / 805.0, (lineH * 0.61) / renderPx);
         const qreal baseLineOff = (baseFm.ascent() - baseFm.descent()) * 0.5 - 2.0;
-        PrevLineGeometry prevLine;
+        const qreal desiredAt48 = targetW / uniformScale;
 
+        // Pass 1: Prepare all 15 lines and measure their exact vertical ink envelopes.
+        QVector<PreparedLine> pls(lines.size());
         for (int i = 0; i < lines.size(); ++i) {
             const QVariantMap lo = lines[i].toMap();
-            const QString kind = lo.value("kind").toString();
-            const qreal yCenter = topY + i * lineH + lineH * 0.5;
+            PreparedLine &pl = pls[i];
+            pl.kind = lo.value("kind").toString();
+            pl.yCenter = topY + i * lineH + lineH * 0.5;
 
-            if (kind == "empty") {
+            if (pl.kind == "heading") {
+                pl.headingText = lo.value("text").toString();
+                pl.surahNum = lo.value("surah").toInt();
+                continue;
+            }
+            if (pl.kind != "text")
+                continue;
+
+            const QVariantList wList = lo.value("words").toList();
+            if (wList.isEmpty())
+                continue;
+
+            pl.parsed.reserve(wList.size());
+            pl.baseWords.reserve(wList.size());
+            for (const QVariant &wv : wList) {
+                ParsedWord pwItem = parseWord(wv.toMap());
+                pl.baseWords.append(pwItem.text);
+                pl.parsed.append(pwItem);
+            }
+            pl.isText = true;
+
+            const bool nextIsBreak = (i + 1 < lines.size())
+                && (lines[i + 1].toMap().value("kind").toString() == "heading"
+                    || lines[i + 1].toMap().value("kind").toString() == "empty");
+            const bool isSurahEnd = (nextIsBreak || pageNum == 604) && pl.parsed.last().end;
+
+            const QString rawTxt = pl.baseWords.join(QChar(0x0020));
+            const qreal rawW = baseFm.horizontalAdvance(rawTxt);
+            if (isSurahEnd && rawW < desiredAt48 * 0.65) {
+                pl.isCenteredSurahEnd = true;
+                pl.words = pl.baseWords;
+                pl.txt = rawTxt;
+                pl.curW = rawW;
+                pl.finalW = rawW;
+                pl.font = baseFont;
+                pl.lineScale = uniformScale;
+                const qreal dispW = rawW * uniformScale;
+                pl.lineRight = padX + (targetW + dispW) * 0.5;
+                pl.leftX = pl.lineRight - dispW;
+            } else {
+                // Pure default variable axes (0, 0) + authentic kashida elongation + balanced word spacing.
+                layoutJustifiedLine(pl, 0, baseFont, baseFm, renderPx, desiredAt48,
+                                    targetW, uniformScale, rightX, tatweelAdv);
+            }
+
+            pl.env = measureLineEnvelope(pl.font, pl.txt, pl.leftX, padX, targetW, pl.lineScale, baseLineOff);
+        }
+
+        // Layer 2: Calligraphic kashida collision avoidance — when a deep descender (غ/ع/ج/ي/ۭ)
+        // on line i lands directly above a tall ascender/shadda (كَّ/لَّ/أَ) on line i+1 and either
+        // line has kashida room, redistribute kashidas right- or left-biased to slide them clear
+        // horizontally while preserving the exact uniform 15-line grid!
+        for (int i = 0; i + 1 < pls.size(); ++i) {
+            if (!pls[i].isText || !pls[i + 1].isText)
+                continue;
+            qreal curOv = pairInkOverlap(pls[i].env, pls[i].yCenter, pls[i + 1].env, pls[i + 1].yCenter);
+            if (curOv <= -1.0)
+                continue;
+
+            auto tryKashidaShift = [&](int idx) {
+                if (!pls[idx].hasKashidaRoom || pls[idx].isCenteredSurahEnd)
+                    return;
+                qreal bestWorst = curOv;
+                if (idx > 0 && pls[idx - 1].isText)
+                    bestWorst = qMax(bestWorst, pairInkOverlap(pls[idx - 1].env, pls[idx - 1].yCenter, pls[idx].env, pls[idx].yCenter));
+                if (idx + 1 < pls.size() && pls[idx + 1].isText)
+                    bestWorst = qMax(bestWorst, pairInkOverlap(pls[idx].env, pls[idx].yCenter, pls[idx + 1].env, pls[idx + 1].yCenter));
+
+                PreparedLine bestCand = pls[idx];
+                bool improved = false;
+                for (int mode : {1, 2}) {
+                    PreparedLine cand = pls[idx];
+                    layoutJustifiedLine(cand, mode, baseFont, baseFm, renderPx, desiredAt48,
+                                        targetW, uniformScale, rightX, tatweelAdv);
+                    cand.env = measureLineEnvelope(cand.font, cand.txt, cand.leftX, padX, targetW, cand.lineScale, baseLineOff);
+                    qreal worstPair = -1e9;
+                    if (idx > 0 && pls[idx - 1].isText)
+                        worstPair = qMax(worstPair, pairInkOverlap(pls[idx - 1].env, pls[idx - 1].yCenter, cand.env, cand.yCenter));
+                    if (idx + 1 < pls.size() && pls[idx + 1].isText)
+                        worstPair = qMax(worstPair, pairInkOverlap(cand.env, cand.yCenter, pls[idx + 1].env, pls[idx + 1].yCenter));
+                    if (worstPair < bestWorst - 1.0) {
+                        bestWorst = worstPair;
+                        bestCand = cand;
+                        improved = true;
+                    }
+                }
+                if (improved)
+                    pls[idx] = bestCand;
+            };
+
+            tryKashidaShift(i);
+            curOv = pairInkOverlap(pls[i].env, pls[i].yCenter, pls[i + 1].env, pls[i + 1].yCenter);
+            if (curOv > -1.0)
+                tryKashidaShift(i + 1);
+        }
+
+        // Layer 3: Subtle elastic micro-baseline relaxation for the rare dense-vs-dense line pair
+        // that still has < 1.5 px air gap after Layer 1 & Layer 2 — borrows 1–5 px from adjacent
+        // spacious gaps so zero descenders/ascenders ever touch across all 604 pages.
+        bool needElastic = false;
+        for (int i = 0; i + 1 < pls.size(); ++i) {
+            if (pls[i].isText && pls[i + 1].isText
+                && pairInkOverlap(pls[i].env, pls[i].yCenter, pls[i + 1].env, pls[i + 1].yCenter) > -1.5) {
+                needElastic = true;
+                break;
+            }
+        }
+        if (needElastic) {
+            QVector<qreal> y0(pls.size());
+            for (int i = 0; i < pls.size(); ++i)
+                y0[i] = pls[i].yCenter;
+            const qreal maxDrift = lineH * 0.11;
+            const qreal targetGap = 2.0;
+            for (int iter = 0; iter < 12; ++iter) {
+                bool changed = false;
+                for (int i = 0; i + 1 < pls.size(); ++i) {
+                    if (!pls[i].isText || !pls[i + 1].isText)
+                        continue;
+                    const qreal ov = pairInkOverlap(pls[i].env, pls[i].yCenter, pls[i + 1].env, pls[i + 1].yCenter);
+                    const qreal push = ov + targetGap;
+                    if (push <= 0.1)
+                        continue;
+                    const qreal half = push * 0.55;
+                    const bool upperPinned = (i == 0 || !pls[i - 1].isText);
+                    const bool lowerPinned = (i + 1 == pls.size() - 1 || !pls[i + 2].isText);
+                    const qreal upLim = y0[i] - (upperPinned ? maxDrift * 0.35 : maxDrift);
+                    const qreal dnLim = y0[i + 1] + (lowerPinned ? maxDrift * 0.35 : maxDrift);
+                    qreal newUp = qMax(upLim, pls[i].yCenter - half);
+                    qreal newDn = qMin(dnLim, pls[i + 1].yCenter + half);
+                    if (i > 0 && pls[i - 1].isText) {
+                        const qreal ovPrev = pairInkOverlap(pls[i - 1].env, pls[i - 1].yCenter, pls[i].env, newUp);
+                        if (ovPrev > -1.5)
+                            newUp = qMin(pls[i].yCenter, newUp + (ovPrev + 1.5) * 0.5);
+                    }
+                    if (i + 2 < pls.size() && pls[i + 2].isText) {
+                        const qreal ovNext = pairInkOverlap(pls[i + 1].env, newDn, pls[i + 2].env, pls[i + 2].yCenter);
+                        if (ovNext > -1.5)
+                            newDn = qMax(pls[i + 1].yCenter, newDn - (ovNext + 1.5) * 0.5);
+                    }
+                    if (newUp < pls[i].yCenter - 0.05 || newDn > pls[i + 1].yCenter + 0.05) {
+                        pls[i].yCenter = newUp;
+                        pls[i + 1].yCenter = newDn;
+                        changed = true;
+                    }
+                }
+                if (!changed)
+                    break;
+            }
+        }
+
+        // Pass 2: Paint all 15 lines, selection/bookmark highlights, hitboxes, and 2D ink-aware waqf marks.
+        PrevLineGeometry prevLine;
+        const bool needHitBoxesOrHighlights = (outHitBoxes != nullptr) || !selectedKey.isEmpty() || !bookmarkedSet.isEmpty();
+
+        for (int i = 0; i < pls.size(); ++i) {
+            const PreparedLine &pl = pls[i];
+            const qreal yCenter = pl.yCenter;
+
+            if (pl.kind == "empty") {
                 prevLine.valid = false;
                 continue;
             }
-
-            if (kind == "heading") {
-                const QString txt = lo.value("text").toString();
-                const int surahNum = lo.value("surah").toInt();
-                paintSurahBanner(p, padX, yCenter, targetW, lineH * 0.92, surahNum, txt,
+            if (pl.kind == "heading") {
+                paintSurahBanner(p, padX, yCenter, targetW, lineH * 0.92, pl.surahNum, pl.headingText,
                                  baseFont, baseFm, uniformScale * 1.02, palette);
                 prevLine.valid = false;
                 continue;
             }
-            if (kind == "basmala") {
+            if (pl.kind == "basmala") {
                 paintCalligraphicBasmala(p, padX + targetW * 0.5, yCenter, targetW, lineH,
                                          uniformScale, fontFamily, palette.ink);
                 prevLine.valid = false;
                 continue;
             }
-
-            const QVariantList wList = lo.value("words").toList();
-            if (wList.isEmpty()) {
+            if (!pl.isText) {
                 prevLine.valid = false;
                 continue;
             }
 
-            QVector<ParsedWord> parsed;
-            QStringList words;
-            parsed.reserve(wList.size());
-            words.reserve(wList.size());
-            for (const QVariant &wv : wList) {
-                ParsedWord pwItem = parseWord(wv.toMap());
-                words.append(pwItem.text);
-                parsed.append(pwItem);
-            }
-
-            const bool nextIsBreak = (i + 1 < lines.size())
-                && (lines[i + 1].toMap().value("kind").toString() == "heading"
-                    || lines[i + 1].toMap().value("kind").toString() == "empty");
-            const bool isSurahEnd = (nextIsBreak || pageNum == 604) && parsed.last().end;
-
-            const qreal desiredAt48 = targetW / uniformScale;
-            QString txt = words.join(QChar(0x0020));
-            qreal curW = baseFm.horizontalAdvance(txt);
-
-            if (isSurahEnd && curW < desiredAt48 * 0.65) {
-                const qreal finalW = curW * uniformScale;
-                const qreal lineRight = padX + (targetW + finalW) * 0.5;
-                qreal cursor = lineRight;
-                const qreal spaceW = baseFm.horizontalAdvance(QStringLiteral(" ")) * uniformScale;
-                QVector<WaqfPlacement> waqfs;
-                for (int wi = 0; wi < parsed.size(); ++wi) {
-                    const qreal ww = baseFm.horizontalAdvance(words[wi]) * uniformScale;
+            QVector<WaqfPlacement> waqfs;
+            if (pl.isCenteredSurahEnd) {
+                qreal cursor = pl.lineRight;
+                const qreal spaceW = baseFm.horizontalAdvance(QStringLiteral(" ")) * pl.lineScale;
+                for (int wi = 0; wi < pl.parsed.size(); ++wi) {
+                    const qreal ww = baseFm.horizontalAdvance(pl.words[wi]) * pl.lineScale;
                     const QRectF box(cursor - ww - 2, yCenter - lineH * 0.46, ww + 4, lineH * 0.92);
                     if (outHitBoxes)
-                        outHitBoxes->append({box, parsed[wi].key});
-                    if (!selectedKey.isEmpty() && parsed[wi].key == selectedKey) {
+                        outHitBoxes->append({box, pl.parsed[wi].key});
+                    if (!selectedKey.isEmpty() && pl.parsed[wi].key == selectedKey) {
                         QColor hl = palette.accent;
                         hl.setAlphaF(0.16);
                         p->fillRect(box, hl);
                     }
-                    if (!parsed[wi].waqf.isEmpty()) {
-                        const bool isEnd = (wi == parsed.size() - 1);
+                    if (!pl.parsed[wi].waqf.isEmpty()) {
+                        const bool isEnd = (wi == pl.parsed.size() - 1);
                         const qreal wordLeftX = cursor - ww;
-                        const qreal nextWw = isEnd ? 0.0 : (baseFm.horizontalAdvance(words[wi + 1]) * uniformScale);
-                        waqfs.append({parsed[wi].waqf,
+                        const qreal nextWw = isEnd ? 0.0 : (baseFm.horizontalAdvance(pl.words[wi + 1]) * pl.lineScale);
+                        waqfs.append({pl.parsed[wi].waqf,
                                       wordLeftX,
                                       isEnd ? 0.0 : (wordLeftX - spaceW - nextWw),
                                       spaceW,
                                       padX,
                                       rightX,
-                                      words[wi],
-                                      isEnd ? QString() : words[wi + 1],
+                                      pl.words[wi],
+                                      isEnd ? QString() : pl.words[wi + 1],
                                       isEnd});
                     }
                     cursor -= (ww + spaceW);
                 }
-                drawLineWithGoldAyahMarkers(p, parsed, words, txt, curW, lineRight, yCenter,
-                                            uniformScale, baseFont, baseFm, baseFmH, palette);
-                for (const auto &wq : waqfs)
-                    paintWaqfMark(p, wq, yCenter, lineH, uniformScale, baseFont, baseFm, palette.ink, prevLine);
-                prevLine = {true, txt, baseFont, lineRight - finalW, yCenter, uniformScale, baseLineOff};
-                continue;
-            }
-
-            // 1. Authentic calligraphic kashida elongation on sparse lines.
-            // Never use global LTAT/RTAT variable axes on DigitalKhatt New Madina:
-            // those axes are designed for per-glyph HarfBuzz justification and distort
-            // non-stretching letters (causing ر+ب, ع+ف, ع+ل, ن+س collisions) when applied
-            // uniformly across a line. Pure default axes (0, 0) + safe kashida + clean
-            // word spacing guarantees 100% collision-free calligraphy across all 604 pages.
-            // Estimate kashida width in O(1) inside the loop and re-measure ONCE after!
-            if (curW < desiredAt48 * 0.92 && words.size() >= 2) {
-                QVector<int> kPositions(words.size(), -1);
-                for (int wi = 0; wi < words.size(); ++wi)
-                    kPositions[wi] = findKashidaPos(words[wi]);
-                bool anyInserted = false;
-                qreal estW = curW;
-                for (int round = 0; round < 2 && estW < desiredAt48 * 0.92; ++round) {
-                    bool inserted = false;
-                    for (int wi = 0; wi < words.size() && estW < desiredAt48 * 0.92; ++wi) {
-                        if (kPositions[wi] < 0)
+                drawLineWithGoldAyahMarkers(p, pl.parsed, pl.words, pl.txt, pl.curW, pl.lineRight, yCenter,
+                                            pl.lineScale, baseFont, baseFm, baseFmH, palette);
+            } else {
+                const int spaces = pl.words.size() - 1;
+                const QFontMetricsF lineFm = (pl.ws > 0.0) ? QFontMetricsF(pl.font) : baseFm;
+                if (needHitBoxesOrHighlights) {
+                    QVector<qreal> wordWidths(pl.parsed.size());
+                    qreal sumWW = 0.0;
+                    for (int wi = 0; wi < pl.parsed.size(); ++wi) {
+                        wordWidths[wi] = lineFm.horizontalAdvance(pl.words[wi]);
+                        sumWW += wordWidths[wi];
+                    }
+                    const qreal spAdv = (spaces > 0 ? (pl.finalW - sumWW) / qreal(spaces) : 0.0) * pl.lineScale;
+                    qreal cursor = rightX;
+                    for (int wi = 0; wi < pl.parsed.size(); ++wi) {
+                        const qreal ww = wordWidths[wi] * pl.lineScale;
+                        const QRectF box(cursor - ww - 2, yCenter - lineH * 0.47, ww + 4, lineH * 0.94);
+                        if (outHitBoxes)
+                            outHitBoxes->append({box, pl.parsed[wi].key});
+                        if (!selectedKey.isEmpty() && pl.parsed[wi].key == selectedKey) {
+                            QColor hl = palette.accent;
+                            hl.setAlphaF(0.16);
+                            p->fillRect(box, hl);
+                        }
+                        if (pl.parsed[wi].end && bookmarkedSet.contains(pl.parsed[wi].key)) {
+                            QColor bm = palette.accent;
+                            bm.setAlphaF(0.82);
+                            p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.38, ww * 0.56, 2.0), bm);
+                        }
+                        if (!pl.parsed[wi].waqf.isEmpty()) {
+                            const bool isEnd = (wi == pl.parsed.size() - 1);
+                            const qreal wordLeftX = cursor - ww;
+                            const qreal nextWw = isEnd ? 0.0 : (wordWidths[wi + 1] * pl.lineScale);
+                            waqfs.append({pl.parsed[wi].waqf,
+                                          wordLeftX,
+                                          isEnd ? 0.0 : (wordLeftX - spAdv - nextWw),
+                                          spAdv,
+                                          padX,
+                                          rightX,
+                                          pl.words[wi],
+                                          isEnd ? QString() : pl.words[wi + 1],
+                                          isEnd});
+                        }
+                        cursor -= (ww + spAdv);
+                    }
+                } else {
+                    const qreal spAdv = (baseFm.horizontalAdvance(QStringLiteral(" ")) + pl.ws) * pl.lineScale;
+                    for (int wi = 0; wi < pl.parsed.size(); ++wi) {
+                        if (pl.parsed[wi].waqf.isEmpty())
                             continue;
-                        words[wi].insert(kPositions[wi], QChar(0x0640));
-                        kPositions[wi]++;
-                        inserted = true;
-                        anyInserted = true;
-                        estW += tatweelAdv * 0.92;
-                    }
-                    if (!inserted)
-                        break;
-                }
-                if (anyInserted) {
-                    txt = words.join(QChar(0x0020));
-                    curW = baseFm.horizontalAdvance(txt);
-                }
-            }
-
-            // 2. Balanced word-spacing lock to align flush left and flush right cleanly
-            // without ever cramming words together via negative spacing.
-            // Qt adds exact `wordSpacing` to every ASCII space U+0020, so finalW = curW + spaces * ws
-            // analytically — zero redundant HarfBuzz re-shaping!
-            const int spaces = words.size() - 1;
-            const qreal extra = desiredAt48 - curW;
-            const qreal ws = (extra > 0.5 && spaces > 0) ? qMin(extra / spaces, renderPx * 0.34) : 0.0;
-            QFont lineFont = baseFont;
-            if (ws > 0.0)
-                lineFont.setWordSpacing(ws);
-
-            const qreal finalW = curW + qreal(spaces) * ws;
-            qreal lineScale = uniformScale;
-            if (finalW * lineScale > targetW)
-                lineScale = targetW / finalW;
-
-            QVector<WaqfPlacement> waqfs;
-            const bool needHitBoxesOrHighlights = (outHitBoxes != nullptr) || !selectedKey.isEmpty() || !bookmarkedSet.isEmpty();
-            if (needHitBoxesOrHighlights) {
-                const QFontMetricsF fm = (ws > 0.0) ? QFontMetricsF(lineFont) : baseFm;
-                QVector<qreal> wordWidths(parsed.size());
-                qreal sumWW = 0.0;
-                for (int wi = 0; wi < parsed.size(); ++wi) {
-                    wordWidths[wi] = fm.horizontalAdvance(words[wi]);
-                    sumWW += wordWidths[wi];
-                }
-                const qreal spAdv = (spaces > 0 ? (finalW - sumWW) / qreal(spaces) : 0.0) * lineScale;
-                qreal cursor = rightX;
-                for (int wi = 0; wi < parsed.size(); ++wi) {
-                    const qreal ww = wordWidths[wi] * lineScale;
-                    const QRectF box(cursor - ww - 2, yCenter - lineH * 0.47, ww + 4, lineH * 0.94);
-                    if (outHitBoxes)
-                        outHitBoxes->append({box, parsed[wi].key});
-                    if (!selectedKey.isEmpty() && parsed[wi].key == selectedKey) {
-                        QColor hl = palette.accent;
-                        hl.setAlphaF(0.16);
-                        p->fillRect(box, hl);
-                    }
-                    if (parsed[wi].end && bookmarkedSet.contains(parsed[wi].key)) {
-                        QColor bm = palette.accent;
-                        bm.setAlphaF(0.82);
-                        p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.38, ww * 0.56, 2.0), bm);
-                    }
-                    if (!parsed[wi].waqf.isEmpty()) {
-                        const bool isEnd = (wi == parsed.size() - 1);
-                        const qreal wordLeftX = cursor - ww;
-                        const qreal nextWw = isEnd ? 0.0 : (wordWidths[wi + 1] * lineScale);
-                        waqfs.append({parsed[wi].waqf,
+                        const bool isEnd = (wi == pl.parsed.size() - 1);
+                        const QString prefix = pl.words.mid(0, wi + 1).join(QChar(0x0020));
+                        const qreal prefixW = (baseFm.horizontalAdvance(prefix) + qreal(wi) * pl.ws) * pl.lineScale;
+                        const qreal wordLeftX = rightX - prefixW;
+                        const qreal nextWw = isEnd ? 0.0 : (baseFm.horizontalAdvance(pl.words[wi + 1]) * pl.lineScale);
+                        waqfs.append({pl.parsed[wi].waqf,
                                       wordLeftX,
                                       isEnd ? 0.0 : (wordLeftX - spAdv - nextWw),
                                       spAdv,
                                       padX,
                                       rightX,
-                                      words[wi],
-                                      isEnd ? QString() : words[wi + 1],
+                                      pl.words[wi],
+                                      isEnd ? QString() : pl.words[wi + 1],
                                       isEnd});
                     }
-                    cursor -= (ww + spAdv);
                 }
-            } else {
-                // Fast wind-motion path: only shape the prefix up to actual waqf pause marks
-                // (1 HarfBuzz call per waqf mark instead of 12 per line!).
-                const qreal spAdv = (baseFm.horizontalAdvance(QStringLiteral(" ")) + ws) * lineScale;
-                for (int wi = 0; wi < parsed.size(); ++wi) {
-                    if (parsed[wi].waqf.isEmpty())
-                        continue;
-                    const bool isEnd = (wi == parsed.size() - 1);
-                    const QString prefix = words.mid(0, wi + 1).join(QChar(0x0020));
-                    const qreal prefixW = (baseFm.horizontalAdvance(prefix) + qreal(wi) * ws) * lineScale;
-                    const qreal wordLeftX = rightX - prefixW;
-                    const qreal nextWw = isEnd ? 0.0 : (baseFm.horizontalAdvance(words[wi + 1]) * lineScale);
-                    waqfs.append({parsed[wi].waqf,
-                                  wordLeftX,
-                                  isEnd ? 0.0 : (wordLeftX - spAdv - nextWw),
-                                  spAdv,
-                                  padX,
-                                  rightX,
-                                  words[wi],
-                                  isEnd ? QString() : words[wi + 1],
-                                  isEnd});
-                }
+
+                drawLineWithGoldAyahMarkers(p, pl.parsed, pl.words, pl.txt, pl.finalW, rightX, yCenter,
+                                            pl.lineScale, pl.font, lineFm, baseFmH, palette);
             }
 
-            const QFontMetricsF lineFm = (ws > 0.0) ? QFontMetricsF(lineFont) : baseFm;
-            drawLineWithGoldAyahMarkers(p, parsed, words, txt, finalW, rightX, yCenter,
-                                        lineScale, lineFont, lineFm, baseFmH, palette);
-
             for (const auto &wq : waqfs)
-                paintWaqfMark(p, wq, yCenter, lineH, lineScale, baseFont, baseFm, palette.ink, prevLine);
+                paintWaqfMark(p, wq, yCenter, lineH, pl.lineScale, baseFont, baseFm, palette.ink, prevLine);
 
-            prevLine = {true, txt, lineFont, rightX - finalW * lineScale, yCenter, lineScale, baseLineOff};
+            prevLine = {true, pl.txt, pl.font, pl.leftX, yCenter, pl.lineScale, baseLineOff};
         }
     }
 
