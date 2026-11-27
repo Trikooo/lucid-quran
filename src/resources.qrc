@@ -2,6 +2,7 @@
     <qresource prefix="/">
         <file>Main.qml</file>
         <file>MadinaText.qml</file>
+        <file>Kbd.qml</file>
         <file>CommandPalette.qml</file>
         <file>SurahDrawer.qml</file>
         <file>BookmarksSheet.qml</file>

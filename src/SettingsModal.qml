@@ -48,13 +48,13 @@ Item {
         id: rowItem
         property string title: ""
         property string subtitle: ""
-        property string shortcut: ""
+        property var keys: []
         property bool checked: false
         property bool dimmed: false
         signal toggled()
 
         Layout.fillWidth: true
-        Layout.preferredHeight: 46
+        Layout.preferredHeight: 48
         radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
         color: rowHover.hovered ? theme.surfaceRaised : "transparent"
         opacity: dimmed ? 0.62 : 1.0
@@ -79,25 +79,14 @@ Item {
                         color: theme.uiText
                         font.pixelSize: 13
                         font.bold: true
+                        Layout.alignment: Qt.AlignVCenter
                     }
 
-                    Rectangle {
-                        visible: rowItem.shortcut !== ""
-                        width: keyLbl.implicitWidth + 10
-                        height: 18
-                        radius: 4
-                        color: theme.surfaceRaised
-                        border.color: theme.surfaceBorder
-                        border.width: 1
-
-                        Text {
-                            id: keyLbl
-                            anchors.centerIn: parent
-                            text: rowItem.shortcut
-                            color: theme.uiMuted
-                            font.family: "monospace"
-                            font.pixelSize: 10
-                        }
+                    Kbd {
+                        visible: rowItem.keys && rowItem.keys.length > 0
+                        keys: rowItem.keys
+                        compact: true
+                        Layout.alignment: Qt.AlignVCenter
                     }
                 }
 
@@ -247,15 +236,15 @@ Item {
                                 color: theme.uiText
                                 font.pixelSize: 13
                                 font.bold: true
+                                Layout.alignment: Qt.AlignVCenter
                             }
 
                             Item { Layout.fillWidth: true }
 
-                            Text {
+                            Kbd {
                                 text: "T"
-                                color: theme.uiMuted
-                                font.family: "monospace"
-                                font.pixelSize: 10
+                                compact: true
+                                Layout.alignment: Qt.AlignVCenter
                             }
                         }
 
@@ -333,15 +322,15 @@ Item {
                                 color: theme.uiText
                                 font.pixelSize: 13
                                 font.bold: true
+                                Layout.alignment: Qt.AlignVCenter
                             }
 
                             Item { Layout.fillWidth: true }
 
-                            Text {
+                            Kbd {
                                 text: "V"
-                                color: theme.uiMuted
-                                font.family: "monospace"
-                                font.pixelSize: 10
+                                compact: true
+                                Layout.alignment: Qt.AlignVCenter
                             }
                         }
 
@@ -408,7 +397,7 @@ Item {
                     ToggleRow {
                         title: qsTr("Tajweed colors")
                         subtitle: qsTr("Color-code Madd, Ghunnah, Qalqalah, and Tafkheem")
-                        shortcut: "C"
+                        keys: ["C"]
                         checked: backend.tajweed
                         onToggled: backend.toggleTajweed()
                     }
@@ -416,7 +405,7 @@ Item {
                     ToggleRow {
                         title: qsTr("Printed Tajweed legend")
                         subtitle: qsTr("Print rule key on the bottom margin of the pages")
-                        shortcut: "R"
+                        keys: ["R"]
                         checked: backend.tajweedLegend
                         dimmed: !backend.tajweed
                         onToggled: backend.toggleTajweedLegend()
@@ -436,7 +425,7 @@ Item {
                     ToggleRow {
                         title: qsTr("Quick action bar")
                         subtitle: qsTr("Show floating controls along the bottom edge")
-                        shortcut: "Ctrl+."
+                        keys: ["Ctrl", "."]
                         checked: root.quickHudVisible
                         onToggled: root.toggleQuickHudRequested()
                     }
@@ -444,7 +433,7 @@ Item {
                     ToggleRow {
                         title: qsTr("Performance HUD")
                         subtitle: qsTr("Display live FPS and render timing telemetry")
-                        shortcut: "F3"
+                        keys: ["F3"]
                         checked: root.perfHudVisible
                         onToggled: root.togglePerfHudRequested()
                     }
@@ -452,7 +441,7 @@ Item {
                     ToggleRow {
                         title: qsTr("Fullscreen")
                         subtitle: qsTr("Distraction-free fullscreen reading")
-                        shortcut: "F11"
+                        keys: ["F11"]
                         checked: root.isFullscreen
                         onToggled: root.toggleFullscreenRequested()
                     }
@@ -471,7 +460,7 @@ Item {
 
                 Rectangle {
                     width: scRow.implicitWidth + 18
-                    height: 30
+                    height: 32
                     radius: Math.max(5, Math.min(7, theme.panelRadius - 3))
                     color: scHover.hovered ? theme.surfaceRaised : "transparent"
                     border.color: theme.surfaceBorder
@@ -480,14 +469,11 @@ Item {
                     Row {
                         id: scRow
                         anchors.centerIn: parent
-                        spacing: 6
+                        spacing: 7
 
-                        Text {
+                        Kbd {
                             text: "?"
-                            color: theme.accent
-                            font.family: "monospace"
-                            font.bold: true
-                            font.pixelSize: 12
+                            compact: true
                             anchors.verticalCenter: parent.verticalCenter
                         }
 
@@ -509,10 +495,22 @@ Item {
 
                 Item { Layout.fillWidth: true }
 
-                Text {
-                    text: qsTr("Esc or , to close")
-                    color: theme.uiMuted
-                    font.pixelSize: 11
+                Row {
+                    spacing: 6
+                    Layout.alignment: Qt.AlignVCenter
+
+                    Kbd {
+                        text: "Esc"
+                        compact: true
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    Text {
+                        text: qsTr("to close")
+                        color: theme.uiMuted
+                        font.pixelSize: 11
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
                 }
             }
         }

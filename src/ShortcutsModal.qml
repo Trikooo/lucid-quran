@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 
 // Keyboard cheat sheet modal (opened with ?), driven by KeyRouter.
+// Uses tactile keycap boxes (Kbd) with zero "+" clutter.
 Item {
     id: root
     visible: opacity > 0
@@ -26,22 +27,27 @@ Item {
 
     component KeyRow: RowLayout {
         id: kr
-        property string keys: ""
+        property var chords: []
         property string label: ""
         Layout.fillWidth: true
         spacing: 12
 
-        Text {
-            text: kr.keys
-            color: theme.accent
-            font.pixelSize: 11
-            font.family: "monospace"
-            font.bold: true
-            Layout.minimumWidth: 116
+        Item {
+            Layout.preferredWidth: 150
+            Layout.preferredHeight: kbd.implicitHeight
+
+            Kbd {
+                id: kbd
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                chords: kr.chords
+                compact: true
+            }
         }
 
         Text {
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             text: kr.label
             color: theme.uiText
             font.pixelSize: 12
@@ -71,8 +77,8 @@ Item {
 
     Rectangle {
         anchors.centerIn: parent
-        width: Math.min(parent.width - 56, 780)
-        height: Math.min(parent.height - 56, 560)
+        width: Math.min(parent.width - 56, 860)
+        height: Math.min(parent.height - 48, mainCol.implicitHeight + 48)
         radius: Math.max(8, Math.min(12, theme.panelRadius))
         color: theme.surface
         border.color: theme.surfaceBorder
@@ -81,6 +87,7 @@ Item {
         Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
         ColumnLayout {
+            id: mainCol
             anchors.fill: parent
             anchors.margins: 24
             spacing: 16
@@ -97,55 +104,60 @@ Item {
 
                 Item { Layout.fillWidth: true }
 
-                Text {
+                Kbd {
                     text: "Esc"
-                    font.pixelSize: 11
-                    color: theme.uiMuted
+                    compact: true
+                    Layout.alignment: Qt.AlignVCenter
                 }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: theme.surfaceBorder
             }
 
             RowLayout {
                 Layout.fillWidth: true
-                Layout.fillHeight: true
                 spacing: 28
 
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
-                    spacing: 9
+                    spacing: 8
 
                     GroupHeading { label: qsTr("READING") }
-                    KeyRow { keys: "Space  →  L"; label: qsTr("Next page") }
-                    KeyRow { keys: "⇧Space  ←  H"; label: qsTr("Previous page") }
-                    KeyRow { keys: "]  ["; label: qsTr("Next or previous surah") }
-                    KeyRow { keys: "}  {"; label: qsTr("Next or previous juz") }
-                    KeyRow { keys: "gg  G"; label: qsTr("First or last page") }
-                    KeyRow { keys: "42g"; label: qsTr("Jump to page N (e.g. 42g)") }
-                    KeyRow { keys: "Ctrl+O  Ctrl+I"; label: qsTr("Jump back or forward in history") }
+                    KeyRow { chords: [["Space"], ["→"], ["L"]];      label: qsTr("Next page") }
+                    KeyRow { chords: [["⇧", "Space"], ["←"], ["H"]]; label: qsTr("Previous page") }
+                    KeyRow { chords: [["]"], ["["]];                 label: qsTr("Next or previous surah") }
+                    KeyRow { chords: [["}"], ["{"]];                 label: qsTr("Next or previous juz") }
+                    KeyRow { chords: [["g", "g"], ["G"]];            label: qsTr("First or last page") }
+                    KeyRow { chords: [["42", "g"]];                  label: qsTr("Jump to page N (e.g. 42g)") }
+                    KeyRow { chords: [["Ctrl", "O"], ["Ctrl", "I"]]; label: qsTr("Jump back or forward") }
+                    KeyRow { chords: [["J"], ["K"], ["↓"], ["↑"]];   label: qsTr("Focus next or previous verse") }
+                    KeyRow { chords: [["M"]];                        label: qsTr("Toggle bookmark ribbon") }
+                    KeyRow { chords: [["Y"]];                        label: qsTr("Copy focused verse or page") }
                 }
 
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
-                    spacing: 9
+                    spacing: 8
 
                     GroupHeading { label: qsTr("NAVIGATION & TOOLS") }
-                    KeyRow { keys: "/  Ctrl+K"; label: qsTr("Omni-search (page, verse, surah, Arabic)") }
-                    KeyRow { keys: "S"; label: qsTr("Surah index (114 surahs)") }
-                    KeyRow { keys: "B"; label: qsTr("Bookmarks & khatmah progress") }
-                    KeyRow { keys: "J  K  ↓  ↑"; label: qsTr("Focus next or previous verse") }
-                    KeyRow { keys: "M"; label: qsTr("Toggle bookmark ribbon") }
-                    KeyRow { keys: "Y"; label: qsTr("Copy focused verse or current page") }
-                    KeyRow { keys: "T"; label: qsTr("Cycle paper palette (Paper / Night / Sepia)") }
-                    KeyRow { keys: "C  ⇧T"; label: qsTr("Toggle Tajweed colors") }
-                    KeyRow { keys: "R  ⇧C"; label: qsTr("Toggle printed Tajweed legend") }
-                    KeyRow { keys: "V"; label: qsTr("Toggle two-page spread / single page") }
-                    KeyRow { keys: ",  Ctrl+,"; label: qsTr("Open settings") }
-                    KeyRow { keys: "Ctrl+."; label: qsTr("Toggle quick action bar") }
-                    KeyRow { keys: "I"; label: qsTr("Show reading status") }
-                    KeyRow { keys: "F  F11"; label: qsTr("Toggle fullscreen") }
-                    KeyRow { keys: "F3"; label: qsTr("Toggle FPS & performance HUD") }
-                    KeyRow { keys: "Q"; label: qsTr("Quit") }
+                    KeyRow { chords: [["/"], ["Ctrl", "K"]];         label: qsTr("Omni-search (page, verse, surah, Arabic)") }
+                    KeyRow { chords: [["S"]];                        label: qsTr("Surah index (114 surahs)") }
+                    KeyRow { chords: [["B"]];                        label: qsTr("Bookmarks & khatmah progress") }
+                    KeyRow { chords: [["T"]];                        label: qsTr("Cycle theme (Paper / Night / Sepia)") }
+                    KeyRow { chords: [["C"], ["⇧", "T"]];            label: qsTr("Toggle Tajweed colors") }
+                    KeyRow { chords: [["R"], ["⇧", "C"]];            label: qsTr("Toggle printed Tajweed legend") }
+                    KeyRow { chords: [["V"]];                        label: qsTr("Toggle two-page spread / single page") }
+                    KeyRow { chords: [[","], ["Ctrl", ","]];         label: qsTr("Open settings") }
+                    KeyRow { chords: [["Ctrl", "."]];                label: qsTr("Toggle quick action bar") }
+                    KeyRow { chords: [["I"]];                        label: qsTr("Show reading status") }
+                    KeyRow { chords: [["F"], ["F11"]];               label: qsTr("Toggle fullscreen") }
+                    KeyRow { chords: [["F3"]];                       label: qsTr("Toggle FPS & performance HUD") }
+                    KeyRow { chords: [["Q"]];                        label: qsTr("Quit") }
                 }
             }
         }
