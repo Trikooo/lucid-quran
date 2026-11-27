@@ -949,16 +949,26 @@ BookCurlItem::BookMetrics BookCurlItem::computeMetrics() const {
     const bool single = m_backend && m_backend->singlePage();
     const qreal progress = m_backend ? qBound(0.0, (m_visualPage - 1.0) / 603.0, 1.0) : 0.0;
 
+    if (single) {
+        // Dedicated single-page reader layout: center one standalone Mushaf page at authentic
+        // portrait book proportions (~0.71 aspect ratio) with calm desk margins and zero gutter!
+        m.coverRimX = 0.0;
+        m.coverRimY = 0.0;
+        m.leftStackW = 0.0;
+        m.rightStackW = 0.0;
+        const qreal leafH = qMax(40.0, h);
+        const qreal leafW = qBound(40.0, qMin(w - 24.0, leafH * 0.715), w);
+        const qreal innerLeft = (w - leafW) * 0.5;
+        m.innerRect = QRectF(innerLeft, 0.0, leafW, leafH);
+        m.leafW = leafW;
+        m.leafH = leafH;
+        return m;
+    }
+
     m.coverRimX = 6.0;
     m.coverRimY = 5.0;
-
-    if (single) {
-        m.leftStackW = 5.0 + 11.0 * (1.0 - progress);
-        m.rightStackW = 4.0 + 11.0 * progress;
-    } else {
-        m.leftStackW = 5.0 + 15.0 * (1.0 - progress);
-        m.rightStackW = 5.0 + 15.0 * progress;
-    }
+    m.leftStackW = 5.0 + 15.0 * (1.0 - progress);
+    m.rightStackW = 5.0 + 15.0 * progress;
 
     const qreal innerLeft = m.coverRimX + m.leftStackW;
     const qreal innerRight = w - m.coverRimX - m.rightStackW;
@@ -966,7 +976,7 @@ BookCurlItem::BookMetrics BookCurlItem::computeMetrics() const {
     const qreal innerBottom = h - m.coverRimY;
 
     m.innerRect = QRectF(innerLeft, innerTop, qMax(40.0, innerRight - innerLeft), qMax(40.0, innerBottom - innerTop));
-    m.leafW = single ? m.innerRect.width() : m.innerRect.width() * 0.5;
+    m.leafW = m.innerRect.width() * 0.5;
     m.leafH = m.innerRect.height();
     return m;
 }
@@ -987,7 +997,7 @@ MushafRenderer::Palette BookCurlItem::currentPalette() const {
 
 QString BookCurlItem::spineSideForPage(int pageNum) const {
     if (!m_backend || m_backend->singlePage())
-        return QStringLiteral("right");
+        return QString(); // Standalone single page: ZERO book spine gutter shadow!
     return (pageNum % 2 == 1) ? QStringLiteral("left") : QStringLiteral("right");
 }
 
@@ -1273,9 +1283,9 @@ bool BookCurlItem::areTurnPagesCached(int fromPage, int toPage, int dir) const {
     const bool single = m_backend->singlePage();
     if (single) {
         const int fP = (dir > 0) ? fromPage : toPage;
-        const int bP = (dir > 0) ? toPage : fromPage;
-        return m_cache.contains(cacheKey(fP, QStringLiteral("right")))
-            && m_cache.contains(cacheKey(bP, QStringLiteral("right")));
+        const int uP = (dir > 0) ? toPage : fromPage;
+        return m_cache.contains(cacheKey(fP, QString()))
+            && m_cache.contains(cacheKey(uP, QString()));
     }
     const int oldStart = m_backend->spreadStartFor(fromPage);
     const int newStart = m_backend->spreadStartFor(toPage);
@@ -1297,9 +1307,9 @@ void BookCurlItem::requestTurnPagesAsync(int fromPage, int toPage, int dir, int 
     const bool single = m_backend->singlePage();
     if (single) {
         const int fP = (dir > 0) ? fromPage : toPage;
-        const int bP = (dir > 0) ? toPage : fromPage;
-        requestPageAsync(fP, QStringLiteral("right"), priority);
-        requestPageAsync(bP, QStringLiteral("right"), priority);
+        const int uP = (dir > 0) ? toPage : fromPage;
+        requestPageAsync(fP, QString(), priority);
+        requestPageAsync(uP, QString(), priority);
         return;
     }
     const int oldStart = m_backend->spreadStartFor(fromPage);
@@ -1426,7 +1436,7 @@ void BookCurlItem::prepareVisiblePages(bool allowSyncFallback) {
 
     if (m_curls.isEmpty()) {
         if (single) {
-            needPage(m_displayPage, QStringLiteral("right"));
+            needPage(m_displayPage, QString());
         } else {
             const int s = m_backend->spreadStartFor(m_displayPage);
             const int leftP = (s + 1 <= m_backend->totalPages()) ? s + 1 : 0;
@@ -1440,7 +1450,7 @@ void BookCurlItem::prepareVisiblePages(bool allowSyncFallback) {
     const ActiveCurl &bottom = m_curls.first();
     const ActiveCurl &top = m_curls.last();
     if (single) {
-        needPage(top.underPage, QStringLiteral("right"));
+        needPage((top.dir > 0) ? top.underPage : bottom.underPage, QString());
     } else {
         const int baseLeftPage = (top.dir > 0) ? top.underPage : bottom.oppositePage;
         const int baseRightPage = (top.dir > 0) ? bottom.oppositePage : top.underPage;
@@ -1448,9 +1458,9 @@ void BookCurlItem::prepareVisiblePages(bool allowSyncFallback) {
         needPage(baseRightPage, QStringLiteral("left"));
     }
     for (const ActiveCurl &c : m_curls) {
-        const QString frontSpine = c.single ? QStringLiteral("right")
+        const QString frontSpine = c.single ? QString()
             : (c.dir > 0 ? QStringLiteral("right") : QStringLiteral("left"));
-        const QString backSpine = c.single ? QStringLiteral("right")
+        const QString backSpine = c.single ? QString()
             : (c.dir > 0 ? QStringLiteral("left") : QStringLiteral("right"));
         needPage(c.frontPage, frontSpine);
         needPage(c.backPage, backSpine);
@@ -1570,13 +1580,17 @@ void BookCurlItem::onVsyncTick() {
 QPointF BookCurlItem::constrainFinger(const QPointF &grab, const QPointF &raw,
                                       int dir, const BookMetrics &m) const {
     const bool single = m_backend && m_backend->singlePage();
-    const qreal spineX = m.leafW;
-
     QPointF f = raw;
     f.setY(qBound(-m.leafH * 0.16, f.y(), m.leafH * 1.16));
 
+    if (single) {
+        f.setX(qBound(0.0, f.x(), m.leafW));
+        return f;
+    }
+
+    const qreal spineX = m.leafW;
     if (dir > 0)
-        f.setX(qBound(2.0, f.x(), single ? m.leafW * 1.98 : m.leafW * 2.0));
+        f.setX(qBound(2.0, f.x(), m.leafW * 2.0));
     else
         f.setX(qBound(0.0, f.x(), m.leafW * 2.0 - 2.0));
 
@@ -1701,12 +1715,12 @@ void BookCurlItem::launchTurnSheet(int fromPage, int toPage, int newDir) {
 
     if (single) {
         curl.frontPage = (curl.dir > 0) ? fromPage : toPage;
-        curl.backPage = (curl.dir > 0) ? toPage : fromPage;
+        curl.backPage = curl.frontPage;
         curl.underPage = (curl.dir > 0) ? toPage : fromPage;
         curl.oppositePage = 0;
         curl.grabLocal = QPointF(0.0, gy);
-        curl.startFinger = (curl.dir > 0) ? QPointF(4.0, gy) : QPointF(m.leafW * 1.92, gy);
-        curl.targetFinger = (curl.dir > 0) ? QPointF(m.leafW * 1.96, gy) : QPointF(2.0, gy);
+        curl.startFinger = (curl.dir > 0) ? QPointF(2.0, gy) : QPointF(m.leafW - 2.0, gy);
+        curl.targetFinger = (curl.dir > 0) ? QPointF(m.leafW, gy) : QPointF(0.0, gy);
         curl.fingerLocal = curl.startFinger;
     } else {
         const int oldStart = m_backend->spreadStartFor(fromPage);
@@ -1860,11 +1874,11 @@ void BookCurlItem::previewWind() {
         const qreal gy = grabYs[i] * m.leafH;
         if (single) {
             c.frontPage = curS;
-            c.backPage = nxtS;
+            c.backPage = curS;
             c.underPage = nxtS;
             c.grabLocal = QPointF(0.0, gy);
-            c.startFinger = QPointF(4.0, gy);
-            c.targetFinger = QPointF(m.leafW * 1.96, gy);
+            c.startFinger = QPointF(2.0, gy);
+            c.targetFinger = QPointF(m.leafW, gy);
         } else {
             c.frontPage = curS + 1;
             c.backPage = nxtS;
@@ -1906,11 +1920,11 @@ void BookCurlItem::previewCurl(qreal progress, qreal grabYRatio) {
         const int p = m_backend->page();
         const int nextP = qMin(m_backend->totalPages(), p + 1);
         curl.frontPage = p;
-        curl.backPage = nextP;
+        curl.backPage = p;
         curl.underPage = nextP;
         curl.grabLocal = QPointF(0.0, gy);
-        curl.startFinger = QPointF(4.0, gy);
-        curl.targetFinger = QPointF(m.leafW * 1.96, gy);
+        curl.startFinger = QPointF(2.0, gy);
+        curl.targetFinger = QPointF(m.leafW, gy);
     } else {
         const int s = m_backend->spreadStartFor(m_backend->page());
         const int ns = qMin(m_backend->totalPages() - 1, s + 2);
@@ -1938,6 +1952,13 @@ void BookCurlItem::finalizeCurl(const ActiveCurl &c) {
             if (c.dir > 0) m_backend->nextTurn();
             else m_backend->previousTurn();
         }
+        m_displayPage = m_backend->page();
+        m_frameDirty = true;
+    } else if (c.backendCommitted) {
+        // User caught a keyboard-triggered airborne page mid-flight and pulled it back to cancel!
+        m_ignoreNextTurnSignal = true;
+        if (c.dir > 0) m_backend->previousTurn();
+        else m_backend->nextTurn();
         m_displayPage = m_backend->page();
         m_frameDirty = true;
     }
@@ -2011,8 +2032,7 @@ void BookCurlItem::advanceAnimations() {
         bool finished = false;
         if (c.useSpring) {
             // Critically damped spring with guaranteed zero-overshoot & zero-snap gliding settle:
-            // glides smoothly all the way to sub-pixel rest (phase within 0.0007 -> < 1 px)
-            // without ever clamping/stalling or snapping the final corner flat!
+            // glides smoothly all the way to sub-pixel rest (< 1 px) with zero stall or snap!
             constexpr qreal omega = 9.2;
             const qreal decay = std::exp(-omega * dtSec);
 
@@ -2020,7 +2040,6 @@ void BookCurlItem::advanceAnimations() {
             const qreal nextDisp = (disp + (c.phaseVel + disp * omega) * dtSec) * decay;
             const qreal nextVel = (c.phaseVel - (c.phaseVel + disp * omega) * (omega * dtSec)) * decay;
 
-            // Detect clean crossing of target so fast flicks never stall against the clamp!
             const bool crossedTarget = (c.springTarget <= 0.0 && nextDisp <= 0.0)
                                     || (c.springTarget >= 1.0 && nextDisp >= 0.0);
             if (crossedTarget) {
@@ -2031,36 +2050,19 @@ void BookCurlItem::advanceAnimations() {
                 c.phaseVel = nextVel;
             }
 
-            const qreal vDisp = c.verticalPeel;
-            const qreal nextV = (vDisp + (c.verticalPeelVel + vDisp * omega) * dtSec) * decay;
-            if (nextV <= 0.0) {
-                c.verticalPeel = 0.0;
-                c.verticalPeelVel = 0.0;
-            } else {
-                c.verticalPeel = nextV;
-                c.verticalPeelVel = (c.verticalPeelVel - (c.verticalPeelVel + vDisp * omega) * (omega * dtSec)) * decay;
-            }
-
-            // Couple vertical drag lift smoothly to the page's phase arch envelope so the corner
-            // straightens gracefully as it glides home instead of lingering and snapping at the end!
-            const qreal maxLift = m.leafH * 0.36 * std::sin(c.phase * kPi);
+            // Couple vertical drag lift smoothly to the page's phase arch envelope so any diagonal
+            // tilt straightens gracefully as it glides home instead of snapping at the end!
+            const qreal maxLift = m.leafH * 0.40 * std::sin(c.phase * kPi);
             c.dragLiftY *= std::exp(-dtSec * 12.0);
             c.dragLiftY = qBound(-maxLift, c.dragLiftY, maxLift);
 
-            const qreal vPx = c.verticalPeel * m.leafH * 0.52;
-            const qreal effHoriz = std::hypot(c.phase * span, vPx * 0.44);
-            const qreal fx = (c.dir > 0) ? qMin(span, effHoriz) : qMax(0.0, span - effHoriz);
-            const qreal fy = (c.verticalMode != 0)
-                ? (c.grabLocal.y() + qreal(c.verticalMode) * vPx + c.dragLiftY * 0.25)
-                : (c.grabLocal.y() + c.dragLiftY);
-            c.fingerLocal = QPointF(fx, fy);
-            c.progress = qBound(0.0, std::hypot(c.phase, c.verticalPeel * 0.38), 1.0);
+            const qreal fx = (c.dir > 0) ? (c.phase * span) : (span * (1.0 - c.phase));
+            c.fingerLocal = QPointF(fx, c.grabLocal.y() + c.dragLiftY);
+            c.progress = c.phase;
 
             if (std::abs(c.phase - c.springTarget) < 0.0008
-                && c.verticalPeel < 0.001
                 && std::abs(c.dragLiftY) < 0.8) {
                 c.phase = c.springTarget;
-                c.verticalPeel = 0.0;
                 c.dragLiftY = 0.0;
                 c.progress = c.springTarget;
                 finished = true;
@@ -2120,12 +2122,37 @@ void BookCurlItem::mousePressEvent(QMouseEvent *event) {
     m_dragVel = QPointF(0.0, 0.0);
     m_movedEnoughToCurl = false;
     m_dragging = true;
+    setKeepMouseGrab(true);
+
+    // Apple Books Mid-Air Page Catch: if the user grabs a single page that is still gliding
+    // after release (or a calm single keyboard flip), catch THAT EXACT PAGE right in place
+    // with 0.0 px jump instead of committing it early and glitching into an opposite-page flip!
+    if (m_curls.size() == 1 && !m_curls.first().interactive && m_pendingLaunches.isEmpty()) {
+        const BookMetrics m = computeMetrics();
+        const QPointF localPos = pos - m.innerRect.topLeft();
+        ActiveCurl &c = m_curls.first();
+        stopAnimLoop();
+        c.interactive = true;
+        c.useSpring = false;
+        c.phaseVel = 0.0;
+        c.windStrength = 0.0;
+        c.dragAnchorX = localPos.x();
+        c.dragAnchorPhase = qBound(0.002, c.progress, 0.998);
+        c.phase = c.dragAnchorPhase;
+        c.progress = c.dragAnchorPhase;
+        c.dragLiftY = c.fingerLocal.y() - c.grabLocal.y();
+        m_movedEnoughToCurl = true;
+        setCursor(Qt::ClosedHandCursor);
+        update();
+    }
+
     event->accept();
 }
 
 void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
     if (!m_dragging || !m_backend)
         return;
+    event->accept();
 
     const BookMetrics m = computeMetrics();
     const QPointF pos = event->position();
@@ -2138,23 +2165,22 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
 
     const QPointF delta = pos - m_pressPos;
     if (!m_movedEnoughToCurl) {
-        if (std::hypot(delta.x(), delta.y()) < 8.0)
+        if (std::hypot(delta.x(), delta.y()) < 6.0)
             return;
 
         const bool single = m_backend->singlePage();
         const QPointF localPress = m_pressPos - m.innerRect.topLeft();
 
-        // Always interact with the physical leaf actually under the user's cursor!
-        // Never hijack the opposite page when dragging vertically or outward.
+        // Always interact with the physical leaf under the user's cursor in two-page mode;
+        // in single-page mode, drag left->right turns forward (+1) and right->left turns back (-1).
         int dir = 0;
         if (single) {
-            dir = (delta.x() >= -2.0) ? 1 : -1;
+            dir = (delta.x() >= 0.0) ? 1 : -1;
         } else {
             dir = (localPress.x() < m.leafW) ? 1 : -1;
         }
 
-        // If the user is pulling purely OUTWARD away from the spine (impossible on a bound book),
-        // ignore gracefully instead of glitching or hijacking the opposite leaf.
+        // In two-page mode, ignore pure outward pulls away from the spine.
         const qreal towardSpine = delta.x() * qreal(dir);
         if (!single && towardSpine < -8.0 && std::abs(delta.x()) > std::abs(delta.y()) * 1.15) {
             return;
@@ -2163,10 +2189,12 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
         const int curStart = single ? m_backend->page() : m_backend->spreadStartFor(m_backend->page());
         if (dir > 0 && (single ? curStart >= m_backend->totalPages() : curStart + 2 > m_backend->totalPages())) {
             m_dragging = false;
+            setKeepMouseGrab(false);
             return;
         }
         if (dir < 0 && (single ? curStart <= 1 : curStart - 2 < 1)) {
             m_dragging = false;
+            setKeepMouseGrab(false);
             return;
         }
 
@@ -2180,39 +2208,25 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
             m_curls.removeFirst();
         }
 
-        // Detect omnidirectional grab intent:
-        // Only activate vertical top-down / bottom-up corner peel when the initial pull is
-        // predominantly vertical (|dy| > |dx| * 1.65, within ~30 deg of vertical) — never on
-        // diagonal page turns so slow diagonal mouse drags never freeze!
-        int vMode = 0;
-        if (std::abs(delta.y()) > std::abs(delta.x()) * 1.65) {
-            if (delta.y() > 0 && localPress.y() < m.leafH * 0.55)
-                vMode = 1;  // Top-down corner peel
-            else if (delta.y() < 0 && localPress.y() > m.leafH * 0.45)
-                vMode = -1; // Bottom-up corner peel
-        }
-
         ActiveCurl curl;
         curl.dir = dir;
         curl.single = single;
         curl.interactive = true;
         curl.backendCommitted = false;
-        curl.verticalMode = vMode;
+        curl.dragAnchorX = localPress.x();
+        curl.dragAnchorPhase = 0.0;
 
-        const qreal outerX = (single || dir > 0) ? 0.0 : m.leafW * 2.0;
-        const qreal grabY = (vMode == 1) ? 0.0
-            : (vMode == -1) ? m.leafH
-            : qBound(m.leafH * 0.08, localPress.y(), m.leafH * 0.92);
+        const qreal grabY = qBound(m.leafH * 0.04, localPress.y(), m.leafH * 0.96);
 
         if (single) {
             const int p = m_backend->page();
             const int targetP = (dir > 0) ? p + 1 : p - 1;
             curl.frontPage = (dir > 0) ? p : targetP;
-            curl.backPage = (dir > 0) ? targetP : p;
+            curl.backPage = curl.frontPage;
             curl.underPage = (dir > 0) ? targetP : p;
             curl.grabLocal = QPointF(0.0, grabY);
-            curl.pressOffsetX = qBound(0.0, localPress.x(), m.leafW * 0.65);
         } else {
+            const qreal outerX = (dir > 0) ? 0.0 : m.leafW * 2.0;
             const int oldRight = curStart;
             const int oldLeft = (curStart + 1 <= m_backend->totalPages()) ? curStart + 1 : 0;
             const int nextStart = (dir > 0) ? curStart + 2 : curStart - 2;
@@ -2224,14 +2238,12 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
                 curl.underPage = newLeft;
                 curl.oppositePage = oldRight;
                 curl.grabLocal = QPointF(outerX, grabY);
-                curl.pressOffsetX = qBound(0.0, localPress.x(), m.leafW * 0.72);
             } else {
                 curl.frontPage = oldRight;
                 curl.backPage = newLeft;
                 curl.underPage = newRight;
                 curl.oppositePage = oldLeft;
                 curl.grabLocal = QPointF(outerX, grabY);
-                curl.pressOffsetX = qBound(0.0, m.leafW * 2.0 - localPress.x(), m.leafW * 0.72);
             }
         }
 
@@ -2242,47 +2254,39 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
         emit flippingChanged();
     }
 
-    if (!m_curls.isEmpty() && m_curls.last().interactive) {
-        ActiveCurl &c = m_curls.last();
+    // Locate the active interactive curl explicitly (never fails even if another sheet existed).
+    ActiveCurl *active = nullptr;
+    for (int i = m_curls.size() - 1; i >= 0; --i) {
+        if (m_curls[i].interactive) {
+            active = &m_curls[i];
+            break;
+        }
+    }
+    if (active) {
+        ActiveCurl &c = *active;
         const QPointF localPos = pos - m.innerRect.topLeft();
         const qreal span = c.single ? m.leafW : m.leafW * 2.0;
 
-        const qreal travelSpan = qMax(80.0, span - c.pressOffsetX);
-        const qreal movedX = (c.dir > 0)
-            ? (localPos.x() - c.pressOffsetX)
-            : ((span - c.pressOffsetX) - localPos.x());
-        c.phase = qBound(0.0, movedX / travelSpan, 0.996);
+        // Unified, strictly monotonic 1:1 cursor-to-phase mapping (ZERO modal verticalMode
+        // lock-in, ZERO plateaus, ZERO jumps on both fresh grabs and mid-air catches!):
+        const qreal dx = (c.dir > 0) ? (localPos.x() - c.dragAnchorX) : (c.dragAnchorX - localPos.x());
+        const qreal fwdSpan = qMax(80.0, (c.dir > 0) ? (span - c.dragAnchorX) : c.dragAnchorX);
+        const qreal bwdSpan = qMax(80.0, (c.dir > 0) ? c.dragAnchorX : (span - c.dragAnchorX));
+        const qreal rawPhase = (dx >= 0.0)
+            ? (c.dragAnchorPhase + (1.0 - c.dragAnchorPhase) * (dx / fwdSpan))
+            : (c.dragAnchorPhase + c.dragAnchorPhase * (dx / bwdSpan));
+        c.phase = qBound(0.002, rawPhase, 0.998);
 
-        if (c.verticalMode != 0) {
-            // Elastic physical paper-tension peel: pulling straight down from top (or up from bottom)
-            // peels the free corner smoothly inward & diagonally while bound to the spine!
-            // If the user curves horizontally across the spine, verticalPeel fades seamlessly into a full turn!
-            const qreal vDelta = qMax(0.0, qreal(c.verticalMode) * (pos.y() - m_pressPos.y()));
-            const qreal elastic = 1.0 - std::exp(-vDelta / qMax(120.0, m.leafH * 0.58));
-            const qreal turnBlend = 1.0 - qBound(0.0, (c.phase - 0.25) / 0.55, 1.0);
-            c.verticalPeel = qBound(0.0, elastic * turnBlend, 0.95);
-            c.dragLiftY = 0.0;
+        // Smooth continuous 2D vertical tilt (never stalls horizontal progress!).
+        const qreal rawDy = localPos.y() - m_pressPos.y();
+        const qreal maxDy = m.leafH * 0.40 * std::sin(c.phase * kPi);
+        c.dragLiftY = qBound(-maxDy, rawDy, maxDy);
 
-            // Smooth dead-zone-free Euclidean blend so EVERY pixel of mouse movement moves
-            // the page continuously with zero plateau or freeze!
-            const qreal vPx = c.verticalPeel * m.leafH * 0.52;
-            const qreal effHoriz = std::hypot(c.phase * span, vPx * 0.44);
-            const qreal fx = (c.dir > 0) ? qMin(span, effHoriz) : qMax(0.0, span - effHoriz);
-            const qreal fy = c.grabLocal.y() + qreal(c.verticalMode) * vPx;
-            c.fingerLocal = QPointF(fx, fy);
-            c.progress = qBound(0.002, std::hypot(c.phase, c.verticalPeel * 0.38), 0.996);
-        } else {
-            c.verticalPeel = 0.0;
-            c.phase = qBound(0.004, c.phase, 0.996);
-            c.progress = c.phase;
+        const qreal vPeek = qBound(0.0, std::abs(rawDy) / qMax(140.0, m.leafH * 1.9), 0.14) * (1.0 - c.phase);
+        c.progress = qBound(0.002, c.phase + vPeek, 0.998);
 
-            const qreal rawDy = localPos.y() - c.grabLocal.y();
-            const qreal maxDy = m.leafH * 0.36 * std::sin(c.phase * kPi);
-            c.dragLiftY = qBound(-maxDy, rawDy, maxDy);
-
-            const qreal fx = (c.dir > 0) ? (c.phase * span) : (span * (1.0 - c.phase));
-            c.fingerLocal = QPointF(fx, c.grabLocal.y() + c.dragLiftY);
-        }
+        const qreal fx = (c.dir > 0) ? (c.progress * span) : (span * (1.0 - c.progress));
+        c.fingerLocal = QPointF(fx, c.grabLocal.y() + c.dragLiftY);
         update();
     }
 }
@@ -2290,7 +2294,9 @@ void BookCurlItem::mouseMoveEvent(QMouseEvent *event) {
 void BookCurlItem::mouseReleaseEvent(QMouseEvent *event) {
     if (!m_dragging)
         return;
+    event->accept();
     m_dragging = false;
+    setKeepMouseGrab(false);
     unsetCursor();
 
     const BookMetrics m = computeMetrics();
@@ -2322,25 +2328,26 @@ void BookCurlItem::mouseReleaseEvent(QMouseEvent *event) {
         return;
     }
 
-    if (!m_curls.isEmpty() && m_curls.last().interactive) {
-        ActiveCurl &c = m_curls.last();
+    ActiveCurl *active = nullptr;
+    for (int i = m_curls.size() - 1; i >= 0; --i) {
+        if (m_curls[i].interactive) {
+            active = &m_curls[i];
+            break;
+        }
+    }
+    if (active) {
+        ActiveCurl &c = *active;
         c.interactive = false;
         c.useSpring = true;
 
         const qreal span = c.single ? m.leafW : m.leafW * 2.0;
-        const qreal travelSpan = qMax(80.0, span - c.pressOffsetX);
+        const qreal fwdSpan = qMax(80.0, (c.dir > 0) ? (span - c.dragAnchorX) : c.dragAnchorX);
         const qreal dirVel = m_dragVel.x() * qreal(c.dir);
-        c.phaseVel = qBound(-4.5, dirVel / travelSpan, 4.5);
-        c.verticalPeelVel = (c.verticalMode != 0)
-            ? qBound(-2.5, (m_dragVel.y() * qreal(c.verticalMode)) / qMax(120.0, m.leafH), 2.5)
-            : 0.0;
+        c.phaseVel = qBound(-4.5, dirVel / fwdSpan, 4.5);
 
-        // Only commit a page turn if the user actually pulled horizontally across the page
-        // (or flicked horizontally toward the spine) — vertical top/bottom peeks ALWAYS
-        // spring gracefully back flat unless curved horizontally across the spine!
-        const bool flickForward = dirVel > 260.0 && (c.verticalMode == 0 || c.phase > 0.14);
-        const bool flickBack = dirVel < -240.0;
-        c.commitOnFinish = !flickBack && (c.phase > 0.30 || flickForward);
+        const bool flickForward = dirVel > 240.0;
+        const bool flickBack = dirVel < -220.0;
+        c.commitOnFinish = !flickBack && (c.phase > 0.32 || flickForward);
         c.springTarget = c.commitOnFinish ? 1.0 : 0.0;
 
         if (c.commitOnFinish && c.phaseVel < 0.55)
@@ -2424,68 +2431,100 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
     if (softwareMode || m_frameDirty || root->frameNode->geometry()->vertexCount() == 0) {
         auto &fv = root->frameVerts;
         fv.clear();
-        const QColor coverDark = pal.dark ? QColor("#090a0e") : QColor("#241b13");
-        const QColor coverMid = pal.dark ? QColor("#151821") : QColor("#3d2e20");
-        const QColor coverBevel = pal.dark ? QColor("#232736") : QColor("#594430");
-        appendSolidRect(fv, QRectF(0, 0, w, h), coverDark);
-        appendSolidRect(fv, QRectF(1.5, 1.5, w - 3.0, h - 3.0), coverMid);
-        appendSolidRect(fv, QRectF(3.5, 3.5, w - 7.0, h - 7.0), coverBevel);
+        if (single) {
+            // Dedicated single-page reading desk backdrop + soft flanking drop shadows
+            // framing the centered standalone Mushaf sheet (zero leather border or book stacks!).
+            const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
+            const QColor deskOuter = pal.dark ? QColor("#090a0d") : (isSepia ? QColor("#cbbda3") : QColor("#d7cebc"));
+            const QColor deskInner = pal.dark ? QColor("#0e1016") : (isSepia ? QColor("#d6c9b1") : QColor("#e2dacb"));
+            const qreal leftW = m.innerRect.left();
+            const qreal rightX = m.innerRect.right();
+            const qreal rightW = qMax(0.0, w - rightX);
+            if (leftW > 0.5)
+                appendHGradRect(fv, QRectF(0, 0, leftW, h), deskOuter, deskInner);
+            if (rightW > 0.5)
+                appendHGradRect(fv, QRectF(rightX, 0, rightW, h), deskInner, deskOuter);
+            appendSolidRect(fv, m.innerRect, pal.paper);
 
-        const QRectF paperBlockRect(m.coverRimX, m.coverRimY, w - m.coverRimX * 2, h - m.coverRimY * 2);
-        appendSolidRect(fv, paperBlockRect, pal.paperEdge);
-
-        // Left stacked page-block edges.
-        {
-            const QRectF leftStack(m.coverRimX, m.coverRimY, m.leftStackW, m.leafH);
-            const QColor outerTone = pal.dark ? QColor("#0d0f15") : QColor("#cbbba0");
-            const QColor midTone = pal.dark ? QColor("#171a23") : QColor("#e3d6be");
-            const QColor innerTone = pal.dark ? QColor("#1f232e") : QColor("#f2ead8");
-            appendHGradRect(fv, QRectF(leftStack.left(), leftStack.top(), leftStack.width() * 0.45, leftStack.height()),
-                            outerTone, midTone);
-            appendHGradRect(fv, QRectF(leftStack.left() + leftStack.width() * 0.45, leftStack.top(),
-                                       leftStack.width() * 0.55, leftStack.height()),
-                            midTone, innerTone);
-
-            const int layers = qMax(3, int(m.leftStackW / 2.2));
-            const QColor lineCol = pal.dark ? QColor(255, 255, 255, 18) : QColor(74, 56, 32, 54);
-            const QColor hiCol = pal.dark ? QColor(0, 0, 0, 45) : QColor(255, 252, 244, 70);
-            for (int i = 1; i < layers; ++i) {
-                const qreal lx = m.coverRimX + (m.leftStackW * i) / layers;
-                appendSolidRect(fv, QRectF(lx, m.coverRimY + 1, 1.0, m.leafH - 2), lineCol);
-                appendSolidRect(fv, QRectF(lx + 1.0, m.coverRimY + 1, 0.7, m.leafH - 2), hiCol);
+            // Soft feathered left & right drop shadows grounding the centered single page.
+            const qreal shW = qMin(22.0, qMax(leftW, rightW));
+            const int dropA = pal.dark ? 110 : 44;
+            if (leftW > 1.0) {
+                appendHGradRect(fv, QRectF(leftW - shW, 0, shW, h),
+                                QColor(shR, shG, shB, 0), QColor(shR, shG, shB, dropA));
+                appendSolidRect(fv, QRectF(leftW - 1.0, 0, 1.0, h),
+                                QColor(shR, shG, shB, pal.dark ? 90 : 32));
             }
-            appendHGradRect(fv, QRectF(m.innerRect.left() - 3.5, m.coverRimY, 3.5, m.leafH),
-                            QColor(shR, shG, shB, 0), QColor(shR, shG, shB, pal.dark ? 84 : 42));
-        }
-
-        // Right stacked page-block edges.
-        {
-            const QRectF rightStack(m.innerRect.right(), m.coverRimY, m.rightStackW, m.leafH);
-            const QColor innerTone = pal.dark ? QColor("#1f232e") : QColor("#f2ead8");
-            const QColor midTone = pal.dark ? QColor("#171a23") : QColor("#e3d6be");
-            const QColor outerTone = pal.dark ? QColor("#0d0f15") : QColor("#cbbba0");
-            appendHGradRect(fv, QRectF(rightStack.left(), rightStack.top(), rightStack.width() * 0.55, rightStack.height()),
-                            innerTone, midTone);
-            appendHGradRect(fv, QRectF(rightStack.left() + rightStack.width() * 0.55, rightStack.top(),
-                                       rightStack.width() * 0.45, rightStack.height()),
-                            midTone, outerTone);
-
-            const int layers = qMax(3, int(m.rightStackW / 2.2));
-            const QColor lineCol = pal.dark ? QColor(255, 255, 255, 18) : QColor(74, 56, 32, 54);
-            const QColor hiCol = pal.dark ? QColor(0, 0, 0, 45) : QColor(255, 252, 244, 70);
-            for (int i = 1; i < layers; ++i) {
-                const qreal rx = m.innerRect.right() + (m.rightStackW * i) / layers;
-                appendSolidRect(fv, QRectF(rx, m.coverRimY + 1, 1.0, m.leafH - 2), lineCol);
-                appendSolidRect(fv, QRectF(rx - 0.7, m.coverRimY + 1, 0.7, m.leafH - 2), hiCol);
+            if (rightW > 1.0) {
+                appendHGradRect(fv, QRectF(rightX, 0, shW, h),
+                                QColor(shR, shG, shB, dropA), QColor(shR, shG, shB, 0));
+                appendSolidRect(fv, QRectF(rightX, 0, 1.0, h),
+                                QColor(shR, shG, shB, pal.dark ? 90 : 32));
             }
-            appendHGradRect(fv, QRectF(m.innerRect.right(), m.coverRimY, 3.5, m.leafH),
-                            QColor(shR, shG, shB, pal.dark ? 84 : 42), QColor(shR, shG, shB, 0));
-        }
+        } else {
+            const QColor coverDark = pal.dark ? QColor("#090a0e") : QColor("#241b13");
+            const QColor coverMid = pal.dark ? QColor("#151821") : QColor("#3d2e20");
+            const QColor coverBevel = pal.dark ? QColor("#232736") : QColor("#594430");
+            appendSolidRect(fv, QRectF(0, 0, w, h), coverDark);
+            appendSolidRect(fv, QRectF(1.5, 1.5, w - 3.0, h - 3.0), coverMid);
+            appendSolidRect(fv, QRectF(3.5, 3.5, w - 7.0, h - 7.0), coverBevel);
 
-        appendSolidRect(fv, QRectF(m.coverRimX, m.coverRimY, w - m.coverRimX * 2, 1.5),
-                        QColor(shR, shG, shB, pal.dark ? 95 : 42));
-        appendSolidRect(fv, QRectF(m.coverRimX, h - m.coverRimY - 1.5, w - m.coverRimX * 2, 1.5),
-                        QColor(shR, shG, shB, pal.dark ? 115 : 52));
+            const QRectF paperBlockRect(m.coverRimX, m.coverRimY, w - m.coverRimX * 2, h - m.coverRimY * 2);
+            appendSolidRect(fv, paperBlockRect, pal.paperEdge);
+
+            // Left stacked page-block edges.
+            {
+                const QRectF leftStack(m.coverRimX, m.coverRimY, m.leftStackW, m.leafH);
+                const QColor outerTone = pal.dark ? QColor("#0d0f15") : QColor("#cbbba0");
+                const QColor midTone = pal.dark ? QColor("#171a23") : QColor("#e3d6be");
+                const QColor innerTone = pal.dark ? QColor("#1f232e") : QColor("#f2ead8");
+                appendHGradRect(fv, QRectF(leftStack.left(), leftStack.top(), leftStack.width() * 0.45, leftStack.height()),
+                                outerTone, midTone);
+                appendHGradRect(fv, QRectF(leftStack.left() + leftStack.width() * 0.45, leftStack.top(),
+                                           leftStack.width() * 0.55, leftStack.height()),
+                                midTone, innerTone);
+
+                const int layers = qMax(3, int(m.leftStackW / 2.2));
+                const QColor lineCol = pal.dark ? QColor(255, 255, 255, 18) : QColor(74, 56, 32, 54);
+                const QColor hiCol = pal.dark ? QColor(0, 0, 0, 45) : QColor(255, 252, 244, 70);
+                for (int i = 1; i < layers; ++i) {
+                    const qreal lx = m.coverRimX + (m.leftStackW * i) / layers;
+                    appendSolidRect(fv, QRectF(lx, m.coverRimY + 1, 1.0, m.leafH - 2), lineCol);
+                    appendSolidRect(fv, QRectF(lx + 1.0, m.coverRimY + 1, 0.7, m.leafH - 2), hiCol);
+                }
+                appendHGradRect(fv, QRectF(m.innerRect.left() - 3.5, m.coverRimY, 3.5, m.leafH),
+                                QColor(shR, shG, shB, 0), QColor(shR, shG, shB, pal.dark ? 84 : 42));
+            }
+
+            // Right stacked page-block edges.
+            {
+                const QRectF rightStack(m.innerRect.right(), m.coverRimY, m.rightStackW, m.leafH);
+                const QColor innerTone = pal.dark ? QColor("#1f232e") : QColor("#f2ead8");
+                const QColor midTone = pal.dark ? QColor("#171a23") : QColor("#e3d6be");
+                const QColor outerTone = pal.dark ? QColor("#0d0f15") : QColor("#cbbba0");
+                appendHGradRect(fv, QRectF(rightStack.left(), rightStack.top(), rightStack.width() * 0.55, rightStack.height()),
+                                innerTone, midTone);
+                appendHGradRect(fv, QRectF(rightStack.left() + rightStack.width() * 0.55, rightStack.top(),
+                                           rightStack.width() * 0.45, rightStack.height()),
+                                midTone, outerTone);
+
+                const int layers = qMax(3, int(m.rightStackW / 2.2));
+                const QColor lineCol = pal.dark ? QColor(255, 255, 255, 18) : QColor(74, 56, 32, 54);
+                const QColor hiCol = pal.dark ? QColor(0, 0, 0, 45) : QColor(255, 252, 244, 70);
+                for (int i = 1; i < layers; ++i) {
+                    const qreal rx = m.innerRect.right() + (m.rightStackW * i) / layers;
+                    appendSolidRect(fv, QRectF(rx, m.coverRimY + 1, 1.0, m.leafH - 2), lineCol);
+                    appendSolidRect(fv, QRectF(rx - 0.7, m.coverRimY + 1, 0.7, m.leafH - 2), hiCol);
+                }
+                appendHGradRect(fv, QRectF(m.innerRect.right(), m.coverRimY, 3.5, m.leafH),
+                                QColor(shR, shG, shB, pal.dark ? 84 : 42), QColor(shR, shG, shB, 0));
+            }
+
+            appendSolidRect(fv, QRectF(m.coverRimX, m.coverRimY, w - m.coverRimX * 2, 1.5),
+                            QColor(shR, shG, shB, pal.dark ? 95 : 42));
+            appendSolidRect(fv, QRectF(m.coverRimX, h - m.coverRimY - 1.5, w - m.coverRimX * 2, 1.5),
+                            QColor(shR, shG, shB, pal.dark ? 115 : 52));
+        }
 
         if (softwareMode)
             rasterizeColoredTriangles(swFrame, dpr, fv);
@@ -2544,7 +2583,7 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
 
     if (m_curls.isEmpty()) {
         if (single) {
-            setBasePage(root->baseLeftNode, m_displayPage, QStringLiteral("right"), m.innerRect);
+            setBasePage(root->baseLeftNode, m_displayPage, QString(), m.innerRect);
             if (!softwareMode) updateTexturedNode(root->baseRightNode, {}, nullptr, fallbackTex);
         } else {
             const int s = m_backend->spreadStartFor(m_displayPage);
@@ -2558,7 +2597,7 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         const ActiveCurl &bottom = m_curls.first();
         const ActiveCurl &top = m_curls.last();
         if (single) {
-            setBasePage(root->baseLeftNode, top.underPage, QStringLiteral("right"), m.innerRect);
+            setBasePage(root->baseLeftNode, (top.dir > 0) ? top.underPage : bottom.underPage, QString(), m.innerRect);
             if (!softwareMode) updateTexturedNode(root->baseRightNode, {}, nullptr, fallbackTex);
         } else {
             const int baseLeftPage = (top.dir > 0) ? top.underPage : bottom.oppositePage;
@@ -2594,32 +2633,59 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
 
     for (int ci = 0; ci < m_curls.size() && prepared.size() < kMaxCurls; ++ci) {
         const ActiveCurl &c = m_curls[ci];
-        const QPointF V = c.fingerLocal - c.grabLocal;
-        const qreal dist = std::hypot(V.x(), V.y());
-        if (dist < 1.0)
-            continue;
-
         const qreal p = qBound(0.0, c.progress, 1.0);
-        const qreal bell = std::sin(p * kPi);
-
-        const qreal tStraight = qBound(0.0, (c.phase - 0.35) / 0.60, 1.0);
-        const qreal straighten = tStraight * tStraight * (3.0 - 2.0 * tStraight);
-        const QPointF rawN(V.x() / dist, V.y() / dist);
-        const QPointF idealN(qreal(c.dir), 0.0);
-        QPointF N = rawN * (1.0 - straighten * 0.96) + idealN * (straighten * 0.96);
-        const qreal nLen = std::hypot(N.x(), N.y());
-        if (nLen > 1e-4)
-            N /= nLen;
-
         const qreal windBillow = 1.0 + 0.24 * c.windStrength * c.billowScale;
-        const qreal R = qMax(0.5, qMin(dist * 0.24, m.leafW * 0.132 * windBillow * bell));
-        const qreal piR = kPi * R;
 
-        // Cinema 180-degree shutter-angle directional motion blur (7-tap IGN blue-noise shader):
+        qreal bell = 0.0;
+        qreal R = 0.5;
+        QPointF N(1.0, 0.0);
+        QPointF M(0.0, c.grabLocal.y());
+
+        if (c.single) {
+            // Dedicated full-sweep single-page curl physics (matching reference video):
+            // Forward (dir > 0): current page peels cleanly from left edge (0) ALL THE WAY off
+            // the right edge (leafW + R), revealing the next page underneath!
+            // Backward (dir < 0): exact time-reversal — previous page unrolls smoothly onto screen
+            // from the right edge (leafW + R) back to left edge (0)!
+            const qreal sweep = (c.dir > 0) ? p : (1.0 - p);
+            bell = std::sin(sweep * kPi);
+            R = qMax(0.5, m.leafW * 0.118 * windBillow * bell);
+            const qreal tiltY = qBound(-0.24, (c.fingerLocal.y() - c.grabLocal.y()) / qMax(140.0, m.leafH * 1.6), 0.24) * bell;
+            N = QPointF(1.0, tiltY);
+            const qreal nLen = std::hypot(N.x(), N.y());
+            if (nLen > 1e-4)
+                N /= nLen;
+            M = QPointF(sweep * (m.leafW + R * 1.18), c.grabLocal.y());
+        } else {
+            const QPointF V = c.fingerLocal - c.grabLocal;
+            const qreal dist = std::hypot(V.x(), V.y());
+            if (dist < 1.0)
+                continue;
+
+            bell = std::sin(p * kPi);
+            const qreal tStraight = qBound(0.0, (c.phase - 0.35) / 0.60, 1.0);
+            const qreal straighten = tStraight * tStraight * (3.0 - 2.0 * tStraight);
+            const QPointF rawN(V.x() / dist, V.y() / dist);
+            const QPointF idealN(qreal(c.dir), 0.0);
+            N = rawN * (1.0 - straighten * 0.96) + idealN * (straighten * 0.96);
+            const qreal nLen = std::hypot(N.x(), N.y());
+            if (nLen > 1e-4)
+                N /= nLen;
+
+            R = qMax(0.5, qMin(dist * 0.24, m.leafW * 0.132 * windBillow * bell));
+            const qreal piR = kPi * R;
+            const qreal travelDist = p * (m.leafW * 2.0);
+            M = c.grabLocal + N * (0.5 * (travelDist + piR * qMin(1.0, travelDist / qMax(1.0, piR))));
+            if (c.dir > 0 && M.x() > m.leafW)
+                M.setX(m.leafW);
+            else if (c.dir < 0 && M.x() < m.leafW)
+                M.setX(m.leafW);
+        }
+
+        // Cinema 180-degree shutter-angle directional motion blur (7-tap mip-prefiltered shader):
         // - Interactive mouse drags: strictly 0.0 px (tack-sharp under your cursor).
         // - Calm single taps: subtle whisper of optical motion polish right at peak mid-swing.
-        // - Thumb-riffle gusts: IMMEDIATELY full silky directional motion blur from frame 1,
-        //   scaling with instantaneous sheet speed and tapering cleanly to razor-sharp on landing!
+        // - Thumb-riffle gusts: IMMEDIATELY full silky directional motion blur from frame 1!
         const qreal gustGate = qBound(0.0, c.windStrength / 0.55, 1.0);
         const qreal gustSmooth = gustGate * gustGate * (3.0 - 2.0 * gustGate);
         const qreal uClamped = qBound(0.0, c.phase, 1.0);
@@ -2635,19 +2701,9 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
             ? 0.0
             : qMin(m.leafW * 0.036, m.leafW * 0.033 * blurWeight * speedNorm * std::pow(bell, 0.58));
 
-        const qreal span = c.single ? m.leafW : m.leafW * 2.0;
-        const qreal travelDist = p * span;
-        QPointF M = c.grabLocal + N * (0.5 * (travelDist + piR * qMin(1.0, travelDist / qMax(1.0, piR))));
-        if (!c.single) {
-            if (c.dir > 0 && M.x() > m.leafW)
-                M.setX(m.leafW);
-            else if (c.dir < 0 && M.x() < m.leafW)
-                M.setX(m.leafW);
-        }
-
-        const QString frontSpine = c.single ? QStringLiteral("right")
+        const QString frontSpine = c.single ? QString()
             : (c.dir > 0 ? QStringLiteral("right") : QStringLiteral("left"));
-        const QString backSpine = c.single ? QStringLiteral("right")
+        const QString backSpine = c.single ? QString()
             : (c.dir > 0 ? QStringLiteral("left") : QStringLiteral("right"));
 
         const CachedPage *frontCP = findCached(c.frontPage, frontSpine);
@@ -2666,9 +2722,10 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         pc.u.uFold[2] = float(N.x());
         pc.u.uFold[3] = float(N.y());
         pc.u.uParams[0] = float(bell);
-        // Encode two-page (+1/-1) vs single-page (+2/-2) in dir so pagecurl.frag matches the
-        // 3D gull-wing spine dip seamlessly on two-page spreads (and stays flat in single-page mode).
-        pc.u.uParams[1] = float(c.single ? (c.dir * 2) : c.dir);
+        // Encode two-page (+1/-1) vs single-page (+2) in dir:
+        // two-page spreads get the gull-wing spine dip & two-sided page textures;
+        // single-page mode stays crisp flat-edged with clean translucent cotton-paper back!
+        pc.u.uParams[1] = c.single ? 2.0f : float(c.dir);
         pc.u.uParams[2] = pal.dark ? 1.0f : 0.0f;
         pc.u.uParams[3] = 1.0f;
         pc.u.uShadowCol[0] = float(shR) / 255.0f;

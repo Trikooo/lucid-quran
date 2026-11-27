@@ -497,6 +497,51 @@ void QuranTests::qmlKeyboardFlipping()
     QCOMPARE(backend.page(), 3);
     QVERIFY(window->property("flipping").toBool());
     QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+
+    // Mid-air catch test: drag left leaf halfway right, release so it glides toward next spread,
+    // catch that exact airborne sheet before landing, pull it back left -> must cancel cleanly
+    // on page 3 without committing early or glitching into an opposite flip!
+    const int pageBeforeCatch = backend.page();
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPoint(180, 500));
+    for (int x = 200; x <= 820; x += 40) {
+        QTest::mouseMove(window, QPoint(x, 500));
+        QTest::qWait(8);
+    }
+    QVERIFY(window->property("flipping").toBool());
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPoint(820, 500));
+    QTest::qWait(35);
+    QVERIFY(window->property("flipping").toBool());
+    // Catch in mid-air on the right half and drag back to the left edge to cancel!
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPoint(860, 500));
+    for (int x = 840; x >= 120; x -= 60) {
+        QTest::mouseMove(window, QPoint(x, 500));
+        QTest::qWait(8);
+    }
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPoint(120, 500));
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+    QCOMPARE(backend.page(), pageBeforeCatch);
+
+    // Single-page interactive drag forward (+1) and backward (-1).
+    backend.setSinglePage(true);
+    backend.goToPage(603);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPoint(450, 450));
+    for (int x = 470; x <= 900; x += 40) {
+        QTest::mouseMove(window, QPoint(x, 450));
+        QTest::qWait(8);
+    }
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPoint(900, 450));
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+    QCOMPARE(backend.page(), 604);
+
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPoint(900, 450));
+    for (int x = 880; x >= 440; x -= 40) {
+        QTest::mouseMove(window, QPoint(x, 450));
+        QTest::qWait(8);
+    }
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPoint(440, 450));
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+    QCOMPARE(backend.page(), 603);
 }
 
 QTEST_MAIN(QuranTests)

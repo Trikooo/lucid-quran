@@ -195,18 +195,27 @@ void main() {
                 vec2 uvF = leafUV(qBack, leafX0, leafW, leafH);
                 vec2 uvB = vec2(1.0 - uvF.x, uvF.y);
 
-                vec3 bTex;
-                if (localBlurPx > 0.85) {
-                    vec2 blurUvB = vec2(N.x / max(1.0, leafW), -N.y / max(1.0, leafH)) * localBlurPx;
-                    bTex = sampleMotionBlur(uBackTex, uvB, blurUvB, localBlurPx);
+                vec3 paperCol;
+                if (twoPage) {
+                    vec3 bTex;
+                    if (localBlurPx > 0.85) {
+                        vec2 blurUvB = vec2(N.x / max(1.0, leafW), -N.y / max(1.0, leafH)) * localBlurPx;
+                        bTex = sampleMotionBlur(uBackTex, uvB, blurUvB, localBlurPx);
+                    } else {
+                        bTex = texture(uBackTex, uvB).rgb;
+                    }
+                    // Delicate reverse-side ink show-through + cotton-paper subsurface scatter when lifted.
+                    paperCol = bTex;
+                    if (bell > 0.04) {
+                        vec3 fBleed = texture(uFrontTex, uvF).rgb;
+                        paperCol = mix(bTex, fBleed, (isDark > 0.5 ? 0.028 : 0.062) * bell);
+                    }
                 } else {
-                    bTex = texture(uBackTex, uvB).rgb;
-                }
-                // Delicate reverse-side ink show-through + cotton-paper subsurface scatter when lifted.
-                vec3 paperCol = bTex;
-                if (bell > 0.04) {
+                    // Single-page mode: clean translucent cotton-paper back (no mirrored next-page
+                    // text double-vision!) with gentle reverse-side show-through of the peeling leaf.
+                    vec3 basePaper = textureLod(uFrontTex, vec2(0.02, 0.5), 3.0).rgb;
                     vec3 fBleed = texture(uFrontTex, uvF).rgb;
-                    paperCol = mix(bTex, fBleed, (isDark > 0.5 ? 0.028 : 0.062) * bell);
+                    paperCol = mix(basePaper, fBleed, isDark > 0.5 ? 0.08 : 0.14);
                 }
 
                 float shadeAmt;

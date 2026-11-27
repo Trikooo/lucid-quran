@@ -257,17 +257,24 @@ void main() {
                 vec2 uvF = leafUV(qBack, leafX0, leafW, leafH);
                 vec2 uvB = vec2(1.0 - uvF.x, uvF.y);
 
-                vec3 bTex;
-                if (localBlurPx > 0.85) {
-                    vec2 blurUvB = vec2(N.x / max(1.0, leafW), -N.y / max(1.0, leafH)) * localBlurPx;
-                    bTex = sampleMotionBlur(uBackTex, uvB, blurUvB, localBlurPx);
+                vec3 paperCol;
+                if (twoPage) {
+                    vec3 bTex;
+                    if (localBlurPx > 0.85) {
+                        vec2 blurUvB = vec2(N.x / max(1.0, leafW), -N.y / max(1.0, leafH)) * localBlurPx;
+                        bTex = sampleMotionBlur(uBackTex, uvB, blurUvB, localBlurPx);
+                    } else {
+                        bTex = TEX_SAMPLE(uBackTex, uvB).rgb;
+                    }
+                    paperCol = bTex;
+                    if (bell > 0.04) {
+                        vec3 fBleed = TEX_SAMPLE(uFrontTex, uvF).rgb;
+                        paperCol = mix(bTex, fBleed, (isDark > 0.5 ? 0.028 : 0.062) * bell);
+                    }
                 } else {
-                    bTex = TEX_SAMPLE(uBackTex, uvB).rgb;
-                }
-                vec3 paperCol = bTex;
-                if (bell > 0.04) {
+                    vec3 basePaper = TEX_SAMPLE_LOD(uFrontTex, vec2(0.02, 0.5), 3.0).rgb;
                     vec3 fBleed = TEX_SAMPLE(uFrontTex, uvF).rgb;
-                    paperCol = mix(bTex, fBleed, (isDark > 0.5 ? 0.028 : 0.062) * bell);
+                    paperCol = mix(basePaper, fBleed, isDark > 0.5 ? 0.08 : 0.14);
                 }
 
                 float shadeAmt;
@@ -788,18 +795,25 @@ void renderPageCurlSoftware(QImage &dst,
                 if (covB > 0.001f) {
                     const float uF = clampf((qBack.x - leafX0) / leafW, 0.001f, 0.999f);
                     const float vF = clampf(qBack.y / leafH, 0.001f, 0.999f);
-                    Vec3 bTex;
-                    if (localBlurPx > 0.85f) {
-                        bTex = sampleMotionBlurSw(backImg, 1.0f - uF, vF,
-                                                  (N.x / std::max(1.0f, leafW)) * localBlurPx,
-                                                  (-N.y / std::max(1.0f, leafH)) * localBlurPx);
+                    Vec3 paperCol;
+                    if (twoPage) {
+                        Vec3 bTex;
+                        if (localBlurPx > 0.85f) {
+                            bTex = sampleMotionBlurSw(backImg, 1.0f - uF, vF,
+                                                      (N.x / std::max(1.0f, leafW)) * localBlurPx,
+                                                      (-N.y / std::max(1.0f, leafH)) * localBlurPx);
+                        } else {
+                            bTex = sampleBilinear(backImg, 1.0f - uF, vF);
+                        }
+                        paperCol = bTex;
+                        if (bell > 0.04f) {
+                            const Vec3 fBleed = sampleBilinear(frontImg, uF, vF);
+                            paperCol = mix3(bTex, fBleed, bleedAmt);
+                        }
                     } else {
-                        bTex = sampleBilinear(backImg, 1.0f - uF, vF);
-                    }
-                    Vec3 paperCol = bTex;
-                    if (bell > 0.04f) {
+                        const Vec3 basePaper = sampleBilinear(frontImg, 0.02f, 0.5f);
                         const Vec3 fBleed = sampleBilinear(frontImg, uF, vF);
-                        paperCol = mix3(bTex, fBleed, bleedAmt);
+                        paperCol = mix3(basePaper, fBleed, isDark > 0.5f ? 0.08f : 0.14f);
                     }
 
                     float shadeAmt = 0.0f;

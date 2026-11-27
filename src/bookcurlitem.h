@@ -130,10 +130,8 @@ private:
         qreal springTarget = 1.0; // 1.0 (commit) or 0.0 (return)
         qreal phaseVel = 0.0;     // phase/sec inherited from mouse drag velocity
         qreal dragLiftY = 0.0;    // vertical drag offset in px (decays smoothly to 0 on release)
-        qreal pressOffsetX = 0.0; // initial press offset from outer edge so slow drag never jumps
-        qreal verticalPeel = 0.0; // vertical top-down / bottom-up corner peel amount [0..1]
-        qreal verticalPeelVel = 0.0;
-        int verticalMode = 0;     // 0 = horizontal/diagonal, +1 = top-down peel, -1 = bottom-up peel
+        qreal dragAnchorX = 0.0;     // cursor X in innerRect coords when grabbed or caught mid-air
+        qreal dragAnchorPhase = 0.0; // sheet phase at dragAnchorX (0 on fresh grab, c.phase on mid-air catch!)
 
         bool commitOnFinish = true;
         bool backendCommitted = false;
