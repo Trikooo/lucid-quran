@@ -47,6 +47,17 @@ public:
         bool tajweed = false;
     };
 
+    // Single-buffer zero-swizzle fast path (directly produces GPU-ready RGBA8888_Premultiplied
+    // with zero inkLayer double-allocation or convertToFormat copy — used during rapid page swings!).
+    static QImage renderPageFast(const QVariantMap &page,
+                                 const QSize &logicalSize,
+                                 qreal dpr,
+                                 const QString &fontFamily,
+                                 const QString &spineSide,
+                                 const Palette &palette,
+                                 const QStringList &bookmarkKeys,
+                                 QVector<HitBox> *outHitBoxes = nullptr);
+
     // Renders the static transparent calligraphy/ornament layer + exact per-ayah highlight spans
     // & hitboxes ONCE so changing selectedKey re-composites in < 0.7 ms with zero font reshaping!
     static PageLayers renderPageLayers(const QVariantMap &page,

@@ -20,7 +20,6 @@
 
 #include "backend.h"
 #include "pagecurlmaterial.h"
-#include "qcffontmanager.h"
 #include "theme.h"
 
 namespace {
@@ -952,12 +951,19 @@ const BookCurlItem::CachedPage &BookCurlItem::ensurePageSync(int pageNum, const 
     const MushafRenderer::Palette pal = currentPalette();
     const QString selKey = m_backend ? m_backend->selectedKey() : QString();
     const qint64 t0Ns = m_frameClock.nsecsElapsed();
-    entry.layers = MushafRenderer::renderPageLayers(
-        data, m_cachedLeafSize, m_cachedDpr, m_fontFamily, spineSide, pal,
-        m_backend ? m_backend->bookmarkKeys() : QStringList());
-    entry.image = MushafRenderer::compositePage(
-        entry.layers, m_cachedLeafSize, m_cachedDpr, pal, selKey);
-    entry.hitBoxes = entry.layers.hitBoxes;
+    if (selKey.isEmpty()) {
+        entry.image = MushafRenderer::renderPageFast(
+            data, m_cachedLeafSize, m_cachedDpr, m_fontFamily, spineSide, pal,
+            m_backend ? m_backend->bookmarkKeys() : QStringList(),
+            &entry.hitBoxes);
+    } else {
+        entry.layers = MushafRenderer::renderPageLayers(
+            data, m_cachedLeafSize, m_cachedDpr, m_fontFamily, spineSide, pal,
+            m_backend ? m_backend->bookmarkKeys() : QStringList());
+        entry.image = MushafRenderer::compositePage(
+            entry.layers, m_cachedLeafSize, m_cachedDpr, pal, selKey);
+        entry.hitBoxes = entry.layers.hitBoxes;
+    }
     entry.renderedSelectedKey = selKey;
     const double rMs = double(m_frameClock.nsecsElapsed() - t0Ns) / 1e6;
     if (rMs > m_perfPeakRenderMs)
@@ -993,12 +999,7 @@ void BookCurlItem::requestPageAsync(int pageNum, const QString &spineSide, int p
     const QVariantMap data = (pageNum >= 1 && pageNum <= m_backend->totalPages())
         ? m_backend->pageData(pageNum)
         : QVariantMap();
-    // Preload QCF V4 font on the GUI thread (~0.6 ms) so worker threads never mutate QFontDatabase!
-    if (pageNum >= 1 && pageNum <= m_backend->totalPages()) {
-        const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
-        const int themeMode = pal.dark ? 2 : (isSepia ? 1 : 0);
-        QcfFontManager::instance().fontFamilyForPage(pageNum, themeMode, pal.tajweed, pal.ink);
-    }
+    // 0.000 ms GUI-thread font work! QcfFontManager opens lock-free FreeType2 faces on workers!
     QPointer<BookCurlItem> self(this);
 
     m_renderPool.start([self, pageNum, key, gen, priority, data, logicalSize, renderDpr, fontFamily,
@@ -1020,20 +1021,29 @@ void BookCurlItem::requestPageAsync(int pageNum, const QString &spineSide, int p
                 return;
             }
         }
-        // Renders transparent calligraphy layer + composite completely OFF the GUI thread!
-        MushafRenderer::PageLayers layers = MushafRenderer::renderPageLayers(
-            data, logicalSize, renderDpr, fontFamily, spineSide, pal, bookmarkKeys);
-        QImage img = MushafRenderer::compositePage(layers, logicalSize, renderDpr, pal, selectedKey);
+        // Single-buffer zero-swizzle RGBA8888 fast path when no verse is selected (100% of fast gusts!).
+        QImage img;
+        QVector<MushafRenderer::HitBox> hitBoxes;
+        MushafRenderer::PageLayers layers;
+        if (selectedKey.isEmpty()) {
+            img = MushafRenderer::renderPageFast(
+                data, logicalSize, renderDpr, fontFamily, spineSide, pal, bookmarkKeys, &hitBoxes);
+        } else {
+            layers = MushafRenderer::renderPageLayers(
+                data, logicalSize, renderDpr, fontFamily, spineSide, pal, bookmarkKeys);
+            img = MushafRenderer::compositePage(layers, logicalSize, renderDpr, pal, selectedKey);
+            hitBoxes = layers.hitBoxes;
+        }
         if (!self || self->m_cacheGen.load() != gen)
             return;
-        QMetaObject::invokeMethod(self, [self, key, gen, img = std::move(img), layers = std::move(layers), selectedKey]() mutable {
+        QMetaObject::invokeMethod(self, [self, key, gen, img = std::move(img), hitBoxes = std::move(hitBoxes), layers = std::move(layers), selectedKey]() mutable {
             if (self)
-                self->onAsyncPageReady(key, gen, std::move(img), std::move(layers), selectedKey);
+                self->onAsyncPageReady(key, gen, std::move(img), std::move(hitBoxes), std::move(layers), selectedKey);
         }, Qt::QueuedConnection);
     }, priority);
 }
 
-void BookCurlItem::onAsyncPageReady(int key, quint64 gen, QImage image, MushafRenderer::PageLayers layers, const QString &renderedSelectedKey) {
+void BookCurlItem::onAsyncPageReady(int key, quint64 gen, QImage image, QVector<MushafRenderer::HitBox> hitBoxes, MushafRenderer::PageLayers layers, const QString &renderedSelectedKey) {
     m_inFlightKeys.remove(key);
     if (gen != m_cacheGen.load() || image.isNull())
         return;
@@ -1049,7 +1059,7 @@ void BookCurlItem::onAsyncPageReady(int key, quint64 gen, QImage image, MushafRe
             entry.image = std::move(image);
             entry.renderedSelectedKey = renderedSelectedKey;
         }
-        entry.hitBoxes = layers.hitBoxes;
+        entry.hitBoxes = std::move(hitBoxes);
         entry.layers = std::move(layers);
         entry.revision = ++m_revisionCounter;
         entry.lastUsed = ++m_cacheTick;
@@ -1280,29 +1290,49 @@ void BookCurlItem::onSelectionChanged() {
     // 56-page cache! Only re-composite cached pages whose highlight actually changed.
     const QString newSel = m_backend->selectedKey();
     const MushafRenderer::Palette pal = currentPalette();
-    QVector<int> evictNoInk;
+    const QStringList bmKeys = m_backend->bookmarkKeys();
+
+    auto pageHasKey = [](const CachedPage &cp, const QString &key) -> bool {
+        if (key.isEmpty())
+            return false;
+        if (cp.layers.valid)
+            return cp.layers.verseSpans.contains(key);
+        for (const auto &hb : cp.hitBoxes) {
+            if (hb.key == key)
+                return true;
+        }
+        return false;
+    };
 
     for (auto it = m_cache.begin(); it != m_cache.end(); ++it) {
         CachedPage &cp = it.value();
         if (cp.renderedSelectedKey == newSel)
             continue;
-        const bool hadOld = !cp.renderedSelectedKey.isEmpty() && cp.layers.verseSpans.contains(cp.renderedSelectedKey);
-        const bool hasNew = !newSel.isEmpty() && cp.layers.verseSpans.contains(newSel);
+        const bool hadOld = pageHasKey(cp, cp.renderedSelectedKey);
+        const bool hasNew = pageHasKey(cp, newSel);
         if (!hadOld && !hasNew) {
             cp.renderedSelectedKey = newSel;
             continue;
         }
-        if (cp.layers.valid && !cp.layers.inkLayer.isNull()) {
-            cp.image = MushafRenderer::compositePage(cp.layers, m_cachedLeafSize, m_cachedDpr, pal, newSel);
-            cp.renderedSelectedKey = newSel;
-            cp.revision = ++m_revisionCounter;
-            cp.lastUsed = ++m_cacheTick;
-        } else {
-            evictNoInk.append(it.key());
+        // Lazily upgrade this single page to 2-layer ink cache on first selection (~5 ms once),
+        // then every subsequent j/k step re-composites in < 0.7 ms!
+        if (!cp.layers.valid || cp.layers.inkLayer.isNull()) {
+            const int pageNum = it.key() / 4;
+            const int tag = it.key() % 4;
+            const QString sp = (tag == 1) ? QStringLiteral("left")
+                             : (tag == 2) ? QStringLiteral("right") : QString();
+            const QVariantMap data = (pageNum >= 1 && pageNum <= m_backend->totalPages())
+                ? m_backend->pageData(pageNum)
+                : QVariantMap();
+            cp.layers = MushafRenderer::renderPageLayers(
+                data, m_cachedLeafSize, m_cachedDpr, m_fontFamily, sp, pal, bmKeys);
+            cp.hitBoxes = cp.layers.hitBoxes;
         }
+        cp.image = MushafRenderer::compositePage(cp.layers, m_cachedLeafSize, m_cachedDpr, pal, newSel);
+        cp.renderedSelectedKey = newSel;
+        cp.revision = ++m_revisionCounter;
+        cp.lastUsed = ++m_cacheTick;
     }
-    for (int k : evictNoInk)
-        m_cache.remove(k);
 
     if (m_curls.isEmpty())
         prepareVisiblePages(true);

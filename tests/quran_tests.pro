@@ -4,7 +4,7 @@ CONFIG += c++17 testcase
 TARGET = quran_tests
 TEMPLATE = app
 
-INCLUDEPATH += ../src
+INCLUDEPATH += ../src /usr/include/freetype2
 
 HEADERS += \
     ../src/backend.h \
@@ -29,6 +29,6 @@ SOURCES += \
     ../src/theme.cpp \
     ../src/translator.cpp
 
-LIBS += -lzstd
+LIBS += -lzstd -lfreetype
 
 RESOURCES += ../src/resources.qrc

@@ -27,6 +27,7 @@ SOURCES += \
     src/theme.cpp \
     src/translator.cpp
 
-LIBS += -lzstd
+INCLUDEPATH += /usr/include/freetype2
+LIBS += -lzstd -lfreetype
 
 RESOURCES += src/resources.qrc

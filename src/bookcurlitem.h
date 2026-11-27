@@ -167,7 +167,7 @@ private:
     void syncCacheDimensions();
     const CachedPage &ensurePageSync(int pageNum, const QString &spineSide, bool needHitBoxes = false);
     void requestPageAsync(int pageNum, const QString &spineSide, int priority = 0);
-    void onAsyncPageReady(int key, quint64 gen, QImage image, MushafRenderer::PageLayers layers, const QString &renderedSelectedKey);
+    void onAsyncPageReady(int key, quint64 gen, QImage image, QVector<MushafRenderer::HitBox> hitBoxes, MushafRenderer::PageLayers layers, const QString &renderedSelectedKey);
     bool areTurnPagesCached(int fromPage, int toPage, int dir) const;
     void requestTurnPagesAsync(int fromPage, int toPage, int dir, int priority);
     void scheduleLookahead(int centerPage, int windDir);
