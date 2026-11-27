@@ -201,11 +201,14 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         text: (backend.selectedVerse && backend.selectedVerse.reference)
-                              ? backend.selectedVerse.reference
+                              ? (translator.arabic && backend.selectedVerse.referenceArabic
+                                 ? backend.selectedVerse.referenceArabic
+                                 : backend.selectedVerse.reference)
                               : qsTr("Tafsir")
                         color: theme.uiText
                         font.pixelSize: 15
                         font.bold: true
+                        horizontalAlignment: Text.AlignLeft
                         elide: Text.ElideRight
                     }
 

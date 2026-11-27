@@ -7,6 +7,7 @@ import QtQuick.Layouts
 Item {
     id: root
     visible: opacity > 0
+    enabled: open
     opacity: open ? 1 : 0
     z: 120
 
@@ -69,7 +70,8 @@ Item {
         const surah = items[index]
         backend.goToSurah(surah.number)
         close()
-        jumped(surah.number + ". " + surah.name + " · " + qsTr("page %1").arg(surah.page))
+        const displayName = (translator.arabic && surah.arabic) ? surah.arabic : surah.name
+        jumped(surah.number + ". " + displayName + " · " + qsTr("page %1").arg(surah.page))
     }
 
     Connections {
@@ -100,7 +102,7 @@ Item {
         border.width: 1
 
         transform: Translate {
-            x: root.open ? 0 : drawer.width * 0.24
+            x: root.open ? 0 : (translator.isRtl ? -drawer.width * 0.24 : drawer.width * 0.24)
             Behavior on x { NumberAnimation { duration: 190; easing.type: Easing.OutCubic } }
         }
 
@@ -111,6 +113,7 @@ Item {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 8
 
                 Text {
                     text: qsTr("Surahs")
@@ -125,6 +128,18 @@ Item {
                     text: qsTr("%n surahs", "", root.items.length)
                     font.pixelSize: 11
                     color: theme.uiMuted
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
+                    radius: 7
+                    color: closeH.hovered ? theme.surfaceRaised : "transparent"
+                    border.color: closeH.hovered ? theme.surfaceBorder : "transparent"
+                    border.width: 1
+                    HoverHandler { id: closeH }
+                    UiIcon { anchors.centerIn: parent; name: "close"; size: 12; color: closeH.hovered ? theme.uiText : theme.uiMuted }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.close() }
                 }
             }
 
@@ -145,6 +160,7 @@ Item {
                     text: qsTr("Filter by name, number, or meaning…")
                     color: theme.uiMuted
                     font.pixelSize: 13
+                    horizontalAlignment: Text.AlignLeft
                     elide: Text.ElideRight
                     visible: filterInput.text.length === 0
                 }
@@ -159,6 +175,7 @@ Item {
                     selectedTextColor: theme.accentForeground
                     font.pixelSize: 14
                     selectByMouse: true
+                    horizontalAlignment: Text.AlignLeft
                     verticalAlignment: TextInput.AlignVCenter
                     clip: true
 
@@ -181,6 +198,7 @@ Item {
                 delegate: Rectangle {
                     id: row
                     readonly property bool isCurrent: index === root.currentIndex
+                    x: translator.isRtl ? 6 : 0
                     width: list.width - 6
                     height: 62
                     radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
@@ -223,10 +241,11 @@ Item {
                             spacing: 3
 
                             Text {
-                                text: modelData.name || ""
+                                text: (translator.arabic && modelData.arabic) ? modelData.arabic : (modelData.name || "")
                                 color: theme.uiText
                                 font.pixelSize: 14
                                 font.bold: row.isCurrent
+                                horizontalAlignment: Text.AlignLeft
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
@@ -235,12 +254,14 @@ Item {
                                 text: qsTr("%n verses", "", modelData.ayahs) + " · " + modelData.revelation + " · " + qsTr("page %1").arg(modelData.page)
                                 color: theme.uiMuted
                                 font.pixelSize: 11
+                                horizontalAlignment: Text.AlignLeft
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
                         }
 
                         Text {
+                            LayoutMirroring.enabled: false
                             text: root.surahGlyphCode(modelData.number)
                             font.family: surahNameFontFamily
                             font.pixelSize: 28
@@ -262,12 +283,32 @@ Item {
                 }
             }
 
-            Text {
+            Rectangle {
                 Layout.fillWidth: true
-                text: qsTr("↑ ↓ move · PgUp/PgDn jump · ↵ open · esc close")
-                color: theme.uiMuted
-                font.pixelSize: 11
-                horizontalAlignment: Text.AlignHCenter
+                Layout.preferredHeight: 1
+                color: theme.surfaceBorder
+                opacity: 0.7
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Row {
+                    spacing: 5
+                    Kbd { keys: ["↑", "↓"]; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: qsTr("Move"); color: theme.uiMuted; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                }
+
+                Row {
+                    spacing: 5
+                    Kbd { text: "Enter"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: qsTr("Open"); color: theme.uiMuted; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Kbd { text: "Esc"; compact: true }
             }
         }
     }

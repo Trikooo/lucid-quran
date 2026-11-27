@@ -27,7 +27,8 @@ class AudioEngine : public QObject {
     Q_PROPERTY(bool loading READ loading NOTIFY stateChanged)
     Q_PROPERTY(QString currentKey READ currentKey NOTIFY stateChanged)
     Q_PROPERTY(QString currentReference READ currentReference NOTIFY stateChanged)
-    Q_PROPERTY(QString reciterName READ reciterName CONSTANT)
+    Q_PROPERTY(QString currentArabicReference READ currentArabicReference NOTIFY stateChanged)
+    Q_PROPERTY(QString reciterName READ reciterName NOTIFY stateChanged)
     Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY progressChanged)
     Q_PROPERTY(qint64 durationMs READ durationMs NOTIFY progressChanged)
     Q_PROPERTY(qreal progress READ progress NOTIFY progressChanged)
@@ -58,7 +59,8 @@ public:
     bool loading() const { return m_loading; }
     QString currentKey() const { return m_currentKey; }
     QString currentReference() const;
-    QString reciterName() const { return QStringLiteral("Al-Minshawi · Murattal"); }
+    QString currentArabicReference() const;
+    QString reciterName() const { return tr("Al-Minshawi · Murattal"); }
     qint64 positionMs() const { return m_positionMs; }
     qint64 durationMs() const { return m_durationMs; }
     qreal progress() const { return (m_durationMs > 0) ? qBound(0.0, qreal(m_positionMs) / qreal(m_durationMs), 1.0) : 0.0; }

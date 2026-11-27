@@ -8,6 +8,7 @@ import QtQuick.Layouts
 Item {
     id: root
     visible: opacity > 0
+    enabled: open
     opacity: open ? 1 : 0
     z: 120
 
@@ -73,10 +74,11 @@ Item {
         let message = ""
         if (item.kind === "verse") {
             backend.goToVerse(item.key)
-            message = item.surahName + " " + item.key
+            message = (translator.arabic && item.surahArabic ? item.surahArabic : item.surahName) + " " + item.key
         } else if (item.kind === "surah") {
             backend.goToSurah(item.surah)
-            message = item.title + " · " + qsTr("page %1").arg(item.page)
+            const sTitle = (translator.arabic && item.arabic) ? item.arabic : item.title
+            message = sTitle + " · " + qsTr("page %1").arg(item.page)
         } else if (item.kind === "juz") {
             backend.goToJuz(item.juz)
             message = qsTr("Juz %1").arg(item.juz) + " · " + qsTr("page %1").arg(item.page)
@@ -142,6 +144,7 @@ Item {
                     text: qsTr("Page, 2:255, surah, j3, or Arabic text…")
                     color: theme.uiMuted
                     font.pixelSize: 15
+                    horizontalAlignment: Text.AlignLeft
                     elide: Text.ElideRight
                     visible: input.text.length === 0
                 }
@@ -156,6 +159,7 @@ Item {
                     selectedTextColor: theme.accentForeground
                     font.pixelSize: 16
                     selectByMouse: true
+                    horizontalAlignment: Text.AlignLeft
                     verticalAlignment: TextInput.AlignVCenter
                     clip: true
 
@@ -181,6 +185,7 @@ Item {
                     delegate: Rectangle {
                         id: row
                         readonly property bool isCurrent: index === root.currentIndex
+                        x: translator.isRtl ? 8 : 0
                         width: list.width - 8
                         height: modelData.kind === "verse" ? 94 : 68
                         radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
@@ -217,11 +222,14 @@ Item {
 
                                 Text {
                                     text: modelData.kind === "verse"
-                                          ? (modelData.surahName + " · " + modelData.key)
-                                          : (modelData.title || "")
+                                          ? ((translator.arabic && modelData.surahArabic ? modelData.surahArabic : modelData.surahName) + " · " + modelData.key)
+                                          : (modelData.kind === "surah" && translator.arabic && modelData.arabic
+                                             ? (modelData.surah + ". " + modelData.arabic)
+                                             : (modelData.title || ""))
                                     color: modelData.kind === "verse" ? theme.accent : theme.uiText
                                     font.pixelSize: 13
                                     font.bold: true
+                                    horizontalAlignment: Text.AlignLeft
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
@@ -258,11 +266,13 @@ Item {
                                     text: modelData.subtitle || ""
                                     color: theme.uiMuted
                                     font.pixelSize: 12
+                                    horizontalAlignment: Text.AlignLeft
                                     elide: Text.ElideRight
                                     verticalAlignment: Text.AlignVCenter
                                 }
 
                                 Text {
+                                    LayoutMirroring.enabled: false
                                     visible: modelData.kind === "surah" && Boolean(modelData.surah)
                                     text: root.surahGlyphCode(modelData.surah)
                                     font.family: surahNameFontFamily
@@ -320,9 +330,16 @@ Item {
                 }
             }
 
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: theme.surfaceBorder
+                opacity: 0.7
+            }
+
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: 12
 
                 Text {
                     text: root.results.length >= 100
@@ -334,11 +351,19 @@ Item {
 
                 Item { Layout.fillWidth: true }
 
-                Text {
-                    text: qsTr("↑ ↓ move · PgUp/PgDn jump · ↵ open · esc close")
-                    color: theme.uiMuted
-                    font.pixelSize: 11
+                Row {
+                    spacing: 5
+                    Kbd { keys: ["↑", "↓"]; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: qsTr("Move"); color: theme.uiMuted; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
                 }
+
+                Row {
+                    spacing: 5
+                    Kbd { text: "Enter"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: qsTr("Open"); color: theme.uiMuted; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                }
+
+                Kbd { text: "Esc"; compact: true }
             }
         }
     }

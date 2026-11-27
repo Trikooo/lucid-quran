@@ -362,6 +362,12 @@ QString Backend::surahName() const {
     return surahFor(m_pages[m_page - 1].surah).name;
 }
 
+QString Backend::surahArabic() const {
+    if (m_pages.isEmpty())
+        return {};
+    return surahFor(m_pages[m_page - 1].surah).arabic;
+}
+
 int Backend::juz() const {
     if (m_pages.isEmpty())
         return 1;
@@ -450,6 +456,7 @@ QVariantMap Backend::verseMap(const Verse &verse) const {
     map.insert("kind", "verse");
     map.insert("key", verse.key);
     map.insert("reference", QString("%1 %2").arg(surah.name, verse.key));
+    map.insert("referenceArabic", QString("%1 %2").arg(surah.arabic, verse.key));
     map.insert("surah", verse.surah);
     map.insert("ayah", verse.ayah);
     map.insert("surahName", surah.name);
@@ -605,6 +612,7 @@ QVariantList Backend::bookmarks() const {
         map.insert("surahName", surah.name);
         map.insert("surahArabic", surah.arabic);
         map.insert("reference", tr("Page %1 · %2").arg(p).arg(surah.name));
+        map.insert("referenceArabic", tr("Page %1 · %2").arg(p).arg(surah.arabic));
         map.insert("snippet", surah.arabic);
         list.append(map);
     }
@@ -905,6 +913,13 @@ QString Backend::referenceForKey(const QString &key) const {
     if (!verse)
         return {};
     return QString("%1 %2").arg(surahFor(verse->surah).name, verse->key);
+}
+
+QString Backend::arabicReferenceForKey(const QString &key) const {
+    const Verse *verse = verseFor(key);
+    if (!verse)
+        return {};
+    return QString("%1 %2").arg(surahFor(verse->surah).arabic, verse->key);
 }
 
 QVariantMap Backend::surahResult(const Surah &surah) const {

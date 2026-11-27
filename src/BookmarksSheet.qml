@@ -6,6 +6,7 @@ import QtQuick.Layouts
 Item {
     id: root
     visible: opacity > 0
+    enabled: open
     opacity: open ? 1 : 0
     z: 120
 
@@ -53,7 +54,7 @@ Item {
             backend.goToPage(item.page)
         else
             backend.goToVerse(item.key)
-        const msg = item.reference
+        const msg = (translator.arabic && item.referenceArabic) ? item.referenceArabic : item.reference
         close()
         jumped(msg)
     }
@@ -107,6 +108,7 @@ Item {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 8
 
                 Text {
                     text: qsTr("Bookmarks")
@@ -121,6 +123,18 @@ Item {
                     text: qsTr("%n saved", "", root.items.length)
                     font.pixelSize: 11
                     color: theme.uiMuted
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
+                    radius: 7
+                    color: closeH.hovered ? theme.surfaceRaised : "transparent"
+                    border.color: closeH.hovered ? theme.surfaceBorder : "transparent"
+                    border.width: 1
+                    HoverHandler { id: closeH }
+                    UiIcon { anchors.centerIn: parent; name: "close"; size: 12; color: closeH.hovered ? theme.uiText : theme.uiMuted }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.close() }
                 }
             }
 
@@ -168,8 +182,8 @@ Item {
                         color: theme.surfaceBorder
 
                         Rectangle {
+                            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
                             width: parent.width * backend.progress
-                            height: parent.height
                             radius: 2
                             color: theme.accent
                         }
@@ -195,6 +209,7 @@ Item {
                     delegate: Rectangle {
                         id: row
                         readonly property bool isCurrent: index === root.currentIndex
+                        x: translator.isRtl ? 8 : 0
                         width: list.width - 8
                         height: modelData.kind === "verse" ? 96 : 64
                         radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
@@ -230,10 +245,13 @@ Item {
                                 spacing: 8
 
                                 Text {
-                                    text: modelData.reference || ""
+                                    text: (translator.arabic && modelData.referenceArabic)
+                                          ? modelData.referenceArabic
+                                          : (modelData.reference || "")
                                     color: theme.accent
                                     font.pixelSize: 13
                                     font.bold: true
+                                    horizontalAlignment: Text.AlignLeft
                                 }
 
                                 Item { Layout.fillWidth: true }
@@ -320,12 +338,38 @@ Item {
                 }
             }
 
-            Text {
+            Rectangle {
                 Layout.fillWidth: true
-                text: qsTr("↑ ↓ move · ↵ open · del remove · esc close")
-                color: theme.uiMuted
-                font.pixelSize: 11
-                horizontalAlignment: Text.AlignHCenter
+                Layout.preferredHeight: 1
+                color: theme.surfaceBorder
+                opacity: 0.7
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Row {
+                    spacing: 5
+                    Kbd { keys: ["↑", "↓"]; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: qsTr("Move"); color: theme.uiMuted; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                }
+
+                Row {
+                    spacing: 5
+                    Kbd { text: "Enter"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: qsTr("Open"); color: theme.uiMuted; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                }
+
+                Row {
+                    spacing: 5
+                    Kbd { text: "Del"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: qsTr("Remove"); color: theme.uiMuted; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Kbd { text: "Esc"; compact: true }
             }
         }
     }

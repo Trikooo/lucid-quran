@@ -195,10 +195,19 @@ ApplicationWindow {
             : Window.FullScreen
     }
 
+    function localizedSelectedRef() {
+        const v = backend.selectedVerse
+        if (v && translator.arabic && v.referenceArabic)
+            return v.referenceArabic
+        if (v && v.reference)
+            return v.reference
+        return backend.selectedKey
+    }
+
     function toggleBookmarkAction() {
         if (backend.selectedKey) {
             const added = backend.toggleBookmark(backend.selectedKey)
-            showToast(added ? qsTr("Bookmarked %1").arg(backend.selectedVerse.reference)
+            showToast(added ? qsTr("Bookmarked %1").arg(localizedSelectedRef())
                             : qsTr("Bookmark removed"))
         } else {
             const added = backend.togglePageBookmark(backend.page)
@@ -210,7 +219,7 @@ ApplicationWindow {
     function copyAction() {
         if (backend.selectedKey) {
             if (backend.copyVerse(backend.selectedKey))
-                showToast(qsTr("Copied %1").arg(backend.selectedVerse.reference))
+                showToast(qsTr("Copied %1").arg(localizedSelectedRef()))
         } else {
             if (backend.copyPage(backend.page))
                 showToast(qsTr("Copied page %1").arg(backend.page))
@@ -494,7 +503,7 @@ ApplicationWindow {
 
             Component.onCompleted: {
                 if (backend.selectedKey !== "") {
-                    latchedRef = backend.selectedVerse.reference || backend.selectedKey
+                    latchedRef = win.localizedSelectedRef()
                     latchedSaved = win.currentIsBookmarked
                 }
             }
@@ -503,13 +512,21 @@ ApplicationWindow {
                 target: backend
                 function onSelectionChanged() {
                     if (backend.selectedKey !== "") {
-                        ayahActionPill.latchedRef = backend.selectedVerse.reference || backend.selectedKey
+                        ayahActionPill.latchedRef = win.localizedSelectedRef()
                         ayahActionPill.latchedSaved = win.currentIsBookmarked
                     }
                 }
                 function onBookmarksChanged() {
                     if (backend.selectedKey !== "")
                         ayahActionPill.latchedSaved = win.currentIsBookmarked
+                }
+            }
+
+            Connections {
+                target: translator
+                function onChanged() {
+                    if (backend.selectedKey !== "")
+                        ayahActionPill.latchedRef = win.localizedSelectedRef()
                 }
             }
 
@@ -627,7 +644,8 @@ ApplicationWindow {
                 id: statusText
                 anchors.centerIn: parent
                 text: !statusPill.visible ? ""
-                      : (backend.surahName + " · " + qsTr("Juz %1").arg(backend.juz)
+                      : ((translator.arabic && backend.surahArabic ? backend.surahArabic : backend.surahName)
+                         + " · " + qsTr("Juz %1").arg(backend.juz)
                          + " · " + qsTr("Page %1 of %2").arg(backend.pageLabel).arg(backend.totalPages)
                          + " · " + Math.round(backend.progress * 100) + "%")
                 color: theme.uiText
@@ -690,7 +708,10 @@ ApplicationWindow {
             onBookmarkRequested: {
                 if (audio.currentKey !== "") {
                     const added = backend.toggleBookmark(audio.currentKey)
-                    win.showToast(added ? qsTr("Bookmarked %1").arg(audio.currentReference || audio.currentKey)
+                    const ref = (translator.arabic && audio.currentArabicReference !== "")
+                                ? audio.currentArabicReference
+                                : (audio.currentReference || audio.currentKey)
+                    win.showToast(added ? qsTr("Bookmarked %1").arg(ref)
                                         : qsTr("Bookmark removed"))
                 }
             }

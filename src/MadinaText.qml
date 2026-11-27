@@ -4,6 +4,8 @@ import QtQuick
 // FreeType's CFF2 small-size rasterizer threshold (< 32px) is never hit.
 Item {
     id: root
+    LayoutMirroring.enabled: false
+    LayoutMirroring.childrenInherit: true
     property string text: ""
     property real pixelSize: 24
     property color color: theme.ink

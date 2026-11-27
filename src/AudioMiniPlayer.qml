@@ -137,7 +137,9 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: audio.error !== ""
                               ? audio.error
-                              : (audio.currentReference !== "" ? audio.currentReference : audio.currentKey)
+                              : (translator.arabic && audio.currentArabicReference !== ""
+                                 ? audio.currentArabicReference
+                                 : (audio.currentReference !== "" ? audio.currentReference : audio.currentKey))
                         color: audio.error !== "" ? "#c44536" : theme.uiText
                         font.pixelSize: 12
                         font.bold: true

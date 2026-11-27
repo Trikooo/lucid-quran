@@ -177,6 +177,12 @@ QString AudioEngine::currentReference() const {
     return m_backend ? m_backend->referenceForKey(m_currentKey) : m_currentKey;
 }
 
+QString AudioEngine::currentArabicReference() const {
+    if (m_currentKey.isEmpty())
+        return {};
+    return m_backend ? m_backend->arabicReferenceForKey(m_currentKey) : m_currentKey;
+}
+
 QString AudioEngine::playbackModeLabel() const {
     switch (m_playbackMode) {
     case Continuous: return tr("Continuous");

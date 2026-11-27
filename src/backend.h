@@ -17,6 +17,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap spread READ spread NOTIFY changed)
     Q_PROPERTY(QString pageLabel READ pageLabel NOTIFY changed)
     Q_PROPERTY(QString surahName READ surahName NOTIFY changed)
+    Q_PROPERTY(QString surahArabic READ surahArabic NOTIFY changed)
     Q_PROPERTY(int juz READ juz NOTIFY changed)
     Q_PROPERTY(int page READ page NOTIFY changed)
     Q_PROPERTY(int totalPages READ totalPages CONSTANT)
@@ -44,6 +45,7 @@ public:
     QVariantMap spread() const;
     QString pageLabel() const;
     QString surahName() const;
+    QString surahArabic() const;
     int juz() const;
     int page() const { return m_page; }
     int totalPages() const { return m_pages.size(); }
@@ -116,6 +118,7 @@ public:
     Q_INVOKABLE bool copyVerse(const QString &key);
     Q_INVOKABLE bool copyPage(int page);
     Q_INVOKABLE QString referenceForKey(const QString &key) const;
+    Q_INVOKABLE QString arabicReferenceForKey(const QString &key) const;
     Q_INVOKABLE QVariantList search(const QString &query) const;
     Q_INVOKABLE QVariantList filterSurahs(const QString &query) const;
     Q_INVOKABLE QVariantList tajweedLegend(int paperMode) const;
