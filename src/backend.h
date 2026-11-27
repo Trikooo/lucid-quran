@@ -20,6 +20,7 @@ class Backend : public QObject {
     Q_PROPERTY(int totalPages READ totalPages CONSTANT)
     Q_PROPERTY(double progress READ progress NOTIFY changed)
     Q_PROPERTY(bool singlePage READ singlePage WRITE setSinglePage NOTIFY viewModeChanged)
+    Q_PROPERTY(bool tajweed READ tajweed WRITE setTajweed NOTIFY tajweedChanged)
     Q_PROPERTY(int savedPaperMode READ savedPaperMode CONSTANT)
     Q_PROPERTY(QString selectedKey READ selectedKey NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selectedVerse READ selectedVerse NOTIFY selectionChanged)
@@ -45,6 +46,9 @@ public:
     double progress() const { return m_pages.isEmpty() ? 0.0 : double(m_page) / double(m_pages.size()); }
     bool singlePage() const { return m_singlePage; }
     void setSinglePage(bool single);
+    bool tajweed() const { return m_tajweed; }
+    void setTajweed(bool enabled);
+    Q_INVOKABLE void toggleTajweed();
     int savedPaperMode() const { return m_savedPaperMode; }
     Q_INVOKABLE void savePaperMode(int mode);
 
@@ -93,6 +97,7 @@ signals:
     void changed();
     void turned(int fromPage, int toPage, int direction);
     void viewModeChanged();
+    void tajweedChanged();
     void selectionChanged();
     void bookmarksChanged();
     void historyChanged();
@@ -100,6 +105,7 @@ signals:
 private:
     struct Word {
         QString text;
+        QString glyph;
         QString key;
         bool end = false;
     };
@@ -179,6 +185,7 @@ private:
     QString m_error;
     int m_page = 1;
     bool m_singlePage = false;
+    bool m_tajweed = false;
     int m_savedPaperMode = 0;
     QTimer m_saveTimer;
 };

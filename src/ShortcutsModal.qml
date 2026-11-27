@@ -136,6 +136,7 @@ Item {
                     KeyRow { keys: "M"; label: qsTr("Toggle bookmark ribbon") }
                     KeyRow { keys: "Y"; label: qsTr("Copy focused verse or current page") }
                     KeyRow { keys: "T"; label: qsTr("Cycle paper palette (Paper / Night / Sepia)") }
+                    KeyRow { keys: "C  ⇧T"; label: qsTr("Toggle Tajweed colors") }
                     KeyRow { keys: "V"; label: qsTr("Toggle two-page spread / single page") }
                     KeyRow { keys: "I"; label: qsTr("Show reading status") }
                     KeyRow { keys: "F  F11"; label: qsTr("Toggle fullscreen") }

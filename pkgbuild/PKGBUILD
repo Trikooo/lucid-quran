@@ -4,7 +4,7 @@ pkgrel=1
 pkgdesc='Fullscreen keyboard-driven Quran reader in the Madinah mushaf layout'
 arch=('x86_64' 'aarch64')
 license=('MIT')
-depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'zstd')
 makedepends=('gcc' 'make')
 source=()
 sha256sums=()
@@ -17,6 +17,7 @@ build() {
 package() {
   cd "$startdir/.."
   install -Dm755 build/quran "$pkgdir/usr/bin/quran"
+  install -Dm644 data/qcf_v4.pack "$pkgdir/usr/share/quran/qcf_v4.pack"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 "$startdir/quran.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/quran.svg"
   install -Dm644 "$startdir/quran.desktop" "$pkgdir/usr/share/applications/quran.desktop"

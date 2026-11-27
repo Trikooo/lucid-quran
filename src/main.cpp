@@ -58,6 +58,7 @@ int main(int argc, char *argv[]) {
     const QCommandLineOption singleOption("single", "Start in single-page mode.");
     const QCommandLineOption fullscreenOption({"f", "fullscreen"}, "Start in fullscreen mode.");
     const QCommandLineOption paperOption("paper", "Paper palette: cream, night, or sepia.", "mode");
+    const QCommandLineOption tajweedOption("tajweed", "Start with Tajweed colors enabled.");
     const QCommandLineOption screenshotOption("screenshot", "Render a screenshot to PNG and exit.", "file");
     QCommandLineOption overlayOption("overlay", "Open search, surahs, bookmarks, or help.", "name");
     QCommandLineOption selectOption("select", "Focus a verse by key.", "key");
@@ -77,6 +78,7 @@ int main(int argc, char *argv[]) {
     parser.addOption(singleOption);
     parser.addOption(fullscreenOption);
     parser.addOption(paperOption);
+    parser.addOption(tajweedOption);
     parser.addOption(screenshotOption);
     parser.addOption(overlayOption);
     parser.addOption(selectOption);
@@ -126,6 +128,8 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet(singleOption))
         backend.setSinglePage(true);
+    if (parser.isSet(tajweedOption))
+        backend.setTajweed(true);
     if (parser.isSet(pageOption)) {
         bool ok = false;
         const int page = parser.value(pageOption).toInt(&ok);

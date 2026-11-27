@@ -24,6 +24,7 @@ public:
         QColor subtle = QColor("#6d6455");
         QColor accent = QColor("#d4a853");
         bool dark = false;
+        bool tajweed = false;
     };
 
     static QImage renderPage(const QVariantMap &page,

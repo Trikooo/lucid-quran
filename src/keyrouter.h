@@ -43,6 +43,7 @@ signals:
     void openBookmarks();
     void openHelp();
     void cyclePaperMode();
+    void toggleTajweed();
     void toggleViewMode();
     void toggleStatus();
     void toggleFullscreen();

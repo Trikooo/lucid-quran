@@ -425,6 +425,13 @@ void QuranTests::qmlKeyboardFlipping()
     QTRY_COMPARE(backend.page(), 18);
     QTest::keyClick(window, Qt::Key_Right);
     QTRY_COMPARE(backend.page(), 19);
+
+    // Toggle Tajweed colors via C and verify it flips cleanly and persists.
+    QVERIFY(!backend.tajweed());
+    QTest::keyClick(window, Qt::Key_C);
+    QTRY_VERIFY(backend.tajweed());
+    QTest::keyClick(window, Qt::Key_C);
+    QTRY_VERIFY(!backend.tajweed());
 }
 
 QTEST_MAIN(QuranTests)

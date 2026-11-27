@@ -1,4 +1,5 @@
 #include "mushafrenderer.h"
+#include "qcffontmanager.h"
 
 #include <QFile>
 #include <QFont>
@@ -13,6 +14,7 @@
 #include <QSvgRenderer>
 #include <QTextLayout>
 #include <QVariantList>
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -939,8 +941,10 @@ void paintSurahBanner(QPainter *p,
     }
 
     // Render the official V4 calligraphic Surah title (`surahNNN surah-icon`) optically centered
-    // inside the central cartouche via exact ink bounds, drawn natively with QPainter::drawText
-    // (non-zero winding fill) so cursive overlaps stay 100% solid.
+    // inside the central cartouche as a crisp vector QPainterPath with Qt::WindingFill!
+    // Using vector fillPath with WindingFill (never OddEvenFill!) rasterizes directly at exact
+    // native HiDPI resolution without glyph-cache bilinear blur or stroke thickening, while
+    // keeping every overlapping cursive join 100% solid.
     QFont titleFont(QStringLiteral("surah-name-v4"));
     QString renderStr;
     if (surahNum >= 1 && surahNum <= 114) {
@@ -950,24 +954,25 @@ void paintSurahBanner(QPainter *p,
         renderStr = titleText;
         renderStr.replace(QChar(0x0671), QChar(0x0627));
     }
-    titleFont.setPixelSize(68);
+    titleFont.setPixelSize(120);
     titleFont.setHintingPreference(QFont::PreferNoHinting);
 
     QPainterPath titlePath;
+    titlePath.setFillRule(Qt::WindingFill);
     titlePath.addText(0.0, 0.0, titleFont, renderStr);
     const QRectF br = titlePath.boundingRect();
     if (br.width() > 2.0 && br.height() > 2.0) {
-        // Central cartouche spans ~28% width cleanly between the inner cusps.
-        const qreal maxTitleH = bannerH * 0.68;
-        const qreal maxTitleW = W * 0.285;
+        // Central cartouche spans ~26% width cleanly between the inner cusps with refined vertical breathing room.
+        const qreal maxTitleH = bannerH * 0.56;
+        const qreal maxTitleW = W * 0.255;
         const qreal sc = qMin(maxTitleH / br.height(), maxTitleW / br.width());
         p->save();
+        p->setRenderHint(QPainter::Antialiasing, true);
         p->translate(cx, cy);
         p->scale(sc, sc);
         p->translate(-br.center());
-        p->setFont(titleFont);
-        p->setPen(palette.ink);
-        p->drawText(QPointF(0.0, 0.0), renderStr);
+        p->setPen(Qt::NoPen);
+        p->fillPath(titlePath, palette.ink);
         p->restore();
     }
 
@@ -997,10 +1002,10 @@ void paintCalligraphicBasmala(QPainter *p,
     const qreal rawW = bfm.horizontalAdvance(kMadinaBasmala);
     const QRectF tight = bfm.tightBoundingRect(kMadinaBasmala);
 
-    // Match the classic Madinah Mushaf Basmalah span (~58-64% of column width) with clean vertical fit.
-    qreal sc = refScale * 1.03;
-    if (rawW > 1.0 && rawW * sc > targetW * 0.72)
-        sc = (targetW * 0.72) / rawW;
+    // Match the classic Madinah Mushaf Basmalah span (~56-60% of column width) with clean vertical fit.
+    qreal sc = refScale * 0.98;
+    if (rawW > 1.0 && rawW * sc > targetW * 0.60)
+        sc = (targetW * 0.60) / rawW;
     if (tight.height() > 1.0 && tight.height() * sc > lineH * 0.90)
         sc = (lineH * 0.90) / tight.height();
 
@@ -1164,7 +1169,308 @@ QImage MushafRenderer::renderPage(const QVariantMap &page,
     const qreal standardLineH = bodyH / 15.0;
     const qreal standardScale = qMin(targetW / 805.0, (standardLineH * 0.61) / renderPx);
 
-    if (opening) {
+    // -------------------- OFFICIAL KING FAHD COMPLEX QCF V4 RENDERER --------------------
+    // Uses Sheikh Uthman Taha's exact hand-written 1441H calligraphy with native COLR/CPAL
+    // Tajweed toggle (monochrome or color) and bronze-gold illuminated Ayah rosettes!
+    const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
+    const int themeMode = palette.dark ? 2 : (isSepia ? 1 : 0);
+    const QString qcfFamily = QcfFontManager::instance().fontFamilyForPage(
+        pageNum, themeMode, palette.tajweed, palette.ink);
+
+    bool hasQcfGlyphs = !qcfFamily.isEmpty();
+    if (hasQcfGlyphs) {
+        bool foundAny = false;
+        for (const QVariant &lv : lines) {
+            const QVariantMap lo = lv.toMap();
+            if (lo.value("kind").toString() == "text") {
+                const QVariantList wl = lo.value("words").toList();
+                if (!wl.isEmpty()) {
+                    foundAny = !wl.first().toMap().value("g").toString().isEmpty();
+                    break;
+                }
+            }
+        }
+        hasQcfGlyphs = foundAny;
+    }
+
+    if (hasQcfGlyphs) {
+        QFont qcfRefFont(qcfFamily);
+        qcfRefFont.setPixelSize(48);
+        qcfRefFont.setHintingPreference(QFont::PreferNoHinting);
+        const QFontMetricsF qcfRefFm(qcfRefFont);
+
+        if (opening) {
+            QVariantList visibleLines;
+            for (const QVariant &lv : lines) {
+                if (lv.toMap().value("kind").toString() != "empty")
+                    visibleLines.append(lv);
+            }
+            const int count = visibleLines.size();
+            const qreal lineH = qMin(bodyH / qMax(1, count + 1), bodyH * 0.084);
+            const qreal totalH = lineH * count;
+            const qreal startY = topY + (bodyH - totalH) * 0.5;
+
+            qreal maxRawW = 0.0;
+            for (const QVariant &lv : visibleLines) {
+                const QVariantMap lo = lv.toMap();
+                if (lo.value("kind").toString() != "text")
+                    continue;
+                qreal rw = 0.0;
+                for (const QVariant &wv : lo.value("words").toList())
+                    rw += qcfRefFm.horizontalAdvance(wv.toMap().value("g").toString());
+                maxRawW = qMax(maxRawW, rw);
+            }
+            const qreal openPx = qBound(14.0,
+                qMin((maxRawW > 1.0 ? (targetW * 0.88 / maxRawW) * 48.0 : 34.0), lineH * 0.68),
+                56.0);
+            QFont qcfFont(qcfFamily);
+            qcfFont.setPixelSize(qRound(openPx));
+            qcfFont.setHintingPreference(QFont::PreferNoHinting);
+            const QFontMetricsF qcfFm(qcfFont);
+            const qreal qcfFmH = qcfFm.height();
+
+            // Pre-pass: unified warm parchment Ayah highlight
+            if (!selectedKey.isEmpty()) {
+                QVector<HighlightSpan> hlSpans;
+                for (int i = 0; i < count; ++i) {
+                    const QVariantMap lo = visibleLines[i].toMap();
+                    if (lo.value("kind").toString() != "text")
+                        continue;
+                    const qreal yCenter = startY + i * lineH + lineH * 0.5;
+                    const QVariantList wList = lo.value("words").toList();
+                    qreal lineW = 0.0;
+                    QVector<qreal> wws(wList.size());
+                    for (int wi = 0; wi < wList.size(); ++wi) {
+                        wws[wi] = qcfFm.horizontalAdvance(wList[wi].toMap().value("g").toString());
+                        lineW += wws[wi];
+                    }
+                    qreal cursor = padX + (targetW + lineW) * 0.5;
+                    qreal spanL = 1e9, spanR = -1e9;
+                    for (int wi = 0; wi < wList.size(); ++wi) {
+                        if (wList[wi].toMap().value("key").toString() == selectedKey) {
+                            spanL = qMin(spanL, cursor - wws[wi]);
+                            spanR = qMax(spanR, cursor);
+                        }
+                        cursor -= wws[wi];
+                    }
+                    if (spanR > spanL)
+                        hlSpans.append({spanL, spanR, yCenter - lineH * 0.44, yCenter + lineH * 0.44});
+                }
+                paintVerseHighlight(p, hlSpans, padX, rightX, palette);
+            }
+
+            for (int i = 0; i < count; ++i) {
+                const QVariantMap lo = visibleLines[i].toMap();
+                const QString kind = lo.value("kind").toString();
+                const qreal yCenter = startY + i * lineH + lineH * 0.5;
+
+                if (kind == "heading") {
+                    paintSurahBanner(p, padX, yCenter, targetW, standardLineH * 0.96,
+                                     lo.value("surah").toInt(), lo.value("text").toString(),
+                                     baseFont, baseFm, standardScale * 1.02, palette);
+                    continue;
+                }
+                if (kind == "basmala") {
+                    paintCalligraphicBasmala(p, padX + targetW * 0.5, yCenter, targetW, standardLineH,
+                                             standardScale, fontFamily, palette.ink);
+                    continue;
+                }
+
+                const QVariantList wList = lo.value("words").toList();
+                qreal lineW = 0.0;
+                QVector<qreal> wws(wList.size());
+                for (int wi = 0; wi < wList.size(); ++wi) {
+                    wws[wi] = qcfFm.horizontalAdvance(wList[wi].toMap().value("g").toString());
+                    lineW += wws[wi];
+                }
+                qreal cursor = padX + (targetW + lineW) * 0.5;
+                p->save();
+                p->setFont(qcfFont);
+                p->setPen(palette.ink);
+                for (int wi = 0; wi < wList.size(); ++wi) {
+                    const QVariantMap wm = wList[wi].toMap();
+                    const QString g = wm.value("g").toString();
+                    const QString key = wm.value("key").toString();
+                    const bool isEnd = wm.value("end").toBool();
+                    const qreal ww = wws[wi];
+
+                    if (outHitBoxes)
+                        outHitBoxes->append({QRectF(cursor - ww - 2, yCenter - lineH * 0.44, ww + 4, lineH * 0.88), key});
+                    if (isEnd && bookmarkedSet.contains(key)) {
+                        QColor bm = ornamentColorsFor(palette).stroke;
+                        bm.setAlphaF(0.86);
+                        p->fillRect(QRectF(cursor - ww * 0.78, yCenter + lineH * 0.36, ww * 0.56, 2.0), bm);
+                    }
+                    p->drawText(QRectF(cursor - ww - 10, yCenter - qcfFmH * 0.55, ww + 20, qcfFmH * 1.1),
+                                Qt::AlignRight | Qt::AlignVCenter, g);
+                    cursor -= ww;
+                }
+                p->restore();
+            }
+        } else {
+            const qreal lineH = bodyH / 15.0;
+
+            struct QcfLine {
+                QString kind;
+                QString headingText;
+                int surahNum = 0;
+                QVector<QString> glyphs;
+                QVector<QString> keys;
+                QVector<bool> ends;
+                qreal refW = 0.0;
+                bool centered = false;
+            };
+            QVector<QcfLine> qls(lines.size());
+            QVector<qreal> fullLineWidths;
+            fullLineWidths.reserve(15);
+
+            for (int i = 0; i < lines.size(); ++i) {
+                const QVariantMap lo = lines[i].toMap();
+                QcfLine &ql = qls[i];
+                ql.kind = lo.value("kind").toString();
+                if (ql.kind == "heading") {
+                    ql.headingText = lo.value("text").toString();
+                    ql.surahNum = lo.value("surah").toInt();
+                    continue;
+                }
+                if (ql.kind != "text")
+                    continue;
+                const QVariantList wList = lo.value("words").toList();
+                ql.glyphs.reserve(wList.size());
+                ql.keys.reserve(wList.size());
+                ql.ends.reserve(wList.size());
+                for (const QVariant &wv : wList) {
+                    const QVariantMap wm = wv.toMap();
+                    const QString g = wm.value("g").toString();
+                    ql.glyphs.append(g);
+                    ql.keys.append(wm.value("key").toString());
+                    ql.ends.append(wm.value("end").toBool());
+                    ql.refW += qcfRefFm.horizontalAdvance(g);
+                }
+                const bool nextIsBreak = (i + 1 < lines.size())
+                    && (lines[i + 1].toMap().value("kind").toString() == "heading"
+                        || lines[i + 1].toMap().value("kind").toString() == "empty");
+                const bool isSurahEnd = (nextIsBreak || pageNum == 604) && !ql.ends.isEmpty() && ql.ends.last();
+                if (!isSurahEnd && ql.refW > 10.0)
+                    fullLineWidths.append(ql.refW);
+            }
+
+            qreal medRefW = 720.0;
+            if (!fullLineWidths.isEmpty()) {
+                std::sort(fullLineWidths.begin(), fullLineWidths.end());
+                medRefW = fullLineWidths[fullLineWidths.size() / 2];
+            }
+            const qreal pagePx = qBound(12.0, qMin((targetW / qMax(1.0, medRefW)) * 48.0, lineH * 0.72), 48.0);
+            QFont qcfFont(qcfFamily);
+            qcfFont.setPixelSize(qRound(pagePx));
+            qcfFont.setHintingPreference(QFont::PreferNoHinting);
+            const QFontMetricsF qcfFm(qcfFont);
+            const qreal qcfFmH = qcfFm.height();
+
+            // Precompute exact word positions per line (shared by highlight pre-pass & paint pass!)
+            struct QcfLineLayout {
+                QVector<qreal> wws;
+                qreal scale = 1.0;
+                qreal startRight = 0.0;
+                qreal gap = 0.0;
+            };
+            QVector<QcfLineLayout> layouts(lines.size());
+            QVector<HighlightSpan> hlSpans;
+
+            for (int i = 0; i < qls.size(); ++i) {
+                QcfLine &ql = qls[i];
+                if (ql.kind != "text" || ql.glyphs.isEmpty())
+                    continue;
+                const qreal yCenter = topY + i * lineH + lineH * 0.5;
+                QcfLineLayout &ly = layouts[i];
+                ly.wws.resize(ql.glyphs.size());
+                qreal sumW = 0.0;
+                for (int wi = 0; wi < ql.glyphs.size(); ++wi) {
+                    ly.wws[wi] = qcfFm.horizontalAdvance(ql.glyphs[wi]);
+                    sumW += ly.wws[wi];
+                }
+
+                const bool nextIsBreak = (i + 1 < lines.size())
+                    && (lines[i + 1].toMap().value("kind").toString() == "heading"
+                        || lines[i + 1].toMap().value("kind").toString() == "empty");
+                const bool isSurahEnd = (nextIsBreak || pageNum == 604) && ql.ends.last();
+                if (isSurahEnd && sumW < targetW * 0.74) {
+                    ql.centered = true;
+                    ly.scale = 1.0;
+                    ly.gap = 0.0;
+                    ly.startRight = padX + (targetW + sumW) * 0.5;
+                } else {
+                    ly.scale = (sumW > targetW && sumW > 1.0) ? (targetW / sumW) : 1.0;
+                    const qreal dispSumW = sumW * ly.scale;
+                    ly.gap = (ql.glyphs.size() > 1 && dispSumW < targetW)
+                        ? (targetW - dispSumW) / qreal(ql.glyphs.size() - 1)
+                        : 0.0;
+                    ly.startRight = rightX;
+                }
+
+                if (!selectedKey.isEmpty()) {
+                    qreal cursor = ly.startRight;
+                    qreal spanL = 1e9, spanR = -1e9;
+                    for (int wi = 0; wi < ql.glyphs.size(); ++wi) {
+                        const qreal ww = ly.wws[wi] * ly.scale;
+                        if (ql.keys[wi] == selectedKey) {
+                            spanL = qMin(spanL, cursor - ww);
+                            spanR = qMax(spanR, cursor);
+                        }
+                        cursor -= (ww + ly.gap);
+                    }
+                    if (spanR > spanL)
+                        hlSpans.append({spanL, spanR, yCenter - lineH * 0.49, yCenter + lineH * 0.49});
+                }
+            }
+
+            if (!hlSpans.isEmpty())
+                paintVerseHighlight(p, hlSpans, padX, rightX, palette);
+
+            for (int i = 0; i < qls.size(); ++i) {
+                const QcfLine &ql = qls[i];
+                const qreal yCenter = topY + i * lineH + lineH * 0.5;
+                if (ql.kind == "empty")
+                    continue;
+                if (ql.kind == "heading") {
+                    paintSurahBanner(p, padX, yCenter, targetW, lineH * 0.96, ql.surahNum, ql.headingText,
+                                     baseFont, baseFm, standardScale * 1.02, palette);
+                    continue;
+                }
+                if (ql.kind == "basmala") {
+                    paintCalligraphicBasmala(p, padX + targetW * 0.5, yCenter, targetW, lineH,
+                                             standardScale, fontFamily, palette.ink);
+                    continue;
+                }
+                if (ql.kind != "text" || ql.glyphs.isEmpty())
+                    continue;
+
+                const QcfLineLayout &ly = layouts[i];
+                qreal cursor = ly.startRight;
+                for (int wi = 0; wi < ql.glyphs.size(); ++wi) {
+                    const qreal rawW = ly.wws[wi];
+                    const qreal dispW = rawW * ly.scale;
+                    if (outHitBoxes)
+                        outHitBoxes->append({QRectF(cursor - dispW - 2, yCenter - lineH * 0.47, dispW + 4, lineH * 0.94), ql.keys[wi]});
+                    if (ql.ends[wi] && bookmarkedSet.contains(ql.keys[wi])) {
+                        QColor bm = ornamentColorsFor(palette).stroke;
+                        bm.setAlphaF(0.86);
+                        p->fillRect(QRectF(cursor - dispW * 0.78, yCenter + lineH * 0.38, dispW * 0.56, 2.0), bm);
+                    }
+                    p->save();
+                    p->translate(cursor, yCenter);
+                    if (ly.scale < 0.999)
+                        p->scale(ly.scale, ly.scale);
+                    p->setFont(qcfFont);
+                    p->setPen(palette.ink);
+                    p->drawText(QRectF(-rawW - 10, -qcfFmH * 0.55, rawW + 20, qcfFmH * 1.1),
+                                Qt::AlignRight | Qt::AlignVCenter, ql.glyphs[wi]);
+                    p->restore();
+                    cursor -= (dispW + ly.gap);
+                }
+            }
+        }
+    } else if (opening) {
         QVariantList visibleLines;
         for (const QVariant &lv : lines) {
             if (lv.toMap().value("kind").toString() != "empty")

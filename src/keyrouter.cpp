@@ -222,8 +222,12 @@ bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QStr
         emit toggleBookmark();
         return true;
     }
-    if (!shift && (key == Qt::Key_Y || key == Qt::Key_C)) {
+    if (!shift && key == Qt::Key_Y) {
         emit copyRequested();
+        return true;
+    }
+    if ((!shift && key == Qt::Key_C) || (shift && key == Qt::Key_T)) {
+        emit toggleTajweed();
         return true;
     }
 

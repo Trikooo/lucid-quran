@@ -12,6 +12,7 @@ HEADERS += \
     ../src/keyrouter.h \
     ../src/mushafrenderer.h \
     ../src/pagecurlmaterial.h \
+    ../src/qcffontmanager.h \
     ../src/theme.h \
     ../src/translator.h
 
@@ -22,7 +23,10 @@ SOURCES += \
     ../src/keyrouter.cpp \
     ../src/mushafrenderer.cpp \
     ../src/pagecurlmaterial.cpp \
+    ../src/qcffontmanager.cpp \
     ../src/theme.cpp \
     ../src/translator.cpp
+
+LIBS += -lzstd
 
 RESOURCES += ../src/resources.qrc

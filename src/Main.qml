@@ -190,6 +190,7 @@ ApplicationWindow {
         function onOpenBookmarks()       { win.openBookmarks() }
         function onOpenHelp()            { win.openHelp() }
         function onCyclePaperMode()      { win.clearPendingMotion(); theme.cyclePaperMode(); win.showToast(theme.paperModeName) }
+        function onToggleTajweed()       { win.clearPendingMotion(); backend.toggleTajweed(); win.showToast(backend.tajweed ? qsTr("Tajweed colors on") : qsTr("Tajweed colors off")) }
         function onToggleViewMode()      { win.clearPendingMotion(); backend.toggleViewMode(); win.showToast(backend.singlePage ? qsTr("Single page") : qsTr("Two-page spread")) }
         function onToggleStatus()        { win.clearPendingMotion(); win.statusVisible = !win.statusVisible; if (win.statusVisible) statusAutoHide.restart() }
         function onToggleFullscreen()    { win.toggleFullscreen() }

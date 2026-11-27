@@ -20,6 +20,7 @@
 
 #include "backend.h"
 #include "pagecurlmaterial.h"
+#include "qcffontmanager.h"
 #include "theme.h"
 
 namespace {
@@ -719,6 +720,7 @@ void BookCurlItem::setBackendObject(QObject *obj) {
         m_lastFramePage = m_visualPage;
         connect(m_backend, &Backend::turned, this, &BookCurlItem::onTurned);
         connect(m_backend, &Backend::viewModeChanged, this, &BookCurlItem::onBackendStateChanged);
+        connect(m_backend, &Backend::tajweedChanged, this, &BookCurlItem::onBackendStateChanged);
         connect(m_backend, &Backend::selectionChanged, this, &BookCurlItem::onBackendStateChanged);
         connect(m_backend, &Backend::bookmarksChanged, this, &BookCurlItem::onBackendStateChanged);
     }
@@ -799,6 +801,7 @@ MushafRenderer::Palette BookCurlItem::currentPalette() const {
         pal.accent = QColor(m_theme->accent());
         pal.dark = (m_theme->paperMode() == Theme::Night);
     }
+    pal.tajweed = m_backend && m_backend->tajweed();
     return pal;
 }
 
@@ -966,6 +969,12 @@ void BookCurlItem::requestPageAsync(int pageNum, const QString &spineSide, int p
     const QVariantMap data = (pageNum >= 1 && pageNum <= m_backend->totalPages())
         ? m_backend->pageData(pageNum)
         : QVariantMap();
+    // Preload QCF V4 font on the GUI thread (~0.6 ms) so worker threads never mutate QFontDatabase!
+    if (pageNum >= 1 && pageNum <= m_backend->totalPages()) {
+        const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
+        const int themeMode = pal.dark ? 2 : (isSepia ? 1 : 0);
+        QcfFontManager::instance().fontFamilyForPage(pageNum, themeMode, pal.tajweed, pal.ink);
+    }
     QPointer<BookCurlItem> self(this);
 
     m_renderPool.start([self, pageNum, key, gen, priority, data, logicalSize, renderDpr, fontFamily,

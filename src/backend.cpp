@@ -68,6 +68,7 @@ void Backend::load() {
                 const QJsonObject wordObject = wordValue.toObject();
                 Word word;
                 word.text = wordObject.value("text").toString();
+                word.glyph = wordObject.value("g").toString();
                 word.key = wordObject.value("key").toString();
                 word.end = wordObject.value("end").toBool();
                 line.words.append(word);
@@ -134,6 +135,7 @@ void Backend::loadState() {
     if (page >= 1 && page <= m_pages.size())
         m_page = page;
     m_singlePage = object.value("singlePage").toBool(false);
+    m_tajweed = object.value("tajweed").toBool(false);
     m_savedPaperMode = qBound(0, object.value("paperMode").toInt(0), 2);
 
     for (const QJsonValue &value : object.value("bookmarks").toArray()) {
@@ -168,6 +170,7 @@ void Backend::saveNow() {
     QJsonObject object;
     object.insert("page", m_page);
     object.insert("singlePage", m_singlePage);
+    object.insert("tajweed", m_tajweed);
     object.insert("paperMode", m_savedPaperMode);
 
     QJsonArray bookmarks;
@@ -207,6 +210,18 @@ void Backend::setSinglePage(bool single) {
 
 void Backend::toggleViewMode() {
     setSinglePage(!m_singlePage);
+}
+
+void Backend::setTajweed(bool enabled) {
+    if (enabled == m_tajweed)
+        return;
+    m_tajweed = enabled;
+    emit tajweedChanged();
+    scheduleSave();
+}
+
+void Backend::toggleTajweed() {
+    setTajweed(!m_tajweed);
 }
 
 int Backend::spreadStartFor(int page) const {
@@ -298,6 +313,8 @@ QVariantMap Backend::pageMap(int number) const {
         for (const Word &word : line.words) {
             QVariantMap wordMap;
             wordMap.insert("text", word.text);
+            if (!word.glyph.isEmpty())
+                wordMap.insert("g", word.glyph);
             wordMap.insert("key", word.key);
             wordMap.insert("end", word.end);
             words.append(wordMap);
