@@ -323,58 +323,9 @@ QImage renderSpineCapSprite(bool isTop, const MushafRenderer::Palette &pal, qrea
         p.drawPath(hollowPath);
     }
 
-    // 3. Refined braided silk headband (shirazah) tucked neatly inside the hollow, clipped smoothly
-    //    behind the curved paper-edge rim so it looks woven and physically recessed (zero blocky bars!).
-    {
-        p.save();
-        p.setClipPath(hollowPath);
-
-        const qreal bandW = 28.0;
-        const qreal bandH = isTop ? 4.4 : 4.0;
-        const qreal bandTop = isTop ? (edgeY + 1.2) : (edgeY - 1.2 - bandH);
-        const QRectF bandRect(cx - bandW * 0.5, bandTop, bandW, bandH);
-
-        QPainterPath cordPath;
-        cordPath.addRoundedRect(bandRect, bandH * 0.48, bandH * 0.48);
-        p.setClipPath(cordPath, Qt::IntersectClip);
-
-        // Base deep silk tone.
-        const QColor silkBase = pal.dark ? QColor("#2a2230") : QColor("#652420");
-        const QColor silkGold = pal.dark ? QColor("#8a744a") : QColor("#c99e4e");
-        const QColor silkGoldHi = pal.dark ? QColor("#b39b6c") : QColor("#e5c47c");
-        p.fillRect(bandRect, silkBase);
-
-        // Fine diagonal braided gold silk threads (tilted ~38 deg, smooth antialiased strokes).
-        const qreal pitch = 2.6;
-        for (qreal x = bandRect.left() - bandH; x <= bandRect.right() + bandH; x += pitch) {
-            QPen threadPen(silkGold, 1.15, Qt::SolidLine, Qt::RoundCap);
-            p.setPen(threadPen);
-            p.drawLine(QPointF(x, bandRect.bottom() + 0.5), QPointF(x + bandH * 0.78, bandRect.top() - 0.5));
-            QPen glintPen(silkGoldHi, 0.45, Qt::SolidLine, Qt::RoundCap);
-            p.setPen(glintPen);
-            p.drawLine(QPointF(x + 0.25, bandRect.bottom() + 0.2), QPointF(x + bandH * 0.78 + 0.25, bandRect.top() - 0.2));
-        }
-
-        // Cylindrical 3D cord shading (vertical tube sheen + horizontal hollow edge darkening).
-        QLinearGradient tubeV(0.0, bandRect.top(), 0.0, bandRect.bottom());
-        tubeV.setColorAt(0.0, QColor(0, 0, 0, 125));
-        tubeV.setColorAt(0.32, QColor(255, 248, 232, pal.dark ? 28 : 48));
-        tubeV.setColorAt(0.68, QColor(0, 0, 0, 28));
-        tubeV.setColorAt(1.0, QColor(0, 0, 0, 145));
-        p.fillRect(bandRect, tubeV);
-
-        QLinearGradient tubeH(bandRect.left(), 0.0, bandRect.right(), 0.0);
-        tubeH.setColorAt(0.0, QColor(0, 0, 0, 195));
-        tubeH.setColorAt(0.22, QColor(0, 0, 0, 35));
-        tubeH.setColorAt(0.50, QColor(0, 0, 0, 0));
-        tubeH.setColorAt(0.78, QColor(0, 0, 0, 35));
-        tubeH.setColorAt(1.0, QColor(0, 0, 0, 195));
-        p.fillRect(bandRect, tubeH);
-
-        p.restore();
-    }
-
-    // 4. Curved layered cream page-edge thickness crescent right along the gull-wing lip.
+    // 2. Curved layered cream page-edge thickness crescent right along the gull-wing lip.
+    //    Clean & minimal (no decorative headband): just the recessed dark hardcover hollow
+    //    and curved archival page edges stepping into the spine.
     {
         for (int i = 0; i <= kSteps; ++i) {
             const qreal t = qreal(i) / kSteps;
@@ -2059,21 +2010,42 @@ void BookCurlItem::advanceAnimations() {
 
         bool finished = false;
         if (c.useSpring) {
-            // Critically damped spring for BOTH horizontal turn phase AND vertical top/bottom
-            // corner peel — gracefully glides to 1.0 (commit) or springs back flat to 0.0!
-            constexpr qreal omega = 10.5;
+            // Critically damped spring with guaranteed zero-overshoot & zero-snap gliding settle:
+            // glides smoothly all the way to sub-pixel rest (phase within 0.0007 -> < 1 px)
+            // without ever clamping/stalling or snapping the final corner flat!
+            constexpr qreal omega = 9.2;
             const qreal decay = std::exp(-omega * dtSec);
 
             const qreal disp = c.phase - c.springTarget;
             const qreal nextDisp = (disp + (c.phaseVel + disp * omega) * dtSec) * decay;
             const qreal nextVel = (c.phaseVel - (c.phaseVel + disp * omega) * (omega * dtSec)) * decay;
-            c.phase = qBound(0.0, c.springTarget + nextDisp, 1.0);
-            c.phaseVel = nextVel;
+
+            // Detect clean crossing of target so fast flicks never stall against the clamp!
+            const bool crossedTarget = (c.springTarget <= 0.0 && nextDisp <= 0.0)
+                                    || (c.springTarget >= 1.0 && nextDisp >= 0.0);
+            if (crossedTarget) {
+                c.phase = c.springTarget;
+                c.phaseVel = 0.0;
+            } else {
+                c.phase = qBound(0.0, c.springTarget + nextDisp, 1.0);
+                c.phaseVel = nextVel;
+            }
 
             const qreal vDisp = c.verticalPeel;
-            c.verticalPeel = qMax(0.0, (vDisp + (c.verticalPeelVel + vDisp * omega) * dtSec) * decay);
-            c.verticalPeelVel = (c.verticalPeelVel - (c.verticalPeelVel + vDisp * omega) * (omega * dtSec)) * decay;
-            c.dragLiftY *= std::exp(-dtSec * 8.5);
+            const qreal nextV = (vDisp + (c.verticalPeelVel + vDisp * omega) * dtSec) * decay;
+            if (nextV <= 0.0) {
+                c.verticalPeel = 0.0;
+                c.verticalPeelVel = 0.0;
+            } else {
+                c.verticalPeel = nextV;
+                c.verticalPeelVel = (c.verticalPeelVel - (c.verticalPeelVel + vDisp * omega) * (omega * dtSec)) * decay;
+            }
+
+            // Couple vertical drag lift smoothly to the page's phase arch envelope so the corner
+            // straightens gracefully as it glides home instead of lingering and snapping at the end!
+            const qreal maxLift = m.leafH * 0.36 * std::sin(c.phase * kPi);
+            c.dragLiftY *= std::exp(-dtSec * 12.0);
+            c.dragLiftY = qBound(-maxLift, c.dragLiftY, maxLift);
 
             const qreal vPx = c.verticalPeel * m.leafH * 0.52;
             const qreal effHoriz = std::hypot(c.phase * span, vPx * 0.44);
@@ -2084,11 +2056,12 @@ void BookCurlItem::advanceAnimations() {
             c.fingerLocal = QPointF(fx, fy);
             c.progress = qBound(0.0, std::hypot(c.phase, c.verticalPeel * 0.38), 1.0);
 
-            if (std::abs(c.phase - c.springTarget) < 0.0025
-                && std::abs(c.phaseVel) < 0.025
-                && c.verticalPeel < 0.003) {
+            if (std::abs(c.phase - c.springTarget) < 0.0008
+                && c.verticalPeel < 0.001
+                && std::abs(c.dragLiftY) < 0.8) {
                 c.phase = c.springTarget;
                 c.verticalPeel = 0.0;
+                c.dragLiftY = 0.0;
                 c.progress = c.springTarget;
                 finished = true;
             }
@@ -2370,10 +2343,20 @@ void BookCurlItem::mouseReleaseEvent(QMouseEvent *event) {
         c.commitOnFinish = !flickBack && (c.phase > 0.30 || flickForward);
         c.springTarget = c.commitOnFinish ? 1.0 : 0.0;
 
-        if (c.commitOnFinish && c.phaseVel < 0.65)
-            c.phaseVel = 0.65;
-        else if (!c.commitOnFinish && c.phaseVel > -0.65 && c.phase > 0.02)
-            c.phaseVel = -0.65;
+        if (c.commitOnFinish && c.phaseVel < 0.55)
+            c.phaseVel = 0.55;
+        else if (!c.commitOnFinish && c.phaseVel > -0.55 && c.phase > 0.02)
+            c.phaseVel = -0.55;
+
+        // Guarantee monotonic, overshoot-free deceleration into the resting book stack:
+        // for a critically damped spring (omega = 9.2), keeping |v0| <= 0.92 * omega * |x0|
+        // ensures the page ALWAYS glides gracefully onto the stack with zero snap!
+        const qreal remDist = std::abs(c.phase - c.springTarget);
+        const qreal maxSmoothVel = qMax(0.35, 9.2 * 0.92 * remDist);
+        if (c.commitOnFinish)
+            c.phaseVel = qMin(c.phaseVel, maxSmoothVel);
+        else
+            c.phaseVel = qMax(c.phaseVel, -maxSmoothVel);
 
         startAnimLoop();
     }
@@ -2509,82 +2492,12 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         else
             updateColoredNode(root->frameNode, fv);
 
-        // -------------------- 3D DYNAMIC SPINE CREVICE & ANTI-ALIASED GULL-WING HEADCAPS --------------------
+        // -------------------- 3D ANTI-ALIASED GULL-WING HEADCAPS --------------------
+        // All gutter shadow, crevice depth, and stack-height asymmetry are baked directly into
+        // each page by MushafRenderer::paintSpineGutterOn() so resting, mouse-grabbed, and
+        // curling pages have 100% identical gutter shading (zero color/brightness jump on grab!).
         auto &sv = root->spineVerts;
         sv.clear();
-        if (!single) {
-            const qreal sx = m.innerRect.left() + m.leafW;
-            const qreal topY = m.innerRect.top();
-            const qreal pageProg = m_backend ? qBound(0.0, (m_visualPage - 1.0) / 603.0, 1.0) : 0.0;
-            // Asymmetry [-1..+1]: -1 near Page 1 (thick left stack), +1 near Page 604 (thick right stack).
-            const qreal asym = (pageProg - 0.5) * 2.0;
-            const qreal leftWeight = 1.0 - 0.55 * asym;
-            const qreal rightWeight = 1.0 + 0.55 * asym;
-
-            // Warm sepia-umber tint in light modes (never dull gray), deep obsidian in Night.
-            const int gR = pal.dark ? 2 : 66;
-            const int gG = pal.dark ? 3 : 42;
-            const int gB = pal.dark ? 7 : 18;
-
-            // Dynamic stack-height cast shadow + organic 2D binding crevice (24 vertical slices).
-            const qreal leftSpan = qBound(18.0, 34.0 * leftWeight, 58.0);
-            const qreal rightSpan = qBound(14.0, 28.0 * rightWeight, 50.0);
-            const qreal leftExtraA = (pal.dark ? 0.16 : 0.075) * qMax(0.0, asym);
-            const qreal rightExtraA = (pal.dark ? 0.16 : 0.082) * qMax(0.0, -asym);
-            const qreal baseCreviceA = pal.dark ? 0.34 : 0.145;
-
-            constexpr int kVSlices = 24;
-            auto wobbleAt = [](qreal v) -> qreal {
-                return 0.42 * std::sin(v * 15.0 + 0.6) + 0.22 * std::sin(v * 37.0 + 1.9);
-            };
-            auto endBoostAt = [](qreal v) -> qreal {
-                return 1.0 + 0.52 * (std::exp(-v * 11.0) + std::exp(-(1.0 - v) * 11.0));
-            };
-
-            for (int s = 0; s < kVSlices; ++s) {
-                const qreal v0 = qreal(s) / kVSlices;
-                const qreal v1 = qreal(s + 1) / kVSlices;
-                const qreal y0 = topY + m.leafH * v0;
-                const qreal y1 = topY + m.leafH * v1;
-                const qreal cx0 = sx + wobbleAt(v0);
-                const qreal cx1 = sx + wobbleAt(v1);
-                const qreal eb0 = endBoostAt(v0);
-                const qreal eb1 = endBoostAt(v1);
-
-                const float cA0 = float(qMin(0.68, baseCreviceA * eb0));
-                const float cA1 = float(qMin(0.68, baseCreviceA * eb1));
-                const qreal cw = 3.8;
-                appendColoredQuad(sv,
-                                  QPointF(cx0 - cw, y0), QPointF(cx0, y0),
-                                  QPointF(cx1 - cw, y1), QPointF(cx1, y1),
-                                  gR, gG, gB, 0.0f, gR, gG, gB, cA0,
-                                  gR, gG, gB, 0.0f, gR, gG, gB, cA1);
-                appendColoredQuad(sv,
-                                  QPointF(cx0, y0), QPointF(cx0 + cw, y0),
-                                  QPointF(cx1, y1), QPointF(cx1 + cw, y1),
-                                  gR, gG, gB, cA0, gR, gG, gB, 0.0f,
-                                  gR, gG, gB, cA1, gR, gG, gB, 0.0f);
-
-                if (leftExtraA > 0.004) {
-                    const float a0 = float(leftExtraA * (0.82 + 0.18 * eb0));
-                    const float a1 = float(leftExtraA * (0.82 + 0.18 * eb1));
-                    appendColoredQuad(sv,
-                                      QPointF(cx0 - leftSpan, y0), QPointF(cx0, y0),
-                                      QPointF(cx1 - leftSpan, y1), QPointF(cx1, y1),
-                                      gR, gG, gB, 0.0f, gR, gG, gB, a0,
-                                      gR, gG, gB, 0.0f, gR, gG, gB, a1);
-                }
-                if (rightExtraA > 0.004) {
-                    const float a0 = float(rightExtraA * (0.82 + 0.18 * eb0));
-                    const float a1 = float(rightExtraA * (0.82 + 0.18 * eb1));
-                    appendColoredQuad(sv,
-                                      QPointF(cx0, y0), QPointF(cx0 + rightSpan, y0),
-                                      QPointF(cx1, y1), QPointF(cx1 + rightSpan, y1),
-                                      gR, gG, gB, a0, gR, gG, gB, 0.0f,
-                                      gR, gG, gB, a1, gR, gG, gB, 0.0f);
-                }
-            }
-        }
         if (!softwareMode) {
             updateColoredNode(root->spineNode, sv);
             if (!single) {

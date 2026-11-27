@@ -1313,7 +1313,8 @@ QImage createTexturedPaperImage(int pw,
 void paintSpineGutterOn(QImage &img,
                         qreal dpr,
                         const QString &spineSide,
-                        const MushafRenderer::Palette &palette) {
+                        const MushafRenderer::Palette &palette,
+                        int pageNum) {
     if (spineSide != QLatin1String("right") && spineSide != QLatin1String("left"))
         return;
     if (img.isNull() || img.format() != QImage::Format_RGBA8888_Premultiplied)
@@ -1333,6 +1334,14 @@ void paintSpineGutterOn(QImage &img,
     const float invOuter = 1.0f / float(outerPx);
     const float invH = (ph > 1) ? (1.0f / float(ph - 1)) : 0.0f;
 
+    // Subtle book-progress stack-height asymmetry baked directly into each page (Page 1 -> 604)
+    // so resting, mouse-grabbed, and curling pages have 100% IDENTICAL gutter shading (zero jump!).
+    const float pageProg = (pageNum >= 1) ? std::clamp(float(pageNum - 1) / 603.0f, 0.0f, 1.0f) : 0.5f;
+    const float asym = (pageProg - 0.5f) * 2.0f; // -1 near Page 1 (thick left stack), +1 near Page 604
+    const float stackExtra = onRight
+        ? (std::max(0.0f, asym) * (palette.dark ? 0.10f : 0.055f))
+        : (std::max(0.0f, -asym) * (palette.dark ? 0.10f : 0.062f));
+
     // Warm paper-to-paper radiosity color weights:
     // Real light bouncing between two facing cream pages shifts shadowed paper WARMER and
     // richer (blue attenuates faster than green/red), keeping cotton-rag fibers crisp inside
@@ -1351,7 +1360,7 @@ void paintSpineGutterOn(QImage &img,
     constexpr float kLz = 0.898f;
     const float normalSign = onRight ? 1.0f : -1.0f;
 
-    const float aoScale = palette.dark ? 0.56f : (isSepia ? 0.30f : 0.27f);
+    const float aoScale = (palette.dark ? 0.62f : (isSepia ? 0.35f : 0.32f)) + stackExtra;
     const float dirShadowGain = palette.dark ? 0.24f : (isSepia ? 0.17f : 0.15f);
     const float crestHiGain = palette.dark ? 0.034f : (onRight ? 0.042f : 0.072f);
     const float outerEdgeScale = palette.dark ? 0.18f : (isSepia ? 0.075f : 0.062f);
@@ -1386,9 +1395,9 @@ void paintSpineGutterOn(QImage &img,
             const float dirLift = std::max(0.0f, (ndotl - kLz) / (1.0f - kLz));
 
             // Multi-scale geometric ambient occlusion inside the facing-page V-valley.
-            const float aoCrevice = std::exp(-t * 24.0f);
+            const float aoCrevice = std::exp(-t * 28.0f);
             const float aoValley  = std::exp(-t * 5.2f);
-            const float ao = (0.34f * aoCrevice + 0.66f * aoValley) * aoScale * endAO;
+            const float ao = (0.42f * aoCrevice + 0.58f * aoValley) * aoScale * endAO;
 
             // Subtle warm inter-reflection glow right inside the mid-valley where facing pages bounce light.
             const float bounceBell = std::exp(-std::pow((t - 0.14f) / 0.13f, 2.0f));
@@ -1912,7 +1921,7 @@ MushafRenderer::PageLayers renderPageCore(const QVariantMap &page,
         }
 
         if (directRgbaFast)
-            paintSpineGutterOn(image, dpr, spineSide, palette);
+            paintSpineGutterOn(image, dpr, spineSide, palette, pageNum);
         layers.inkLayer = std::move(image);
         layers.valid = !directRgbaFast;
         return layers;
@@ -2497,7 +2506,7 @@ MushafRenderer::PageLayers renderPageCore(const QVariantMap &page,
 
     painter.end();
     if (directRgbaFast)
-        paintSpineGutterOn(image, dpr, spineSide, palette);
+        paintSpineGutterOn(image, dpr, spineSide, palette, pageNum);
     layers.inkLayer = std::move(image);
     layers.valid = !directRgbaFast;
     return layers;
@@ -2557,7 +2566,7 @@ QImage MushafRenderer::compositePage(const PageLayers &layers,
 
     // 4. Hyper-realistic 2D warm-radiosity open-book spine gutter & convex arch curvature lighting.
     painter.end();
-    paintSpineGutterOn(image, dpr, layers.spineSide, palette);
+    paintSpineGutterOn(image, dpr, layers.spineSide, palette, layers.pageNum);
     return image;
 }
 
