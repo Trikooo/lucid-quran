@@ -176,13 +176,44 @@ void QuranTests::omniSearch()
     QCOMPARE(ref.first().toMap().value("page").toInt(), 42);
 
     const QVariantList ar = backend.search("الرحمن الرحيم");
-    QVERIFY(!ar.isEmpty());
-    QCOMPARE(ar.first().toMap().value("key").toString(), QString("1:1"));
+    QVERIFY(ar.size() >= 2);
+    // 1:3 ("ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ") is an exact full-verse match, followed immediately by 1:1!
+    QCOMPARE(ar.at(0).toMap().value("key").toString(), QString("1:3"));
+    QCOMPARE(ar.at(1).toMap().value("key").toString(), QString("1:1"));
 
     const QVariantList scoped = backend.search("الله s:2 p:42");
     QVERIFY(!scoped.isEmpty());
     for (const QVariant &v : scoped)
         QCOMPARE(v.toMap().value("page").toInt(), 42);
+
+    // Uthmani/Imla'i dual-orthography search: "بلاغ" MUST find Al-Ahqaf 46:35 ("بَلَٰغٌ")!
+    const QVariantList balagh = backend.search(QStringLiteral("بلاغ"));
+    QVERIFY(!balagh.isEmpty());
+    bool found4635 = false;
+    for (const QVariant &v : balagh) {
+        if (v.toMap().value("key").toString() == QLatin1String("46:35"))
+            found4635 = true;
+    }
+    QVERIFY(found4635);
+
+    // Modern Imla'i spellings for dagger-alif Uthmani words: الصلاة, الكتاب, ابراهيم.
+    QVERIFY(!backend.search(QStringLiteral("الصلاة")).isEmpty());
+    QVERIFY(!backend.search(QStringLiteral("الكتاب")).isEmpty());
+    QVERIFY(!backend.search(QStringLiteral("ابراهيم")).isEmpty());
+
+    // Typo-tolerant Kite-style fuzzy verse search ("بلاخ" -> "بَلَٰغٌ", "ابراهم" -> "إِبْرَٰهِيمَ").
+    QVERIFY(!backend.search(QStringLiteral("بلاخ")).isEmpty());
+    QVERIFY(!backend.search(QStringLiteral("ابراهم")).isEmpty());
+
+    // Arabic-Indic digit jump ("٢:٢٥٥" -> Ayat al-Kursi on page 42).
+    const QVariantList arRef = backend.search(QStringLiteral("٢:٢٥٥"));
+    QCOMPARE(arRef.size(), 1);
+    QCOMPARE(arRef.first().toMap().value("key").toString(), QStringLiteral("2:255"));
+
+    // Fuzzy surah matching with typos ("baqra" -> Al-Baqarah #2).
+    const QVariantList fuzzySurah = backend.filterSurahs(QStringLiteral("baqra"));
+    QVERIFY(!fuzzySurah.isEmpty());
+    QCOMPARE(fuzzySurah.first().toMap().value("number").toInt(), 2);
 }
 
 void QuranTests::surahFilter()
@@ -432,6 +463,35 @@ void QuranTests::qmlKeyboardFlipping()
     QTRY_VERIFY(backend.tajweed());
     QTest::keyClick(window, Qt::Key_C);
     QTRY_VERIFY(!backend.tajweed());
+
+    // Arabic keyboard layout shortcuts: physical hjkl / s / c keysyms MUST work in Arabic layout!
+    backend.setSinglePage(false);
+    backend.goToPage(1);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+    {
+        QKeyEvent evL(QEvent::KeyPress, 0x0645, Qt::NoModifier, QStringLiteral("م"));
+        QCoreApplication::sendEvent(window, &evL);
+    }
+    QTRY_COMPARE(backend.page(), 3);
+    {
+        QKeyEvent evH(QEvent::KeyPress, 0x0627, Qt::NoModifier, QStringLiteral("ا"));
+        QCoreApplication::sendEvent(window, &evH);
+    }
+    QTRY_COMPARE(backend.page(), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+
+    // Stepping past the last verse of the visible spread (2:5 -> 2:6 on page 3) via J (or Arabic ت)
+    // MUST trigger the 3D page-curl animation instead of killing it!
+    QVERIFY(backend.goToVerse(QStringLiteral("2:5")));
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+    {
+        QKeyEvent evJ(QEvent::KeyPress, 0x062A, Qt::NoModifier, QStringLiteral("ت"));
+        QCoreApplication::sendEvent(window, &evJ);
+    }
+    QTRY_COMPARE(backend.selectedKey(), QStringLiteral("2:6"));
+    QCOMPARE(backend.page(), 3);
+    QVERIFY(window->property("flipping").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
 }
 
 QTEST_MAIN(QuranTests)

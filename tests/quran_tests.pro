@@ -13,6 +13,7 @@ HEADERS += \
     ../src/mushafrenderer.h \
     ../src/pagecurlmaterial.h \
     ../src/qcffontmanager.h \
+    ../src/search_engine.h \
     ../src/theme.h \
     ../src/translator.h
 
@@ -24,6 +25,7 @@ SOURCES += \
     ../src/mushafrenderer.cpp \
     ../src/pagecurlmaterial.cpp \
     ../src/qcffontmanager.cpp \
+    ../src/search_engine.cpp \
     ../src/theme.cpp \
     ../src/translator.cpp
 

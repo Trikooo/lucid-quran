@@ -97,7 +97,7 @@ QByteArray patchQcfV4Ttf(QByteArray data, int themeMode, bool tajweedEnabled, co
                         }
                     }
                     setCpalEntry(data, firstOff, 0, ink);
-                    setCpalEntry(data, firstOff, 14, ink);
+                    setCpalEntry(data, firstOff, 14, QColor(0, 0, 0, 0));
                     setCpalEntry(data, firstOff, 10, rosetteStroke);
                     setCpalEntry(data, firstOff, 11, rosetteStroke);
                     setCpalEntry(data, firstOff, 12, rosetteHalo);
@@ -110,6 +110,8 @@ QByteArray patchQcfV4Ttf(QByteArray data, int themeMode, bool tajweedEnabled, co
                             setCpalEntry(data, firstOff, c, rosetteHalo);
                         else if (c == 13)
                             setCpalEntry(data, firstOff, c, rosetteDigit);
+                        else if (c == 14)
+                            setCpalEntry(data, firstOff, c, QColor(0, 0, 0, 0));
                         else
                             setCpalEntry(data, firstOff, c, ink);
                     }

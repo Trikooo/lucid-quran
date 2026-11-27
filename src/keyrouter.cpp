@@ -3,6 +3,115 @@
 #include <QKeyEvent>
 #include <QQuickWindow>
 
+namespace {
+
+// Resolves a layout-independent physical US-QWERTY Qt::Key so Vim/reading/Ctrl shortcuts
+// (hjkl, s, c, b, t, m, y, g, /, [, ], 0-9, Ctrl+K/P/J/N/O/I) work identically whether the
+// active XKB keyboard layout is English, Arabic, or any other non-Latin script.
+int resolveShortcutKey(const QKeyEvent *ke) {
+    const int key = ke->key();
+    const bool shift = ke->modifiers().testFlag(Qt::ShiftModifier);
+
+    // 1. Primary path on Linux Wayland & X11: evdev keycode = nativeScanCode() - 8.
+    const quint32 sc = ke->nativeScanCode();
+    if (sc >= 9) {
+        switch (sc - 8) {
+        case 2:  return Qt::Key_1;
+        case 3:  return Qt::Key_2;
+        case 4:  return Qt::Key_3;
+        case 5:  return Qt::Key_4;
+        case 6:  return Qt::Key_5;
+        case 7:  return Qt::Key_6;
+        case 8:  return Qt::Key_7;
+        case 9:  return Qt::Key_8;
+        case 10: return Qt::Key_9;
+        case 11: return Qt::Key_0;
+        case 16: return Qt::Key_Q;
+        case 17: return Qt::Key_W;
+        case 18: return Qt::Key_E;
+        case 19: return Qt::Key_R;
+        case 20: return Qt::Key_T;
+        case 21: return Qt::Key_Y;
+        case 22: return Qt::Key_U;
+        case 23: return Qt::Key_I;
+        case 24: return Qt::Key_O;
+        case 25: return Qt::Key_P;
+        case 26: return shift ? Qt::Key_BraceLeft : Qt::Key_BracketLeft;
+        case 27: return shift ? Qt::Key_BraceRight : Qt::Key_BracketRight;
+        case 30: return Qt::Key_A;
+        case 31: return Qt::Key_S;
+        case 32: return Qt::Key_D;
+        case 33: return Qt::Key_F;
+        case 34: return Qt::Key_G;
+        case 35: return Qt::Key_H;
+        case 36: return Qt::Key_J;
+        case 37: return Qt::Key_K;
+        case 38: return Qt::Key_L;
+        case 39: return shift ? Qt::Key_Colon : Qt::Key_Semicolon;
+        case 44: return Qt::Key_Z;
+        case 45: return Qt::Key_X;
+        case 46: return Qt::Key_C;
+        case 47: return Qt::Key_V;
+        case 48: return Qt::Key_B;
+        case 49: return Qt::Key_N;
+        case 50: return Qt::Key_M;
+        case 53: return shift ? Qt::Key_Question : Qt::Key_Slash;
+        default: break;
+        }
+    }
+
+    // 2. Fallback for synthetic events (nativeScanCode == 0) or Arabic Unicode keysyms/text:
+    // standard Arabic 101/102 PC keyboard positional mapping to QWERTY.
+    const QString text = ke->text();
+    if (text == QStringLiteral("لا") || text == QStringLiteral("لآ"))
+        return Qt::Key_B;
+
+    const int code = (!text.isEmpty() && text.at(0).unicode() >= 0x0600)
+        ? int(text.at(0).unicode())
+        : key;
+
+    if (code >= 0x0660 && code <= 0x0669)
+        return Qt::Key_0 + (code - 0x0660);
+
+    switch (code) {
+    case 0x0636: return Qt::Key_Q; // ض
+    case 0x0635: return Qt::Key_W; // ص
+    case 0x062B: return Qt::Key_E; // ث
+    case 0x0642: return Qt::Key_R; // ق
+    case 0x0641: return Qt::Key_T; // ف
+    case 0x063A: return Qt::Key_Y; // غ
+    case 0x0639: return Qt::Key_U; // ع
+    case 0x0647: return Qt::Key_I; // ه
+    case 0x062E: return Qt::Key_O; // خ
+    case 0x062D: return Qt::Key_P; // ح
+    case 0x062C: return shift ? Qt::Key_BraceLeft : Qt::Key_BracketLeft;   // ج
+    case 0x062F: return shift ? Qt::Key_BraceRight : Qt::Key_BracketRight; // د
+    case 0x0634: return Qt::Key_A; // ش
+    case 0x0633: return Qt::Key_S; // س
+    case 0x064A: return Qt::Key_D; // ي
+    case 0x0628: return Qt::Key_F; // ب
+    case 0x0644: return Qt::Key_G; // ل
+    case 0x0627: return Qt::Key_H; // ا
+    case 0x062A: return Qt::Key_J; // ت
+    case 0x0646: return Qt::Key_K; // ن
+    case 0x0645: return Qt::Key_L; // م
+    case 0x0643: return shift ? Qt::Key_Colon : Qt::Key_Semicolon; // ك
+    case 0x0626: return Qt::Key_Z; // ئ
+    case 0x0621: return Qt::Key_X; // ء
+    case 0x0624: return Qt::Key_C; // ؤ
+    case 0x0631: return Qt::Key_V; // ر
+    case 0x0649: return Qt::Key_N; // ى
+    case 0x0629: return Qt::Key_M; // ة
+    case 0x0638: return shift ? Qt::Key_Question : Qt::Key_Slash; // ظ
+    case 0x061F: return Qt::Key_Question; // ؟
+    default: break;
+    }
+
+    return key;
+}
+
+} // namespace
+
 KeyRouter::KeyRouter(QObject *parent)
     : QObject(parent) {}
 
@@ -25,24 +134,31 @@ bool KeyRouter::eventFilter(QObject *watched, QEvent *event) {
         return false;
 
     auto *ke = static_cast<QKeyEvent *>(event);
-    const int key = ke->key();
+    const int rawKey = ke->key();
+    const int shortcutKey = resolveShortcutKey(ke);
     const Qt::KeyboardModifiers mods = ke->modifiers();
     const QString text = ke->text();
 
     // Global function keys work in every mode.
-    if (key == Qt::Key_F11) {
+    if (rawKey == Qt::Key_F11) {
         emit toggleFullscreen();
         return true;
     }
-    if (key == Qt::Key_F3) {
+    if (rawKey == Qt::Key_F3) {
         emit togglePerfHud();
         return true;
     }
 
-    if (m_activeModal != QLatin1String("none"))
-        return handleModalKey(key, mods, text);
+    if (m_activeModal != QLatin1String("none")) {
+        // In text-input modals, only use layout-independent keys for Ctrl-modified shortcuts;
+        // let unmodified Arabic/Unicode typing go straight to the filter TextInput!
+        const bool hasInput = (m_activeModal == QLatin1String("search")
+                               || m_activeModal == QLatin1String("surahs"));
+        const int modalKey = (hasInput && !mods.testFlag(Qt::ControlModifier)) ? rawKey : shortcutKey;
+        return handleModalKey(modalKey, mods, text);
+    }
 
-    return handleReadingKey(key, mods, text);
+    return handleReadingKey(shortcutKey, mods, text);
 }
 
 bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QString &text) {

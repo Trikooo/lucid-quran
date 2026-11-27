@@ -345,7 +345,7 @@ Item {
 
     Timer {
         id: debounce
-        interval: 80
+        interval: 15
         onTriggered: root.runSearch()
     }
 }

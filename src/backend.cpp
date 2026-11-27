@@ -104,17 +104,26 @@ void Backend::load() {
         verse.juz = object.value("j").toInt(1);
         if (verse.juz >= 1 && verse.juz <= 30 && m_juzStartPages[verse.juz] == 0)
             m_juzStartPages[verse.juz] = verse.page;
-        verse.norm.reserve(verse.text.size());
-        for (int i = 0; i < verse.text.size(); ++i) {
-            const QString normalized = normalizeChar(verse.text.at(i));
-            for (const QChar character : normalized) {
-                verse.norm.append(character);
-                verse.map.append(i);
-            }
-        }
         m_verseIndex.insert(verse.key, m_verses.size());
         m_verses.append(verse);
     }
+
+    // Build standalone Kite-style dual-orthography (Uthmani + Imla'i) fuzzy search index.
+    QVector<QuranSearchEngine::SurahInput> sInputs;
+    sInputs.reserve(m_surahs.size());
+    for (int i = 0; i < m_surahs.size(); ++i) {
+        const Surah &s = m_surahs[i];
+        sInputs.append({i, s.number, s.name, s.arabic, s.meaning});
+    }
+    m_searchEngine.indexSurahs(sInputs);
+
+    QVector<QuranSearchEngine::VerseInput> vInputs;
+    vInputs.reserve(m_verses.size());
+    for (int i = 0; i < m_verses.size(); ++i) {
+        const Verse &v = m_verses[i];
+        vInputs.append({i, v.surah, v.ayah, v.page, v.juz, v.text});
+    }
+    m_searchEngine.indexVerses(vInputs);
 
     if (m_pages.size() != 604 || m_surahs.size() != 114 || m_verses.size() != 6236) {
         m_error = tr("The bundled Quran data is incomplete (%1 pages, %2 surahs, %3 verses).")
@@ -381,18 +390,12 @@ QVariantList Backend::filterSurahs(const QString &query) const {
     if (trimmed.isEmpty())
         return surahs();
 
-    bool isNumber = false;
-    const int num = trimmed.toInt(&isNumber);
-    const QString needle = compact(trimmed);
+    const QVector<QuranSearchEngine::SurahHit> hits = m_searchEngine.searchSurahs(trimmed, m_surahs.size());
     QVariantList out;
-    for (const Surah &surah : m_surahs) {
-        if ((isNumber && (surah.number == num || QString::number(surah.number).startsWith(trimmed)))
-            || (!needle.isEmpty()
-                && (compact(surah.name).contains(needle)
-                    || compact(surah.arabic).contains(needle)
-                    || compact(surah.meaning).contains(needle)))) {
-            out.append(surahMap(surah));
-        }
+    out.reserve(hits.size());
+    for (const auto &hit : hits) {
+        if (hit.surahIndex >= 0 && hit.surahIndex < m_surahs.size())
+            out.append(surahMap(m_surahs[hit.surahIndex]));
     }
     return out;
 }
@@ -432,7 +435,7 @@ QVariantList Backend::bookmarks() const {
         if (!verse)
             continue;
         QVariantMap map = verseMap(*verse);
-        map.insert("snippet", snippetFor(*verse, {}, {}));
+        map.insert("snippet", snippetFor(*verse, -1));
         list.append(map);
     }
     std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
@@ -590,9 +593,9 @@ bool Backend::goToVerse(const QString &key) {
     const Verse *verse = verseFor(key);
     if (!verse)
         return false;
+    setSelection(key);
     if (!inVisibleView(verse->page))
         navigateTo(verse->page, false, true);
-    setSelection(key);
     return true;
 }
 
@@ -617,9 +620,9 @@ void Backend::selectNextVerse() {
     if (index < 0)
         return;
     const Verse &verse = m_verses[index];
+    setSelection(verse.key);
     if (!inVisibleView(verse.page))
         navigateTo(verse.page, false, false);
-    setSelection(verse.key);
 }
 
 void Backend::selectPreviousVerse() {
@@ -639,9 +642,9 @@ void Backend::selectPreviousVerse() {
     if (index < 0)
         return;
     const Verse &verse = m_verses[index];
+    setSelection(verse.key);
     if (!inVisibleView(verse.page))
         navigateTo(verse.page, false, false);
-    setSelection(verse.key);
 }
 
 void Backend::clearSelection() {
@@ -770,28 +773,21 @@ QVariantMap Backend::juzResult(int juz) const {
     return map;
 }
 
-QString Backend::snippetFor(const Verse &verse, const QStringList &terms, const QStringList &phrases) const {
-    int position = -1;
-    for (const QString &term : terms) {
-        const int found = verse.norm.indexOf(term);
-        if (found >= 0 && (position < 0 || found < position))
-            position = found;
-    }
-    for (const QString &phrase : phrases) {
-        const int found = verse.norm.indexOf(phrase);
-        if (found >= 0 && (position < 0 || found < position))
-            position = found;
-    }
-
-    if (position < 0) {
+QString Backend::snippetFor(const Verse &verse, int matchOrigPos) const {
+    if (matchOrigPos < 0) {
         QString text = verse.text;
         if (text.size() > 190)
             text = text.left(190).trimmed() + " …";
         return text;
     }
 
-    const int original = verse.map.value(position, 0);
-    const int start = qMax(0, original - 40);
+    int start = qMax(0, matchOrigPos - 44);
+    // Snap backward to a word boundary so Arabic words are never sliced mid-letter!
+    if (start > 0) {
+        int spacePos = verse.text.lastIndexOf(QLatin1Char(' '), start);
+        if (spacePos >= 0 && start - spacePos < 24)
+            start = spacePos + 1;
+    }
     QString text = verse.text.mid(start, 220).trimmed();
     if (start > 0)
         text.prepend("… ");
@@ -800,52 +796,9 @@ QString Backend::snippetFor(const Verse &verse, const QStringList &terms, const 
     return text;
 }
 
-QString Backend::normalizeChar(QChar c) {
-    const ushort u = c.unicode();
-    if (u == 0xFEFF || u == 0x200E || u == 0x200F || u == 0x061C || u == 0x0640)
-        return {};
-    if ((u >= 0x0610 && u <= 0x061A) || (u >= 0x064B && u <= 0x065F) || u == 0x0670
-        || (u >= 0x06D6 && u <= 0x06ED) || (u >= 0x08D3 && u <= 0x08FF))
-        return {};
-    if (u == 0x060C || u == 0x061B || u == 0x061F || u == 0x06D4)
-        return {};
-    if (u == 0x0622 || u == 0x0623 || u == 0x0625 || u == 0x0671)
-        return QStringLiteral("ا");
-    if (u == 0x0649 || u == 0x0626 || u == 0x06CC)
-        return QStringLiteral("ي");
-    if (u == 0x0624)
-        return QStringLiteral("و");
-    if (u == 0x0629 || u == 0x06C0 || u == 0x06C1)
-        return QStringLiteral("ه");
-    if (u == 0x06A9)
-        return QStringLiteral("ك");
-    return QString(c);
-}
-
-QString Backend::normalizeArabic(const QString &text) {
-    QString out;
-    out.reserve(text.size());
-    for (const QChar character : text)
-        out.append(normalizeChar(character));
-    return out;
-}
-
-QString Backend::normalizeTerm(const QString &text) {
-    QString normalized = normalizeArabic(text);
-    normalized = normalized.normalized(QString::NormalizationForm_D);
-    normalized.remove(QRegularExpression("[\\x{0300}-\\x{036F}]"));
-    return normalized.toLower().simplified();
-}
-
-QString Backend::compact(const QString &text) {
-    QString normalized = normalizeTerm(text);
-    normalized.remove(QRegularExpression("[^\\p{L}\\p{N}]"));
-    return normalized;
-}
-
 QVariantList Backend::search(const QString &query) const {
     QVariantList results;
-    const QString original = query.trimmed();
+    const QString original = QuranSearchEngine::normalizeDigits(query).trimmed();
     if (original.isEmpty())
         return results;
 
@@ -928,23 +881,16 @@ QVariantList Backend::search(const QString &query) const {
         return results;
     }
 
-    QStringList phrases;
+    QStringList quotedPhrases;
     static const QRegularExpression phraseExpression(QStringLiteral("\"([^\"]+)\""));
     auto phraseMatches = phraseExpression.globalMatch(text);
     while (phraseMatches.hasNext())
-        phrases.append(normalizeTerm(phraseMatches.next().captured(1)));
+        quotedPhrases.append(phraseMatches.next().captured(1));
     text.remove(phraseExpression);
-
-    QStringList terms;
-    for (const QString &part : text.simplified().split(' ', Qt::SkipEmptyParts)) {
-        const QString term = normalizeTerm(part);
-        if (!term.isEmpty())
-            terms.append(term);
-    }
-    phrases.removeAll(QString());
+    text = text.simplified();
 
     const bool hasFilters = surahFilter > 0 || pageFilter > 0 || juzFilter > 0;
-    if (terms.isEmpty() && phrases.isEmpty()) {
+    if (text.isEmpty() && quotedPhrases.isEmpty()) {
         if (pageFilter > 0) {
             const QVariantMap map = pageResult(pageFilter);
             if (!map.isEmpty())
@@ -959,53 +905,26 @@ QVariantList Backend::search(const QString &query) const {
         return results;
     }
 
-    if (!hasFilters && phrases.isEmpty()) {
-        const QString queryCompact = compact(text);
-        if (queryCompact.size() >= 2) {
-            int found = 0;
-            for (const Surah &surah : m_surahs) {
-                if (compact(surah.name).contains(queryCompact)
-                    || compact(surah.arabic).contains(queryCompact)
-                    || compact(surah.meaning).contains(queryCompact)) {
-                    results.append(surahResult(surah));
-                    if (++found == 6)
-                        break;
-                }
-            }
+    // Fuzzy-rank matching Surahs first when no filter/quoted phrase is active.
+    if (!hasFilters && quotedPhrases.isEmpty() && text.size() >= 2) {
+        const QVector<QuranSearchEngine::SurahHit> sHits = m_searchEngine.searchSurahs(text, 6);
+        for (const auto &sh : sHits) {
+            if (sh.surahIndex >= 0 && sh.surahIndex < m_surahs.size())
+                results.append(surahResult(m_surahs[sh.surahIndex]));
         }
     }
 
-    for (const Verse &verse : m_verses) {
-        if (surahFilter > 0 && verse.surah != surahFilter)
+    // Fuzzy-rank verses with Kite-style dual-orthography (Uthmani + Imla'i) scoring!
+    const int verseLimit = qMax(1, 100 - results.size());
+    const QVector<QuranSearchEngine::VerseHit> vHits = m_searchEngine.searchVerses(
+        text, quotedPhrases, surahFilter, pageFilter, juzFilter, verseLimit);
+    for (const auto &vh : vHits) {
+        if (vh.verseIndex < 0 || vh.verseIndex >= m_verses.size())
             continue;
-        if (pageFilter > 0 && verse.page != pageFilter)
-            continue;
-        if (juzFilter > 0 && verse.juz != juzFilter)
-            continue;
-
-        bool matches = true;
-        for (const QString &term : terms) {
-            if (!verse.norm.contains(term)) {
-                matches = false;
-                break;
-            }
-        }
-        if (matches) {
-            for (const QString &phrase : phrases) {
-                if (!verse.norm.contains(phrase)) {
-                    matches = false;
-                    break;
-                }
-            }
-        }
-        if (!matches)
-            continue;
-
+        const Verse &verse = m_verses[vh.verseIndex];
         QVariantMap map = verseMap(verse);
-        map.insert("snippet", snippetFor(verse, terms, phrases));
+        map.insert("snippet", snippetFor(verse, vh.matchOrigPos));
         results.append(map);
-        if (results.size() >= 100)
-            break;
     }
 
     return results;

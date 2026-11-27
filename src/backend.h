@@ -8,6 +8,8 @@
 #include <QVariantMap>
 #include <QVector>
 
+#include "search_engine.h"
+
 // Owns the 604-page Madinah mushaf data, reading state, jump history,
 // bookmarks, surah index, and omni-search. QML owns only presentation and animation.
 class Backend : public QObject {
@@ -156,14 +158,9 @@ private:
     QVariantMap surahResult(const Surah &surah) const;
     QVariantMap pageResult(int page) const;
     QVariantMap juzResult(int juz) const;
-    QString snippetFor(const Verse &verse, const QStringList &terms, const QStringList &phrases) const;
+    QString snippetFor(const Verse &verse, int matchOrigPos = -1) const;
     const Surah &surahFor(int number) const;
     const Verse *verseFor(const QString &key) const;
-
-    static QString normalizeChar(QChar c);
-    static QString normalizeArabic(const QString &text);
-    static QString normalizeTerm(const QString &text);
-    static QString compact(const QString &text);
 
     QString m_dataPath;
     QString m_stateDirectory;
@@ -172,6 +169,7 @@ private:
     QVector<Verse> m_verses;
     QHash<QString, int> m_verseIndex;
     QVector<int> m_juzStartPages;
+    QuranSearchEngine m_searchEngine;
 
     QString m_selectedKey;
     QStringList m_bookmarkKeys;

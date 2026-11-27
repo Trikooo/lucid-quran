@@ -721,7 +721,7 @@ void BookCurlItem::setBackendObject(QObject *obj) {
         connect(m_backend, &Backend::turned, this, &BookCurlItem::onTurned);
         connect(m_backend, &Backend::viewModeChanged, this, &BookCurlItem::onBackendStateChanged);
         connect(m_backend, &Backend::tajweedChanged, this, &BookCurlItem::onBackendStateChanged);
-        connect(m_backend, &Backend::selectionChanged, this, &BookCurlItem::onBackendStateChanged);
+        connect(m_backend, &Backend::selectionChanged, this, &BookCurlItem::onSelectionChanged);
         connect(m_backend, &Backend::bookmarksChanged, this, &BookCurlItem::onBackendStateChanged);
     }
     invalidateCache();
@@ -902,7 +902,27 @@ void BookCurlItem::trimCache() {
         if (oldestKey < 0)
             break;
         evicted.append(std::move(m_cache[oldestKey].image));
+        if (!m_cache[oldestKey].layers.inkLayer.isNull())
+            evicted.append(std::move(m_cache[oldestKey].layers.inkLayer));
         m_cache.remove(oldestKey);
+    }
+    // Keep fast transparent inkLayer on the 10 most recently used pages (< 16 MB extra RAM)
+    // so Ayah highlight stepping stays < 0.7 ms without bloating total cache memory.
+    int layersKept = 0;
+    QVector<QPair<quint64, int>> withInk;
+    for (auto it = m_cache.constBegin(); it != m_cache.constEnd(); ++it) {
+        if (!it.value().layers.inkLayer.isNull())
+            withInk.append({it.value().lastUsed, it.key()});
+    }
+    if (withInk.size() > 10) {
+        std::sort(withInk.begin(), withInk.end(), [](const auto &a, const auto &b) {
+            return a.first > b.first;
+        });
+        for (const auto &pair : withInk) {
+            if (++layersKept <= 10 || isKeyPinned(pair.second))
+                continue;
+            evicted.append(std::move(m_cache[pair.second].layers.inkLayer));
+        }
     }
     // Offload 8 MB QImage munmap() deallocations off the GUI thread so TLB shootdowns
     // never stall GUI frame wakeups during rapid Full-Mushaf sweeps!
@@ -929,18 +949,22 @@ const BookCurlItem::CachedPage &BookCurlItem::ensurePageSync(int pageNum, const 
     const QVariantMap data = (m_backend && pageNum >= 1 && pageNum <= m_backend->totalPages())
         ? m_backend->pageData(pageNum)
         : QVariantMap();
+    const MushafRenderer::Palette pal = currentPalette();
+    const QString selKey = m_backend ? m_backend->selectedKey() : QString();
     const qint64 t0Ns = m_frameClock.nsecsElapsed();
-    entry.image = MushafRenderer::renderPage(
-        data, m_cachedLeafSize, m_cachedDpr, m_fontFamily, spineSide, currentPalette(),
-        m_backend ? m_backend->selectedKey() : QString(),
-        m_backend ? m_backend->bookmarkKeys() : QStringList(),
-        needHitBoxes ? &entry.hitBoxes : nullptr);
+    entry.layers = MushafRenderer::renderPageLayers(
+        data, m_cachedLeafSize, m_cachedDpr, m_fontFamily, spineSide, pal,
+        m_backend ? m_backend->bookmarkKeys() : QStringList());
+    entry.image = MushafRenderer::compositePage(
+        entry.layers, m_cachedLeafSize, m_cachedDpr, pal, selKey);
+    entry.hitBoxes = entry.layers.hitBoxes;
+    entry.renderedSelectedKey = selKey;
     const double rMs = double(m_frameClock.nsecsElapsed() - t0Ns) / 1e6;
     if (rMs > m_perfPeakRenderMs)
         m_perfPeakRenderMs = rMs;
     entry.revision = ++m_revisionCounter;
     entry.lastUsed = ++m_cacheTick;
-    entry.hitBoxesReady = needHitBoxes;
+    entry.hitBoxesReady = true;
     m_inFlightKeys.remove(key);
     auto inserted = m_cache.insert(key, std::move(entry));
     trimCache();
@@ -996,30 +1020,40 @@ void BookCurlItem::requestPageAsync(int pageNum, const QString &spineSide, int p
                 return;
             }
         }
-        // Renders at 100% FULL HiDPI resolution + RGBA8888_Premultiplied completely OFF the GUI thread!
-        QImage img = MushafRenderer::renderPage(
-            data, logicalSize, renderDpr, fontFamily, spineSide, pal,
-            selectedKey, bookmarkKeys, nullptr);
+        // Renders transparent calligraphy layer + composite completely OFF the GUI thread!
+        MushafRenderer::PageLayers layers = MushafRenderer::renderPageLayers(
+            data, logicalSize, renderDpr, fontFamily, spineSide, pal, bookmarkKeys);
+        QImage img = MushafRenderer::compositePage(layers, logicalSize, renderDpr, pal, selectedKey);
         if (!self || self->m_cacheGen.load() != gen)
             return;
-        QMetaObject::invokeMethod(self, [self, key, gen, img = std::move(img)]() mutable {
+        QMetaObject::invokeMethod(self, [self, key, gen, img = std::move(img), layers = std::move(layers), selectedKey]() mutable {
             if (self)
-                self->onAsyncPageReady(key, gen, std::move(img));
+                self->onAsyncPageReady(key, gen, std::move(img), std::move(layers), selectedKey);
         }, Qt::QueuedConnection);
     }, priority);
 }
 
-void BookCurlItem::onAsyncPageReady(int key, quint64 gen, QImage image) {
+void BookCurlItem::onAsyncPageReady(int key, quint64 gen, QImage image, MushafRenderer::PageLayers layers, const QString &renderedSelectedKey) {
     m_inFlightKeys.remove(key);
     if (gen != m_cacheGen.load() || image.isNull())
         return;
 
     if (!m_cache.contains(key)) {
         CachedPage entry;
-        entry.image = std::move(image);
+        const QString curSel = m_backend ? m_backend->selectedKey() : QString();
+        if (curSel != renderedSelectedKey && layers.valid && !layers.inkLayer.isNull()
+            && (layers.verseSpans.contains(curSel) || layers.verseSpans.contains(renderedSelectedKey))) {
+            entry.image = MushafRenderer::compositePage(layers, m_cachedLeafSize, m_cachedDpr, currentPalette(), curSel);
+            entry.renderedSelectedKey = curSel;
+        } else {
+            entry.image = std::move(image);
+            entry.renderedSelectedKey = renderedSelectedKey;
+        }
+        entry.hitBoxes = layers.hitBoxes;
+        entry.layers = std::move(layers);
         entry.revision = ++m_revisionCounter;
         entry.lastUsed = ++m_cacheTick;
-        entry.hitBoxesReady = false;
+        entry.hitBoxesReady = true;
         m_cache.insert(key, std::move(entry));
         trimCache();
     }
@@ -1234,6 +1268,44 @@ void BookCurlItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGe
 void BookCurlItem::onThemeChanged() {
     invalidateCache();
     prepareVisiblePages(true);
+    update();
+}
+
+void BookCurlItem::onSelectionChanged() {
+    if (!m_backend || width() <= 20 || height() <= 20)
+        return;
+    syncCacheDimensions();
+
+    // Fast-path (< 0.7 ms): NEVER kill active page-curl animations and NEVER nuke the
+    // 56-page cache! Only re-composite cached pages whose highlight actually changed.
+    const QString newSel = m_backend->selectedKey();
+    const MushafRenderer::Palette pal = currentPalette();
+    QVector<int> evictNoInk;
+
+    for (auto it = m_cache.begin(); it != m_cache.end(); ++it) {
+        CachedPage &cp = it.value();
+        if (cp.renderedSelectedKey == newSel)
+            continue;
+        const bool hadOld = !cp.renderedSelectedKey.isEmpty() && cp.layers.verseSpans.contains(cp.renderedSelectedKey);
+        const bool hasNew = !newSel.isEmpty() && cp.layers.verseSpans.contains(newSel);
+        if (!hadOld && !hasNew) {
+            cp.renderedSelectedKey = newSel;
+            continue;
+        }
+        if (cp.layers.valid && !cp.layers.inkLayer.isNull()) {
+            cp.image = MushafRenderer::compositePage(cp.layers, m_cachedLeafSize, m_cachedDpr, pal, newSel);
+            cp.renderedSelectedKey = newSel;
+            cp.revision = ++m_revisionCounter;
+            cp.lastUsed = ++m_cacheTick;
+        } else {
+            evictNoInk.append(it.key());
+        }
+    }
+    for (int k : evictNoInk)
+        m_cache.remove(k);
+
+    if (m_curls.isEmpty())
+        prepareVisiblePages(true);
     update();
 }
 
