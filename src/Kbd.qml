@@ -5,6 +5,8 @@ import QtQuick
 // or multiple alternative chords (`chords: [["/"], ["Ctrl", "K"]]`).
 Row {
     id: root
+    LayoutMirroring.enabled: false
+    LayoutMirroring.childrenInherit: true
     property string text: ""
     property var keys: []
     property var chords: []

@@ -526,6 +526,30 @@ void QuranTests::translatorFollowsLanguage()
     Translator da(dir.path() + "/language", ":/i18n");
     QCOMPARE(da.language(), QString("da"));
     QCOMPARE(da.translate("Main", "Surahs"), QString("Suraer"));
+
+    // Explicit UI language override (Arabic toggle in Settings) + Backend persistence.
+    QVERIFY(!en.isArabic());
+    QVERIFY(!en.isRtl());
+    en.setArabic(true);
+    QVERIFY(en.isArabic());
+    QVERIFY(en.isRtl());
+    QCOMPARE(en.language(), QString("ar"));
+    QCOMPARE(en.translate("SettingsModal", "Settings"), QString("الإعدادات"));
+    en.toggleArabic();
+    QVERIFY(!en.isArabic());
+    QVERIFY(!en.isRtl());
+    QCOMPARE(en.language(), QString("en"));
+
+    QTemporaryDir stateDir;
+    {
+        Backend b(":/data/mushaf.json", stateDir.path());
+        QCOMPARE(b.savedLanguage(), QString());
+        b.saveLanguage(QStringLiteral("ar"));
+    }
+    {
+        Backend b(":/data/mushaf.json", stateDir.path());
+        QCOMPARE(b.savedLanguage(), QStringLiteral("ar"));
+    }
 }
 
 void QuranTests::customShortcutsPersistenceAndCapture()
@@ -803,7 +827,7 @@ void QuranTests::qmlKeyboardFlipping()
     QTest::keyClick(window, Qt::Key_Escape);
     QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("none"));
 
-    // Keyboard-driven Tafsir: focus 1:1 -> Enter opens Tafsir -> Right steps to 1:2 -> Esc closes.
+    // Keyboard-driven Tafsir: focus 1:1 -> Enter opens Tafsir -> Right steps to 1:2 -> Enter closes Tafsir!
     backend.setSinglePage(false);
     QVERIFY(backend.goToVerse(QStringLiteral("1:1")));
     QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
@@ -813,8 +837,15 @@ void QuranTests::qmlKeyboardFlipping()
     QTest::keyClick(window, Qt::Key_Right);
     QTRY_COMPARE(backend.selectedKey(), QStringLiteral("1:2"));
     QTRY_COMPARE(tafsir.activeVerseKey(), QStringLiteral("1:2"));
-    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::keyClick(window, Qt::Key_Return);
     QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("none"));
+
+    // Clicking empty space on the Mushaf half with Tafsir open closes Tafsir AND deselects the verse!
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("tafsir"));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(window->width() - 18, 18));
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("none"));
+    QTRY_COMPARE(backend.selectedKey(), QString());
 
     // Audio mode cycling via 'A' key.
     QCOMPARE(audio.playbackMode(), int(AudioEngine::SingleAyah));
@@ -831,11 +862,11 @@ void QuranTests::qmlKeyboardFlipping()
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(18, 18));
     QTRY_COMPARE(backend.selectedKey(), QString());
 
-    // Mouse right-click toggles the compact Quick Action HUD (same as Ctrl+.).
+    // Mouse right-click opens Quick Action HUD, and right-clicking even ON the HUD bar closes it!
     QCOMPARE(window->property("quickHudVisible").toBool(), false);
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, QPoint(400, 300));
     QTRY_COMPARE(window->property("quickHudVisible").toBool(), true);
-    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, QPoint(400, 300));
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, QPoint(window->width() / 2, window->height() - 28));
     QTRY_COMPARE(window->property("quickHudVisible").toBool(), false);
 
     // Live shortcut capture in KeyRouter: capture toggleTajweed -> press X -> X toggles Tajweed!

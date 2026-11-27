@@ -86,6 +86,24 @@ QString Translator::translate(const char *, const char *sourceText, const char *
     return {};
 }
 
+void Translator::setLanguageOverride(const QString &code) {
+    const QString trimmed = code.trimmed();
+    static const QRegularExpression valid("^[a-z]{2,3}(-[A-Za-z]{2})?$");
+    const QString normalized = valid.match(trimmed).hasMatch() ? trimmed : QString();
+    if (normalized == m_overrideLanguage)
+        return;
+    m_overrideLanguage = normalized;
+    reload();
+}
+
+void Translator::setArabic(bool enabled) {
+    setLanguageOverride(enabled ? QStringLiteral("ar") : QStringLiteral("en"));
+}
+
+void Translator::toggleArabic() {
+    setArabic(!isArabic());
+}
+
 void Translator::reload() {
     const auto paths = m_watcher.files() + m_watcher.directories();
     if (!paths.isEmpty())
@@ -97,7 +115,7 @@ void Translator::reload() {
     if (QFileInfo::exists(m_languageFile))
         m_watcher.addPath(m_languageFile);
 
-    const QString language = readLanguage(m_languageFile);
+    const QString language = m_overrideLanguage.isEmpty() ? readLanguage(m_languageFile) : m_overrideLanguage;
     if (language == m_language)
         return;
 
@@ -117,6 +135,7 @@ void Translator::reload() {
     m_language = language;
     m_strings = strings;
     const QLocale locale = formatLocale(language);
+    m_isRtl = (locale.textDirection() == Qt::RightToLeft);
     QLocale::setDefault(locale);
     QGuiApplication::setLayoutDirection(locale.textDirection());
     emit changed();

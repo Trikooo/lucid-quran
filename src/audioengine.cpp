@@ -44,17 +44,27 @@ AudioEngine::AudioEngine(Backend *backend, const QString &cacheRootDir, QObject 
     connect(&m_player, &QMediaPlayer::mediaStatusChanged, this, &AudioEngine::onMediaStatusChanged);
     connect(&m_player, &QMediaPlayer::playbackStateChanged, this, &AudioEngine::onPlaybackStateChanged);
     connect(&m_player, &QMediaPlayer::positionChanged, this, [this](qint64 pos) {
+        const qint64 d = m_player.duration();
+        bool changed = false;
+        if (d > 0 && d != m_durationMs) {
+            m_durationMs = d;
+            changed = true;
+        }
         if (pos != m_positionMs) {
             m_positionMs = pos;
-            emit progressChanged();
+            changed = true;
         }
+        if (changed)
+            emit progressChanged();
     });
     connect(&m_player, &QMediaPlayer::durationChanged, this, [this](qint64 dur) {
-        if (dur != m_durationMs) {
+        if (dur > 0 && dur != m_durationMs) {
             m_durationMs = dur;
             emit progressChanged();
         }
     });
+    m_progressTimer.setInterval(50);
+    connect(&m_progressTimer, &QTimer::timeout, this, &AudioEngine::syncPlaybackProgress);
     connect(&m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &msg) {
         if (m_active && !m_loading) {
             m_error = msg.isEmpty() ? tr("Audio playback error") : msg;
@@ -81,6 +91,57 @@ bool AudioEngine::parseVerseKey(const QString &key, int &surah, int &ayah) {
     surah = key.left(colon).toInt(&ok1);
     ayah = key.mid(colon + 1).toInt(&ok2);
     return ok1 && ok2 && surah >= 1 && surah <= 114 && ayah >= 1;
+}
+
+qint64 AudioEngine::estimateMp3DurationMs(const QString &filePath) {
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly))
+        return 0;
+    const qint64 fileSize = f.size();
+    if (fileSize <= 0)
+        return 0;
+
+    // Skip optional ID3v2 header to inspect the first MPEG audio frame for bitrate.
+    qint64 offset = 0;
+    const QByteArray head = f.read(qMin<qint64>(fileSize, 4096));
+    if (head.size() >= 10 && head[0] == 'I' && head[1] == 'D' && head[2] == '3') {
+        const qint64 tagSize = ((qint64(uchar(head[6])) & 0x7F) << 21)
+                             | ((qint64(uchar(head[7])) & 0x7F) << 14)
+                             | ((qint64(uchar(head[8])) & 0x7F) << 7)
+                             |  (qint64(uchar(head[9])) & 0x7F);
+        offset = 10 + tagSize;
+    }
+
+    int bitrateKbps = 128; // Minshawi Murattal default CBR bitrate
+    QByteArray probe;
+    if (offset < fileSize && f.seek(offset))
+        probe = f.read(qMin<qint64>(fileSize - offset, 2048));
+    static constexpr int kBitratesMpeg1L3[16] = {
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0
+    };
+    static constexpr int kBitratesMpeg2L3[16] = {
+        0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0
+    };
+    for (int i = 0; i + 4 <= probe.size(); ++i) {
+        const uchar b0 = uchar(probe[i]);
+        const uchar b1 = uchar(probe[i + 1]);
+        const uchar b2 = uchar(probe[i + 2]);
+        if (b0 == 0xFF && (b1 & 0xE0) == 0xE0) {
+            const int version = (b1 >> 3) & 0x03;
+            const int layer = (b1 >> 1) & 0x03;
+            const int brIdx = (b2 >> 4) & 0x0F;
+            if (layer == 1 && brIdx > 0 && brIdx < 15) {
+                const int br = (version == 3) ? kBitratesMpeg1L3[brIdx] : kBitratesMpeg2L3[brIdx];
+                if (br > 0) {
+                    bitrateKbps = br;
+                    break;
+                }
+            }
+        }
+    }
+
+    const qint64 audioBytes = qMax<qint64>(0, fileSize - offset);
+    return (audioBytes * 8) / qMax(1, bitrateKbps);
 }
 
 QString AudioEngine::ayahFilePath(int surah, int ayah) const {
@@ -205,6 +266,8 @@ void AudioEngine::togglePlayPause(const QString &selectedKey) {
         return;
     }
     if (m_active && m_paused && !m_loading) {
+        m_wallBaseMs = m_positionMs;
+        m_wallClock.restart();
         m_player.play();
         return;
     }
@@ -225,6 +288,7 @@ void AudioEngine::pause() {
 void AudioEngine::stop() {
     abortPriorityReply();
     cancelSurahCaching();
+    m_progressTimer.stop();
     m_player.stop();
     m_active = false;
     m_playing = false;
@@ -271,14 +335,30 @@ void AudioEngine::seekFraction(qreal fraction) {
     if (m_durationMs <= 0)
         return;
     const qint64 target = qRound64(qBound(0.0, fraction, 1.0) * qreal(m_durationMs));
+    m_wallBaseMs = target;
+    m_wallClock.restart();
+    m_positionMs = target;
     m_player.setPosition(target);
+    emit progressChanged();
 }
 
 void AudioEngine::startLocalPlayback(const QString &key, const QString &filePath) {
-    m_player.setSource(QUrl::fromLocalFile(filePath));
+    const QUrl url = QUrl::fromLocalFile(filePath);
+    // Reset source cleanly if replaying the exact same file so Qt Multimedia resets position & signals.
+    if (m_player.source() == url)
+        m_player.setSource(QUrl());
+    m_player.setSource(url);
+    m_positionMs = 0;
+    m_wallBaseMs = 0;
+    m_wallClock.restart();
+    m_durationMs = estimateMp3DurationMs(filePath);
+    if (m_player.duration() > 0)
+        m_durationMs = m_player.duration();
     m_player.play();
     m_playing = true;
     m_paused = false;
+    m_progressTimer.start();
+    emit progressChanged();
     emit stateChanged();
     emit versePlaybackStarted(key);
 }
@@ -465,9 +545,47 @@ void AudioEngine::downloadSurahAyah(int surah, int ayah, bool useFallback) {
     });
 }
 
+void AudioEngine::syncPlaybackProgress() {
+    if (!m_active) {
+        m_progressTimer.stop();
+        return;
+    }
+    const qint64 d = m_player.duration();
+    qint64 p = m_player.position();
+    bool changed = false;
+    if (d > 0 && d != m_durationMs) {
+        m_durationMs = d;
+        changed = true;
+    }
+    // If the audio backend hasn't emitted a non-zero position yet while actively playing,
+    // advance smoothly using wall-clock time synchronized to play/pause/seek.
+    if (p <= 0 && m_playing && m_durationMs > 0 && m_wallClock.isValid()) {
+        p = qMin(m_durationMs, m_wallBaseMs + m_wallClock.elapsed());
+    } else if (p > 0) {
+        m_wallBaseMs = p;
+        m_wallClock.restart();
+    }
+    if (p >= 0 && p != m_positionMs) {
+        m_positionMs = p;
+        changed = true;
+    }
+    if (changed)
+        emit progressChanged();
+}
+
 void AudioEngine::onPlaybackStateChanged(QMediaPlayer::PlaybackState state) {
     const bool nowPlaying = (state == QMediaPlayer::PlayingState);
     const bool nowPaused = (state == QMediaPlayer::PausedState);
+    if (nowPlaying) {
+        m_wallBaseMs = m_positionMs;
+        m_wallClock.restart();
+        if (!m_progressTimer.isActive())
+            m_progressTimer.start();
+        syncPlaybackProgress();
+    } else {
+        m_wallBaseMs = m_positionMs;
+        m_progressTimer.stop();
+    }
     if (nowPlaying != m_playing || nowPaused != m_paused) {
         m_playing = nowPlaying;
         m_paused = nowPaused;
@@ -476,12 +594,20 @@ void AudioEngine::onPlaybackStateChanged(QMediaPlayer::PlaybackState state) {
 }
 
 void AudioEngine::onMediaStatusChanged(QMediaPlayer::MediaStatus status) {
+    if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) {
+        syncPlaybackProgress();
+        return;
+    }
     if (status != QMediaPlayer::EndOfMedia || !m_active || m_loading)
         return;
 
     if (m_playbackMode == RepeatAyah) {
+        m_wallBaseMs = 0;
+        m_wallClock.restart();
+        m_positionMs = 0;
         m_player.setPosition(0);
         m_player.play();
+        emit progressChanged();
         return;
     }
 

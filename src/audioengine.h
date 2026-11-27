@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAudioOutput>
+#include <QElapsedTimer>
 #include <QMediaPlayer>
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -8,6 +9,7 @@
 #include <QQueue>
 #include <QSet>
 #include <QString>
+#include <QTimer>
 
 class QNetworkReply;
 class Backend;
@@ -93,6 +95,7 @@ signals:
 
 private:
     static bool parseVerseKey(const QString &key, int &surah, int &ayah);
+    static qint64 estimateMp3DurationMs(const QString &filePath);
     QString ayahFilePath(int surah, int ayah) const;
     QString surahMarkerPath(int surah) const;
     QUrl primaryUrl(int surah, int ayah) const;
@@ -107,11 +110,15 @@ private:
     void abortPriorityReply();
     void onMediaStatusChanged(QMediaPlayer::MediaStatus status);
     void onPlaybackStateChanged(QMediaPlayer::PlaybackState state);
+    void syncPlaybackProgress();
 
     Backend *m_backend = nullptr;
     QString m_cacheDir;
     QMediaPlayer m_player;
     QAudioOutput m_audioOut;
+    QTimer m_progressTimer;
+    QElapsedTimer m_wallClock;
+    qint64 m_wallBaseMs = 0;
     QNetworkAccessManager m_nam;
 
     QPointer<QNetworkReply> m_priorityReply;

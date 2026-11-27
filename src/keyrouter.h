@@ -40,6 +40,7 @@ public:
     Q_INVOKABLE bool assignShortcut(const QString &actionId, const QString &binding);
     Q_INVOKABLE void resetShortcut(const QString &actionId);
     Q_INVOKABLE void resetAllShortcuts();
+    void retranslate();
 
 signals:
     void activeModalChanged();
@@ -106,8 +107,8 @@ protected:
 private:
     struct ActionBinding {
         QString id;
-        QString label;
-        QString group;
+        const char *labelKey = nullptr;
+        const char *groupKey = nullptr;
         int defaultKey = 0;
         Qt::KeyboardModifiers defaultMods = Qt::NoModifier;
         int key = 0;

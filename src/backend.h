@@ -66,9 +66,11 @@ public:
     int savedTafsirFontSize() const { return m_savedTafsirFontSize; }
     int savedAudioMode() const { return m_savedAudioMode; }
     QVariantMap savedShortcuts() const { return m_savedShortcuts; }
+    QString savedLanguage() const { return m_savedLanguage; }
     void saveTafsirPrefs(const QString &slug, int fontSize);
     void saveAudioMode(int mode);
     void saveShortcuts(const QVariantMap &shortcuts);
+    void saveLanguage(const QString &language);
 
     QString selectedKey() const { return m_selectedKey; }
     QVariantMap selectedVerse() const;
@@ -217,5 +219,6 @@ private:
     int m_savedTafsirFontSize = 18;
     int m_savedAudioMode = 0;
     QVariantMap m_savedShortcuts;
+    QString m_savedLanguage;
     QTimer m_saveTimer;
 };

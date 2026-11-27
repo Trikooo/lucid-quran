@@ -61,6 +61,7 @@ int main(int argc, char *argv[]) {
     const QCommandLineOption fullscreenOption({"f", "fullscreen"}, "Start in fullscreen mode.");
     const QCommandLineOption paperOption("paper", "Paper palette: cream, night, or sepia.", "mode");
     const QCommandLineOption tajweedOption("tajweed", "Start with Tajweed colors enabled.");
+    const QCommandLineOption langOption("lang", "UI language override (e.g. en, ar).", "code");
     const QCommandLineOption screenshotOption("screenshot", "Render a screenshot to PNG and exit.", "file");
     QCommandLineOption overlayOption("overlay", "Open search, surahs, bookmarks, or help.", "name");
     QCommandLineOption selectOption("select", "Focus a verse by key.", "key");
@@ -81,6 +82,7 @@ int main(int argc, char *argv[]) {
     parser.addOption(fullscreenOption);
     parser.addOption(paperOption);
     parser.addOption(tajweedOption);
+    parser.addOption(langOption);
     parser.addOption(screenshotOption);
     parser.addOption(overlayOption);
     parser.addOption(selectOption);
@@ -113,6 +115,16 @@ int main(int argc, char *argv[]) {
     Theme theme(parser.value(themeDirOption));
     QTemporaryDir screenshotState;
     Backend backend(":/data/mushaf.json", screenshot.isEmpty() ? QString() : screenshotState.path());
+
+    if (parser.isSet(langOption))
+        translator.setLanguageOverride(parser.value(langOption));
+    else if (!parser.isSet(langFileOption) && !backend.savedLanguage().isEmpty())
+        translator.setLanguageOverride(backend.savedLanguage());
+
+    QObject::connect(&translator, &Translator::changed, &backend, [&] {
+        if (!translator.languageOverride().isEmpty())
+            backend.saveLanguage(translator.languageOverride());
+    });
 
     theme.setPaperMode(backend.savedPaperMode());
     if (parser.isSet(paperOption)) {
@@ -155,7 +167,13 @@ int main(int argc, char *argv[]) {
                          for (const QQmlError &warning : warnings)
                              qWarning().noquote() << warning.toString();
                      });
-    QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+    QObject::connect(&translator, &Translator::changed, &engine, [&] {
+        engine.retranslate();
+        keyRouter.retranslate();
+        emit theme.paperChanged();
+        emit audio.modeChanged();
+        emit audio.stateChanged();
+    });
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
@@ -188,8 +206,12 @@ int main(int argc, char *argv[]) {
                 QMetaObject::invokeMethod(root, "openHelp");
             else if (overlay == "settings")
                 QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 0));
-            else if (overlay == "settings-shortcuts")
+            else if (overlay == "settings-reading")
                 QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 1));
+            else if (overlay == "settings-shortcuts")
+                QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 2));
+            else if (overlay == "settings-system")
+                QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 3));
             else if (overlay == "audio")
                 QMetaObject::invokeMethod(root, "toggleAudioAction");
             else if (overlay == "hud")

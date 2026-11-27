@@ -2119,11 +2119,6 @@ void BookCurlItem::mousePressEvent(QMouseEvent *event) {
         event->ignore();
         return;
     }
-    if (event->button() == Qt::RightButton) {
-        event->accept();
-        emit rightClicked();
-        return;
-    }
     if (event->button() != Qt::LeftButton) {
         event->ignore();
         return;

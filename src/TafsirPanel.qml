@@ -74,11 +74,16 @@ Item {
             toastRequested(qsTr("Copied Tafsir for %1").arg(ref))
     }
 
-    // Keep Tafsir synced whenever the user steps Ayahs while open.
+    // Keep Tafsir synced whenever the user steps Ayahs while open,
+    // and close Tafsir cleanly whenever the verse selection is cleared!
     Connections {
         target: backend
         function onSelectionChanged() {
-            if (root.open && backend.selectedKey !== "") {
+            if (!root.open)
+                return
+            if (backend.selectedKey === "") {
+                root.close()
+            } else {
                 tafsir.loadForVerse(backend.selectedKey)
                 bodyFlick.contentY = 0
             }

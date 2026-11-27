@@ -66,11 +66,13 @@ Item {
 
     component GroupHeading: Text {
         property string label: ""
+        Layout.fillWidth: true
         text: label
         color: theme.uiMuted
         font.pixelSize: 10
-        font.letterSpacing: 1.4
+        font.letterSpacing: translator.isRtl ? 0 : 1.4
         font.bold: true
+        horizontalAlignment: Text.AlignLeft
     }
 
     Rectangle {

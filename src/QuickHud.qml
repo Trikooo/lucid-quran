@@ -1,8 +1,9 @@
 import QtQuick
-import QtQuick.Layouts
 
-// Simple, beginner-friendly floating Quick Action HUD toggled with Ctrl+. or Right-Click.
-// Uses uniform crisp vector UiIcon symbols and matches AudioMiniPlayer styling identically.
+// Lean, actionable floating Quick Action HUD toggled with Ctrl+. or Right-Click.
+// Strictly follows Hick's Law & Miller's Law: only immediate mid-reading actions,
+// grouped in 3 tight visual chunks (Navigate | Current Spot | Settings/Dismiss).
+// Set-and-forget preferences (Theme, Layout, Tajweed) live cleanly in Settings.
 Item {
     id: root
     visible: opacity > 0
@@ -15,19 +16,13 @@ Item {
     property bool tafsirOpen: false
     property bool audioPlaying: false
 
-    signal previousPageRequested()
-    signal nextPageRequested()
     signal searchRequested()
     signal surahsRequested()
     signal bookmarksRequested()
     signal bookmarkToggleRequested()
     signal tafsirRequested()
     signal listenRequested()
-    signal tajweedToggleRequested()
-    signal viewModeToggleRequested()
-    signal paperCycleRequested()
     signal settingsRequested()
-    signal shortcutsRequested()
     signal hideRequested()
 
     Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
@@ -44,18 +39,15 @@ Item {
         id: btn
         property string label: ""
         property string iconName: ""
-        property string iconText: ""
         property int iconSize: 12
         property bool active: false
         property bool subtle: false
-        property color swatchColor: "transparent"
-        property bool showSwatch: false
         signal clicked()
 
         readonly property color fgColor: btn.active ? theme.accentForeground
                                        : (btn.subtle ? theme.uiMuted : theme.uiText)
 
-        width: label !== "" ? (contentRow.implicitWidth + 16) : 28
+        width: label !== "" ? (contentRow.implicitWidth + 18) : 28
         height: 28
         anchors.verticalCenter: parent.verticalCenter
         radius: 7
@@ -70,18 +62,7 @@ Item {
         Row {
             id: contentRow
             anchors.centerIn: parent
-            spacing: 5
-
-            Rectangle {
-                visible: btn.showSwatch
-                width: 9
-                height: 9
-                radius: 4.5
-                anchors.verticalCenter: parent.verticalCenter
-                color: btn.swatchColor
-                border.color: theme.surfaceBorder
-                border.width: 1
-            }
+            spacing: 6
 
             UiIcon {
                 visible: btn.iconName !== ""
@@ -89,15 +70,6 @@ Item {
                 name: btn.iconName
                 size: btn.iconSize
                 color: btn.fgColor
-            }
-
-            Text {
-                visible: btn.iconText !== ""
-                anchors.verticalCenter: parent.verticalCenter
-                text: btn.iconText
-                color: btn.fgColor
-                font.pixelSize: 12
-                font.bold: true
             }
 
             Text {
@@ -121,9 +93,9 @@ Item {
         id: bar
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: root.open ? 10 : 4
-        width: Math.min(parent.width - 28, barRow.implicitWidth + 16)
-        height: 42
+        anchors.bottomMargin: root.open ? 12 : 6
+        width: Math.min(parent.width - 28, barRow.implicitWidth + 18)
+        height: 44
         radius: Math.max(10, Math.min(12, theme.panelRadius))
         color: theme.surface
         border.color: theme.surfaceBorder
@@ -141,49 +113,7 @@ Item {
             anchors.centerIn: parent
             spacing: 4
 
-            // Page navigation
-            HudButton {
-                iconName: "arrow-left"
-                iconSize: 13
-                onClicked: root.previousPageRequested()
-            }
-
-            Rectangle {
-                width: Math.min(110, pageLabelTxt.implicitWidth + 16)
-                height: 28
-                anchors.verticalCenter: parent.verticalCenter
-                radius: 7
-                color: pgHover.hovered ? theme.surfaceRaised : "transparent"
-                border.color: pgHover.hovered ? theme.surfaceBorder : "transparent"
-                border.width: 1
-
-                HoverHandler { id: pgHover }
-
-                Text {
-                    id: pageLabelTxt
-                    anchors.centerIn: parent
-                    text: qsTr("Page %1").arg(backend.pageLabel)
-                    color: theme.uiText
-                    font.pixelSize: 12
-                    font.bold: true
-                }
-
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.searchRequested()
-                }
-            }
-
-            HudButton {
-                iconName: "arrow-right"
-                iconSize: 13
-                onClicked: root.nextPageRequested()
-            }
-
-            HudDivider {}
-
-            // Reading navigation & bookmarks
+            // Chunk 1: Navigate
             HudButton {
                 label: qsTr("Search")
                 onClicked: root.searchRequested()
@@ -199,6 +129,9 @@ Item {
                 onClicked: root.bookmarksRequested()
             }
 
+            HudDivider {}
+
+            // Chunk 2: Act on current spot
             HudButton {
                 iconName: root.pageBookmarked ? "star-filled" : "star"
                 iconSize: 13
@@ -206,9 +139,6 @@ Item {
                 onClicked: root.bookmarkToggleRequested()
             }
 
-            HudDivider {}
-
-            // Study & recitation
             HudButton {
                 label: qsTr("Tafsir")
                 active: root.tafsirOpen
@@ -225,42 +155,15 @@ Item {
 
             HudDivider {}
 
-            // Reading appearance & tools
-            HudButton {
-                label: qsTr("Tajweed")
-                active: backend.tajweed
-                onClicked: root.tajweedToggleRequested()
-            }
-
-            HudButton {
-                label: backend.singlePage ? qsTr("1 Page") : qsTr("2 Pages")
-                onClicked: root.viewModeToggleRequested()
-            }
-
-            HudButton {
-                showSwatch: true
-                swatchColor: theme.paper
-                label: qsTr("Theme")
-                onClicked: root.paperCycleRequested()
-            }
-
+            // Chunk 3: Configure & dismiss
             HudButton {
                 label: qsTr("Settings")
                 onClicked: root.settingsRequested()
             }
 
             HudButton {
-                iconText: "?"
-                onClicked: root.shortcutsRequested()
-            }
-
-            HudDivider {}
-
-            // Explicit Hide button
-            HudButton {
                 iconName: "close"
-                iconSize: 11
-                label: qsTr("Hide")
+                iconSize: 12
                 subtle: true
                 onClicked: root.hideRequested()
             }

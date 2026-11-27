@@ -11,14 +11,16 @@ Item {
     z: 94
 
     property bool shown: false
-    property bool quickHudVisible: false
     property bool tafsirOpen: false
     property bool tafsirWideSpread: false
     property bool tafsirSingleSplit: false
     property bool tafsirDockRight: false
     property int tafsirPanelWidth: 0
+    property bool verseBookmarked: false
 
     signal jumpToActiveAyah()
+    signal tafsirRequested()
+    signal bookmarkRequested()
 
     readonly property int barWidth: Math.min(availableZoneWidth - 24, Math.max(360, row.implicitWidth + 24))
     readonly property int availableZoneWidth: tafsirOpen && tafsirWideSpread
@@ -36,9 +38,11 @@ Item {
 
     Rectangle {
         id: dock
+        LayoutMirroring.enabled: false
+        LayoutMirroring.childrenInherit: true
         x: Math.max(12, Math.min(parent.width - width - 12, root.zoneCenterX - width * 0.5))
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: root.quickHudVisible ? 60 : 12
+        anchors.bottomMargin: 12
         width: root.barWidth
         height: 46
         radius: Math.max(10, Math.min(12, theme.panelRadius))
@@ -47,7 +51,6 @@ Item {
         border.width: 1
 
         Behavior on x { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
-        Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
         // Swallow clicks so they don't pass through to the Mushaf underneath.
         MouseArea {
@@ -141,7 +144,7 @@ Item {
                     }
 
                     Text {
-                        visible: audio.error === "" && root.availableZoneWidth >= 500
+                        visible: audio.error === "" && root.availableZoneWidth >= 620
                         anchors.verticalCenter: parent.verticalCenter
                         text: "· " + audio.reciterName
                         color: theme.uiMuted
@@ -195,6 +198,52 @@ Item {
                 }
             }
 
+            Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: theme.surfaceBorder; opacity: 0.85 }
+
+            // Single-slot Tafsir button (so ayahActionPill never needs to stack above AudioMiniPlayer!)
+            Rectangle {
+                width: tafTxt.implicitWidth + 14
+                height: 26
+                radius: 7
+                anchors.verticalCenter: parent.verticalCenter
+                color: root.tafsirOpen ? theme.accent : (tafH.hovered ? theme.surfaceRaised : "transparent")
+                border.color: root.tafsirOpen ? theme.accent : (tafH.hovered ? theme.surfaceBorder : "transparent")
+                border.width: 1
+                HoverHandler { id: tafH }
+
+                Text {
+                    id: tafTxt
+                    anchors.centerIn: parent
+                    text: qsTr("Tafsir")
+                    color: root.tafsirOpen ? theme.accentForeground : theme.uiText
+                    font.pixelSize: 11
+                    font.bold: root.tafsirOpen
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.tafsirRequested()
+                }
+            }
+
+            // Bookmark active verse
+            Rectangle {
+                width: 28; height: 28; radius: 7
+                anchors.verticalCenter: parent.verticalCenter
+                color: root.verseBookmarked ? theme.surfaceRaised : (bmH.hovered ? theme.surfaceRaised : "transparent")
+                border.color: root.verseBookmarked ? theme.accent : (bmH.hovered ? theme.surfaceBorder : "transparent")
+                border.width: 1
+                HoverHandler { id: bmH }
+                UiIcon {
+                    anchors.centerIn: parent
+                    name: root.verseBookmarked ? "star-filled" : "star"
+                    size: 13
+                    color: root.verseBookmarked ? theme.accent : theme.uiMuted
+                }
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.bookmarkRequested() }
+            }
+
             // Stop & close button
             Rectangle {
                 width: 28; height: 28; radius: 7
@@ -238,7 +287,10 @@ Item {
                 width: Math.max(0, Math.min(parent.width, parent.width * audio.progress))
                 radius: 1.5
                 color: theme.accent
-                Behavior on width { NumberAnimation { duration: 110 } }
+                Behavior on width {
+                    enabled: audio.positionMs > 0
+                    NumberAnimation { duration: 75 }
+                }
             }
         }
 

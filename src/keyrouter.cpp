@@ -1,6 +1,7 @@
 #include "keyrouter.h"
 
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QQuickWindow>
 
 namespace {
@@ -207,29 +208,29 @@ KeyRouter::KeyRouter(QObject *parent)
 void KeyRouter::initDefaultBindings() {
     m_actions = {
         // Study & Audio
-        { "openTafsir",          tr("Open Tafsir for focused verse"),       tr("STUDY & AUDIO"), Qt::Key_E,        Qt::NoModifier,    Qt::Key_E,        Qt::NoModifier },
-        { "toggleAudio",         tr("Play or pause Al-Minshawi"),           tr("STUDY & AUDIO"), Qt::Key_P,        Qt::NoModifier,    Qt::Key_P,        Qt::NoModifier },
-        { "stopAudio",           tr("Stop audio recitation"),               tr("STUDY & AUDIO"), Qt::Key_P,        Qt::ShiftModifier, Qt::Key_P,        Qt::ShiftModifier },
-        { "cycleAudioMode",      tr("Cycle recitation mode"),               tr("STUDY & AUDIO"), Qt::Key_A,        Qt::NoModifier,    Qt::Key_A,        Qt::NoModifier },
-        { "toggleBookmark",      tr("Bookmark verse or page"),              tr("STUDY & AUDIO"), Qt::Key_M,        Qt::NoModifier,    Qt::Key_M,        Qt::NoModifier },
-        { "copyVerse",           tr("Copy focused verse or page"),          tr("STUDY & AUDIO"), Qt::Key_Y,        Qt::NoModifier,    Qt::Key_Y,        Qt::NoModifier },
+        { "openTafsir",          "Open Tafsir for focused verse",       "STUDY & AUDIO", Qt::Key_E,        Qt::NoModifier,    Qt::Key_E,        Qt::NoModifier },
+        { "toggleAudio",         "Play or pause Al-Minshawi",           "STUDY & AUDIO", Qt::Key_P,        Qt::NoModifier,    Qt::Key_P,        Qt::NoModifier },
+        { "stopAudio",           "Stop audio recitation",               "STUDY & AUDIO", Qt::Key_P,        Qt::ShiftModifier, Qt::Key_P,        Qt::ShiftModifier },
+        { "cycleAudioMode",      "Cycle recitation mode",               "STUDY & AUDIO", Qt::Key_A,        Qt::NoModifier,    Qt::Key_A,        Qt::NoModifier },
+        { "toggleBookmark",      "Bookmark verse or page",              "STUDY & AUDIO", Qt::Key_M,        Qt::NoModifier,    Qt::Key_M,        Qt::NoModifier },
+        { "copyVerse",           "Copy focused verse or page",          "STUDY & AUDIO", Qt::Key_Y,        Qt::NoModifier,    Qt::Key_Y,        Qt::NoModifier },
 
         // Navigation
-        { "openSearch",          tr("Open omni-search"),                    tr("NAVIGATION"),    Qt::Key_Slash,    Qt::NoModifier,    Qt::Key_Slash,    Qt::NoModifier },
-        { "openSurahs",          tr("Open Surah index"),                    tr("NAVIGATION"),    Qt::Key_S,        Qt::NoModifier,    Qt::Key_S,        Qt::NoModifier },
-        { "openBookmarks",       tr("Open Bookmarks"),                      tr("NAVIGATION"),    Qt::Key_B,        Qt::NoModifier,    Qt::Key_B,        Qt::NoModifier },
+        { "openSearch",          "Open omni-search",                    "NAVIGATION",    Qt::Key_Slash,    Qt::NoModifier,    Qt::Key_Slash,    Qt::NoModifier },
+        { "openSurahs",          "Open Surah index",                    "NAVIGATION",    Qt::Key_S,        Qt::NoModifier,    Qt::Key_S,        Qt::NoModifier },
+        { "openBookmarks",       "Open Bookmarks",                      "NAVIGATION",    Qt::Key_B,        Qt::NoModifier,    Qt::Key_B,        Qt::NoModifier },
 
         // Appearance & Tools
-        { "cycleTheme",          tr("Cycle theme (Paper / Night / Sepia)"), tr("VIEW & TOOLS"),  Qt::Key_T,        Qt::NoModifier,    Qt::Key_T,        Qt::NoModifier },
-        { "toggleTajweed",       tr("Toggle Tajweed colors"),               tr("VIEW & TOOLS"),  Qt::Key_C,        Qt::NoModifier,    Qt::Key_C,        Qt::NoModifier },
-        { "toggleTajweedLegend", tr("Toggle printed Tajweed legend"),       tr("VIEW & TOOLS"),  Qt::Key_R,        Qt::NoModifier,    Qt::Key_R,        Qt::NoModifier },
-        { "toggleViewMode",      tr("Toggle two-page / single page"),       tr("VIEW & TOOLS"),  Qt::Key_V,        Qt::NoModifier,    Qt::Key_V,        Qt::NoModifier },
-        { "toggleQuickHud",      tr("Toggle quick action bar"),             tr("VIEW & TOOLS"),  Qt::Key_Period,   Qt::ControlModifier, Qt::Key_Period, Qt::ControlModifier },
-        { "openSettings",        tr("Open settings"),                       tr("VIEW & TOOLS"),  Qt::Key_Comma,    Qt::NoModifier,    Qt::Key_Comma,    Qt::NoModifier },
-        { "toggleStatus",        tr("Show reading status"),                 tr("VIEW & TOOLS"),  Qt::Key_I,        Qt::NoModifier,    Qt::Key_I,        Qt::NoModifier },
-        { "toggleFullscreen",    tr("Toggle fullscreen"),                   tr("VIEW & TOOLS"),  Qt::Key_F,        Qt::NoModifier,    Qt::Key_F,        Qt::NoModifier },
-        { "togglePerfHud",       tr("Toggle performance HUD"),              tr("VIEW & TOOLS"),  Qt::Key_F3,       Qt::NoModifier,    Qt::Key_F3,       Qt::NoModifier },
-        { "openHelp",            tr("Show keyboard shortcuts"),             tr("VIEW & TOOLS"),  Qt::Key_Question, Qt::NoModifier,    Qt::Key_Question, Qt::NoModifier },
+        { "cycleTheme",          "Cycle theme (Paper / Night / Sepia)", "VIEW & TOOLS",  Qt::Key_T,        Qt::NoModifier,    Qt::Key_T,        Qt::NoModifier },
+        { "toggleTajweed",       "Toggle Tajweed colors",               "VIEW & TOOLS",  Qt::Key_C,        Qt::NoModifier,    Qt::Key_C,        Qt::NoModifier },
+        { "toggleTajweedLegend", "Toggle printed Tajweed legend",       "VIEW & TOOLS",  Qt::Key_R,        Qt::NoModifier,    Qt::Key_R,        Qt::NoModifier },
+        { "toggleViewMode",      "Toggle two-page / single page",       "VIEW & TOOLS",  Qt::Key_V,        Qt::NoModifier,    Qt::Key_V,        Qt::NoModifier },
+        { "toggleQuickHud",      "Toggle quick action bar",             "VIEW & TOOLS",  Qt::Key_Period,   Qt::ControlModifier, Qt::Key_Period, Qt::ControlModifier },
+        { "openSettings",        "Open settings",                       "VIEW & TOOLS",  Qt::Key_Comma,    Qt::NoModifier,    Qt::Key_Comma,    Qt::NoModifier },
+        { "toggleStatus",        "Show reading status",                 "VIEW & TOOLS",  Qt::Key_I,        Qt::NoModifier,    Qt::Key_I,        Qt::NoModifier },
+        { "toggleFullscreen",    "Toggle fullscreen",                   "VIEW & TOOLS",  Qt::Key_F,        Qt::NoModifier,    Qt::Key_F,        Qt::NoModifier },
+        { "togglePerfHud",       "Toggle performance HUD",              "VIEW & TOOLS",  Qt::Key_F3,       Qt::NoModifier,    Qt::Key_F3,       Qt::NoModifier },
+        { "openHelp",            "Show keyboard shortcuts",             "VIEW & TOOLS",  Qt::Key_Question, Qt::NoModifier,    Qt::Key_Question, Qt::NoModifier },
     };
 }
 
@@ -361,14 +362,18 @@ QVariantList KeyRouter::shortcutEntries() const {
     for (const ActionBinding &a : m_actions) {
         QVariantMap m;
         m.insert("id", a.id);
-        m.insert("label", a.label);
-        m.insert("group", a.group);
+        m.insert("label", tr(a.labelKey));
+        m.insert("group", tr(a.groupKey));
         m.insert("keys", bindingToKeycaps(a.key, a.mods));
         m.insert("defaultKeys", bindingToKeycaps(a.defaultKey, a.defaultMods));
         m.insert("isCustom", a.key != a.defaultKey || a.mods != a.defaultMods);
         list.append(m);
     }
     return list;
+}
+
+void KeyRouter::retranslate() {
+    emit shortcutsChanged();
 }
 
 QStringList KeyRouter::keysFor(const QString &actionId) const {
@@ -510,7 +515,7 @@ bool KeyRouter::handleCaptureKey(int key, Qt::KeyboardModifiers mods) {
     QString label;
     for (const ActionBinding &a : m_actions) {
         if (a.id == id) {
-            label = a.label;
+            label = tr(a.labelKey);
             break;
         }
     }
@@ -522,6 +527,20 @@ bool KeyRouter::handleCaptureKey(int key, Qt::KeyboardModifiers mods) {
 
 bool KeyRouter::eventFilter(QObject *watched, QEvent *event) {
     Q_UNUSED(watched);
+
+    // Right-click anywhere in the reading view (or over QuickHud / Audio bar / Tafsir)
+    // toggles the compact Quick Action HUD open and closed seamlessly!
+    if (event->type() == QEvent::MouseButtonPress) {
+        auto *me = static_cast<QMouseEvent *>(event);
+        if (me->button() == Qt::RightButton
+            && m_capturingAction.isEmpty()
+            && (m_activeModal == QLatin1String("none") || m_activeModal == QLatin1String("tafsir"))) {
+            emit toggleQuickHud();
+            return true;
+        }
+        return false;
+    }
+
     if (event->type() != QEvent::KeyPress)
         return false;
 
@@ -584,9 +603,17 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
 
     if (m_activeModal == QLatin1String("tafsir")) {
         const bool shift = mods.testFlag(Qt::ShiftModifier);
-        if (!ctrl && !alt && key == Qt::Key_E) {
+        if (!ctrl && !alt && (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_E)) {
             emit modalClose();
             return true;
+        }
+        // Also allow the user's custom "openTafsir" shortcut to toggle Tafsir closed.
+        const Qt::KeyboardModifiers cm = cleanMods(key, mods);
+        for (const ActionBinding &a : m_actions) {
+            if (a.id == QLatin1String("openTafsir") && a.key == key && a.mods == cm) {
+                emit modalClose();
+                return true;
+            }
         }
         if (!ctrl && !alt && (key == Qt::Key_J || key == Qt::Key_Down)) {
             emit tafsirScroll(1);

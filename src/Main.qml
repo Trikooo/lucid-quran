@@ -32,8 +32,9 @@ ApplicationWindow {
                                           || bookmarksSheet.open || shortcutsModal.open
                                           || settingsModal.open
     readonly property bool overlayOpen: fullModalOpen || tafsirPanel.open
-    readonly property bool audioBarShown: audio.active && !fullModalOpen
-    readonly property int bottomStackOffset: (quickHudVisible ? 52 : 0) + (audioBarShown ? 56 : 0)
+    // Strict single-bar bottom UX: at most ONE floating bar at the bottom at any time!
+    readonly property bool audioBarShown: audio.active && !fullModalOpen && !quickHudVisible
+    readonly property int bottomStackOffset: quickHudVisible ? 56 : (audioBarShown ? 60 : 0)
     readonly property bool flipping: mushafBook.flipping
     readonly property bool currentIsBookmarked: (backend.bookmarks.length >= 0) && (
         backend.selectedKey !== ""
@@ -293,7 +294,7 @@ ApplicationWindow {
     Item {
         id: rootMirror
         anchors.fill: parent
-        LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.enabled: translator.isRtl
         LayoutMirroring.childrenInherit: true
 
         // Full-window physical mushaf with GPU Apple Books page-curl & mouse drag.
@@ -317,12 +318,10 @@ ApplicationWindow {
                     backend.selectVerse(key)
             }
             onEmptySpaceClicked: {
+                if (tafsirPanel.open)
+                    tafsirPanel.close()
                 if (backend.selectedKey !== "")
                     backend.clearSelection()
-            }
-            onRightClicked: {
-                if (!win.fullModalOpen)
-                    win.toggleQuickHud()
             }
         }
 
@@ -490,7 +489,8 @@ ApplicationWindow {
             id: ayahActionPill
             property string latchedRef: ""
             property bool latchedSaved: false
-            readonly property bool active: !win.overlayOpen && win.toastText === "" && backend.selectedKey !== ""
+            readonly property bool active: !win.overlayOpen && !win.audioBarShown && !win.quickHudVisible
+                                           && win.toastText === "" && backend.selectedKey !== ""
 
             Component.onCompleted: {
                 if (backend.selectedKey !== "") {
@@ -616,7 +616,8 @@ ApplicationWindow {
             color: theme.surface
             border.color: theme.surfaceBorder
             border.width: 1
-            opacity: (!win.overlayOpen && win.toastText === "" && backend.selectedKey === "" && win.statusVisible) ? 0.95 : 0
+            opacity: (!win.overlayOpen && !win.audioBarShown && !win.quickHudVisible
+                      && win.toastText === "" && backend.selectedKey === "" && win.statusVisible) ? 0.95 : 0
             visible: opacity > 0
             z: 88
             Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
@@ -661,21 +662,37 @@ ApplicationWindow {
             }
         }
 
-        // Floating Audio Recitation Dock (Al-Minshawi Murattal Hafs) — visible ONLY when active!
+        // Floating Audio Recitation Dock (Al-Minshawi Murattal Hafs) — single unified bottom bar when playing!
         AudioMiniPlayer {
             id: audioMiniPlayer
             anchors.fill: parent
             shown: win.audioBarShown
-            quickHudVisible: win.quickHudVisible && !win.fullModalOpen
             tafsirOpen: tafsirPanel.open
             tafsirWideSpread: tafsirPanel.isWideSpread
             tafsirSingleSplit: tafsirPanel.isSingleSplit
             tafsirDockRight: tafsirPanel.dockRight
             tafsirPanelWidth: tafsirPanel.panelWidth
+            verseBookmarked: (backend.bookmarks.length >= 0) && audio.currentKey !== "" && backend.isBookmarked(audio.currentKey)
             onJumpToActiveAyah: {
                 win.userFlippedWhilePlaying = false
                 if (audio.currentKey !== "")
                     backend.goToVerse(audio.currentKey)
+            }
+            onTafsirRequested: {
+                if (tafsirPanel.open) {
+                    tafsirPanel.close()
+                } else {
+                    if (audio.currentKey !== "")
+                        backend.selectVerse(audio.currentKey)
+                    win.openTafsir()
+                }
+            }
+            onBookmarkRequested: {
+                if (audio.currentKey !== "") {
+                    const added = backend.toggleBookmark(audio.currentKey)
+                    win.showToast(added ? qsTr("Bookmarked %1").arg(audio.currentReference || audio.currentKey)
+                                        : qsTr("Bookmark removed"))
+                }
             }
         }
 
@@ -689,7 +706,7 @@ ApplicationWindow {
             onNextAyahRequested: backend.selectNextVerse()
         }
 
-        // Beginner-friendly Quick Action HUD (revealed via Ctrl+. with explicit Hide button).
+        // Lean, actionable Quick Action HUD (revealed via Ctrl+. or Right-Click).
         QuickHud {
             id: quickHud
             anchors.fill: parent
@@ -697,31 +714,13 @@ ApplicationWindow {
             pageBookmarked: win.currentIsBookmarked
             tafsirOpen: tafsirPanel.open
             audioPlaying: audio.playing
-            onPreviousPageRequested: { win.clearPendingMotion(); backend.previousTurn() }
-            onNextPageRequested: { win.clearPendingMotion(); backend.nextTurn() }
             onSearchRequested: win.openSearch("")
             onSurahsRequested: win.openSurahs()
             onBookmarksRequested: win.openBookmarks()
             onBookmarkToggleRequested: win.toggleBookmarkAction()
             onTafsirRequested: { if (tafsirPanel.open) tafsirPanel.close(); else win.openTafsir() }
             onListenRequested: win.toggleAudioAction()
-            onTajweedToggleRequested: {
-                win.clearPendingMotion()
-                backend.toggleTajweed()
-                win.showToast(backend.tajweed ? qsTr("Tajweed colors on · R for legend") : qsTr("Tajweed colors off"))
-            }
-            onViewModeToggleRequested: {
-                win.clearPendingMotion()
-                backend.toggleViewMode()
-                win.showToast(backend.singlePage ? qsTr("Single page") : qsTr("Two-page spread"))
-            }
-            onPaperCycleRequested: {
-                win.clearPendingMotion()
-                theme.cyclePaperMode()
-                win.showToast(theme.paperModeName)
-            }
-            onSettingsRequested: win.openSettings()
-            onShortcutsRequested: win.openHelp()
+            onSettingsRequested: win.openSettings(0)
             onHideRequested: win.quickHudVisible = false
         }
 
@@ -746,7 +745,7 @@ ApplicationWindow {
         ShortcutsModal {
             id: shortcutsModal
             anchors.fill: parent
-            onCustomizeRequested: win.openSettings(1)
+            onCustomizeRequested: win.openSettings(2)
         }
 
         SettingsModal {

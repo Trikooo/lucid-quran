@@ -156,6 +156,7 @@ void Backend::loadState() {
     m_savedTafsirFontSize = qBound(14, object.value("tafsirFontSize").toInt(18), 26);
     m_savedAudioMode = qBound(0, object.value("audioMode").toInt(0), 2);
     m_savedShortcuts = object.value("shortcuts").toObject().toVariantMap();
+    m_savedLanguage = object.value("language").toString().trimmed();
 
     for (const QJsonValue &value : object.value("bookmarks").toArray()) {
         const QString key = value.toString();
@@ -199,6 +200,8 @@ void Backend::saveNow() {
     object.insert("audioMode", m_savedAudioMode);
     if (!m_savedShortcuts.isEmpty())
         object.insert("shortcuts", QJsonObject::fromVariantMap(m_savedShortcuts));
+    if (!m_savedLanguage.isEmpty())
+        object.insert("language", m_savedLanguage);
 
     QJsonArray bookmarks;
     for (const QString &key : m_bookmarkKeys)
@@ -248,6 +251,14 @@ void Backend::saveShortcuts(const QVariantMap &shortcuts) {
     if (shortcuts == m_savedShortcuts)
         return;
     m_savedShortcuts = shortcuts;
+    scheduleSave();
+}
+
+void Backend::saveLanguage(const QString &language) {
+    const QString trimmed = language.trimmed();
+    if (trimmed == m_savedLanguage)
+        return;
+    m_savedLanguage = trimmed;
     scheduleSave();
 }
 
