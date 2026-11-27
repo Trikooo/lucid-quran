@@ -108,20 +108,17 @@ vec2 leafUV(vec2 q, float leafX0, float leafW, float leafH) {
     return clamp(vec2((q.x - leafX0) / leafW, q.y / leafH), vec2(0.001), vec2(0.999));
 }
 
-vec3 sampleMotionBlur(sampler2D tex, vec2 uv, vec2 blurUv) {
+vec3 sampleMotionBlur(sampler2D tex, vec2 uv, vec2 blurUv, float blurPx) {
     vec2 lo = vec2(0.001);
     vec2 hi = vec2(0.999);
-    vec3 acc = TEX_SAMPLE(tex, clamp(uv, lo, hi)).rgb * 0.134;
-    acc += (TEX_SAMPLE(tex, clamp(uv - blurUv * 0.10, lo, hi)).rgb
-          + TEX_SAMPLE(tex, clamp(uv + blurUv * 0.10, lo, hi)).rgb) * 0.135;
-    acc += (TEX_SAMPLE(tex, clamp(uv - blurUv * 0.20, lo, hi)).rgb
-          + TEX_SAMPLE(tex, clamp(uv + blurUv * 0.20, lo, hi)).rgb) * 0.115;
-    acc += (TEX_SAMPLE(tex, clamp(uv - blurUv * 0.30, lo, hi)).rgb
-          + TEX_SAMPLE(tex, clamp(uv + blurUv * 0.30, lo, hi)).rgb) * 0.088;
-    acc += (TEX_SAMPLE(tex, clamp(uv - blurUv * 0.40, lo, hi)).rgb
-          + TEX_SAMPLE(tex, clamp(uv + blurUv * 0.40, lo, hi)).rgb) * 0.060;
-    acc += (TEX_SAMPLE(tex, clamp(uv - blurUv * 0.50, lo, hi)).rgb
-          + TEX_SAMPLE(tex, clamp(uv + blurUv * 0.50, lo, hi)).rgb) * 0.035;
+    float lod = clamp(log2(max(1.0, blurPx * 0.26)), 0.0, 2.2);
+    vec3 acc = TEX_SAMPLE_LOD(tex, clamp(uv, lo, hi), lod).rgb * 0.200;
+    acc += (TEX_SAMPLE_LOD(tex, clamp(uv - blurUv * 0.145, lo, hi), lod).rgb
+          + TEX_SAMPLE_LOD(tex, clamp(uv + blurUv * 0.145, lo, hi), lod).rgb) * 0.180;
+    acc += (TEX_SAMPLE_LOD(tex, clamp(uv - blurUv * 0.290, lo, hi), lod).rgb
+          + TEX_SAMPLE_LOD(tex, clamp(uv + blurUv * 0.290, lo, hi), lod).rgb) * 0.135;
+    acc += (TEX_SAMPLE_LOD(tex, clamp(uv - blurUv * 0.435, lo, hi), lod).rgb
+          + TEX_SAMPLE_LOD(tex, clamp(uv + blurUv * 0.435, lo, hi), lod).rgb) * 0.085;
     return acc;
 }
 
@@ -199,11 +196,11 @@ void main() {
             vec2 uvFront = leafUV(qFront, leafX0, leafW, leafH);
             float fBlurPx = blurPx * frontMotion;
             vec3 fTex;
-            if (fBlurPx > 0.85) {
+            if (fBlurPx > 1.15) {
                 float leverF = clamp(abs(qFront.x - spineX) / max(1.0, leafW), 0.0, 1.0);
                 float locF = fBlurPx * (0.15 + 0.85 * leverF);
                 vec2 blurUvF = vec2(N.x / max(1.0, leafW), N.y / max(1.0, leafH)) * locF;
-                fTex = sampleMotionBlur(uFrontTex, uvFront, blurUvF);
+                fTex = sampleMotionBlur(uFrontTex, uvFront, blurUvF, locF);
             } else {
                 fTex = TEX_SAMPLE(uFrontTex, uvFront).rgb;
             }
@@ -250,41 +247,51 @@ void main() {
                 vec2 uvB = vec2(1.0 - uvF.x, uvF.y);
 
                 vec3 bTex;
-                if (localBlurPx > 0.75) {
+                if (localBlurPx > 0.85) {
                     vec2 blurUvB = vec2(N.x / max(1.0, leafW), -N.y / max(1.0, leafH)) * localBlurPx;
-                    bTex = sampleMotionBlur(uBackTex, uvB, blurUvB);
+                    bTex = sampleMotionBlur(uBackTex, uvB, blurUvB, localBlurPx);
                 } else {
                     bTex = TEX_SAMPLE(uBackTex, uvB).rgb;
                 }
-                vec3 fBleed = TEX_SAMPLE(uFrontTex, uvF).rgb;
-                vec3 paperCol = mix(bTex, fBleed, (isDark > 0.5 ? 0.025 : 0.055) * bell);
+                vec3 paperCol = bTex;
+                if (bell > 0.04) {
+                    vec3 fBleed = TEX_SAMPLE(uFrontTex, uvF).rgb;
+                    paperCol = mix(bTex, fBleed, (isDark > 0.5 ? 0.028 : 0.062) * bell);
+                }
 
                 float shadeAmt;
                 float hiAmt;
+                float sssAmt = 0.0;
                 if (d >= 0.0) {
-                    float diffDark = (1.0 - lightDir.y) * (isDark > 0.5 ? 0.26 : 0.14) * valleyDecay;
-                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.20 : 0.12);
+                    float diffDark = (1.0 - lightDir.y) * (isDark > 0.5 ? 0.25 : 0.13) * valleyDecay;
+                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.21 : 0.13);
                     shadeAmt = clamp((diffDark + valleyAO) * bell, 0.0, 0.52);
-                    hiAmt = 0.822 * (isDark > 0.5 ? 0.12 : 0.30) * valleyDecay * bell;
+                    hiAmt = 0.78 * (isDark > 0.5 ? 0.14 : 0.34) * valleyDecay * bell;
+                    sssAmt = valleyDecay * (isDark > 0.5 ? 0.045 : 0.095) * bell;
                 } else {
-                    float ndotl = max(0.0, nN * lightDir.x + nZ * lightDir.y);
-                    float spec  = pow(max(0.0, nN * halfVec.x + nZ * halfVec.y), 13.0);
-                    float fresnel = pow(1.0 - nZ, 2.8) * smoothstep(0.0, 0.28, nZ);
+                    float ndotl   = max(0.0, nN * lightDir.x + nZ * lightDir.y);
+                    float ndoth   = max(0.0, nN * halfVec.x + nZ * halfVec.y);
+                    float specTight = pow(ndoth, 18.0);
+                    float specBroad = pow(ndoth, 5.5) * 0.42;
+                    float fresnel   = pow(1.0 - nZ, 2.5) * smoothstep(0.0, 0.28, nZ);
 
-                    float lipDark  = (1.0 - smoothstep(0.0, 0.34, nZ)) * (isDark > 0.5 ? 0.34 : 0.22);
-                    float diffDark = (1.0 - ndotl) * (isDark > 0.5 ? 0.26 : 0.14);
-                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.20 : 0.12);
-                    shadeAmt = clamp((lipDark + diffDark + valleyAO) * bell, 0.0, 0.52);
-                    hiAmt = (spec * (isDark > 0.5 ? 0.12 : 0.30)
-                           + fresnel * (isDark > 0.5 ? 0.06 : 0.13)) * bell;
+                    float lipDark  = (1.0 - smoothstep(0.0, 0.34, nZ)) * (isDark > 0.5 ? 0.36 : 0.23);
+                    float diffDark = (1.0 - ndotl) * (isDark > 0.5 ? 0.25 : 0.13);
+                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.21 : 0.13);
+                    shadeAmt = clamp((lipDark + diffDark + valleyAO) * bell, 0.0, 0.54);
+                    hiAmt = ((specTight + specBroad) * (isDark > 0.5 ? 0.14 : 0.34)
+                           + fresnel * (isDark > 0.5 ? 0.08 : 0.17)) * bell;
+                    sssAmt = pow(nZ, 1.35) * smoothstep(0.05, 0.55, bell) * (isDark > 0.5 ? 0.055 : 0.115);
                 }
 
+                vec3 sssTint = (isDark > 0.5) ? vec3(0.30, 0.33, 0.42) : vec3(1.00, 0.965, 0.875);
                 vec3 litCol = mix(paperCol, shCol, shadeAmt);
-                litCol = mix(litCol, hiCol, clamp(hiAmt, 0.0, 0.38));
+                litCol = mix(litCol, sssTint, clamp(sssAmt, 0.0, 0.16));
+                litCol = mix(litCol, hiCol, clamp(hiAmt, 0.0, 0.44));
 
-                float rimDamp = 1.0 / (1.0 + localBlurPx * 0.12);
-                float rimCatch = smoothstep(1.3 + edgeBlur * 0.25, 0.0, abs(sdB))
-                               * (isDark > 0.5 ? 0.12 : 0.26) * bell * rimDamp;
+                float rimDamp = 1.0 / (1.0 + localBlurPx * 0.09);
+                float rimCatch = smoothstep(1.55 + edgeBlur * 0.25, 0.0, abs(sdB))
+                               * (isDark > 0.5 ? 0.16 : 0.32) * bell * rimDamp;
                 litCol = mix(litCol, hiCol, rimCatch);
                 backCol = vec4(litCol * covB, covB);
             }
@@ -421,8 +428,8 @@ QShader buildFragmentShader() {
 
     shader.setDescription(desc);
 
-    const QByteArray modernHeader = "in vec2 vBookPos;\nout vec4 fragColor;\n#define TEX_SAMPLE texture\n#define FRAG_OUT fragColor\n";
-    const QByteArray legacyHeader = "varying vec2 vBookPos;\n#define TEX_SAMPLE texture2D\n#define FRAG_OUT gl_FragColor\n";
+    const QByteArray modernHeader = "in vec2 vBookPos;\nout vec4 fragColor;\n#define TEX_SAMPLE texture\n#define TEX_SAMPLE_LOD textureLod\n#define FRAG_OUT fragColor\n";
+    const QByteArray legacyHeader = "varying vec2 vBookPos;\n#define TEX_SAMPLE texture2D\n#define TEX_SAMPLE_LOD texture2D\n#define FRAG_OUT gl_FragColor\n";
 
     const QByteArray glsl150 = QByteArray("#version 150\n") + modernHeader + kFragCore;
     const QByteArray glsl330 = QByteArray("#version 330\n") + modernHeader + kFragCore;
@@ -470,10 +477,15 @@ public:
                             QSGMaterial *newMaterial, QSGMaterial *) override {
         auto *mat = static_cast<PageCurlMaterial *>(newMaterial);
         QSGTexture *t = nullptr;
-        if (binding == 1)
+        if (binding == 1) {
             t = mat->frontTexture;
-        else if (binding == 2)
+            // Commit one upcoming pre-fetched page texture directly into this frame's
+            // RHI resource update batch so sheet launch frames hit ZERO GPU upload stalls!
+            if (mat->preUploadTexture)
+                mat->preUploadTexture->commitTextureOperations(state.rhi(), state.resourceUpdateBatch());
+        } else if (binding == 2) {
             t = mat->backTexture;
+        }
         if (t)
             t->commitTextureOperations(state.rhi(), state.resourceUpdateBatch());
         *texture = t;
@@ -555,8 +567,8 @@ inline Vec3 sampleBilinear(const QImage &img, float u, float v) {
 }
 
 inline Vec3 sampleMotionBlurSw(const QImage &img, float u, float v, float bu, float bv) {
-    constexpr float kOff[11] = {-0.50f, -0.40f, -0.30f, -0.20f, -0.10f, 0.0f, 0.10f, 0.20f, 0.30f, 0.40f, 0.50f};
-    constexpr float kWt[11]  = {0.035f, 0.060f, 0.088f, 0.115f, 0.135f, 0.134f, 0.135f, 0.115f, 0.088f, 0.060f, 0.035f};
+    constexpr float kOff[11] = {-0.48f, -0.384f, -0.288f, -0.192f, -0.096f, 0.0f, 0.096f, 0.192f, 0.288f, 0.384f, 0.48f};
+    constexpr float kWt[11]  = {0.036f, 0.062f, 0.090f, 0.116f, 0.132f, 0.128f, 0.132f, 0.116f, 0.090f, 0.062f, 0.036f};
     Vec3 acc{0.0f, 0.0f, 0.0f};
     for (int i = 0; i < 11; ++i) {
         const Vec3 c = sampleBilinear(img, u + bu * kOff[i], v + bv * kOff[i]);
@@ -628,7 +640,8 @@ void renderPageCurlSoftware(QImage &dst,
 
     const float rollStr = (isDark > 0.5f ? 0.66f : 0.36f) * smoothstepf(0.0f, 0.16f, bell);
     const float flapStr = (isDark > 0.5f ? 0.44f : 0.24f) * smoothstepf(0.0f, 0.15f, bell);
-    const float bleedAmt = (isDark > 0.5f ? 0.025f : 0.055f) * bell;
+    const float bleedAmt = (isDark > 0.5f ? 0.028f : 0.062f) * bell;
+    const Vec3 sssTint = (isDark > 0.5f) ? Vec3{0.30f, 0.33f, 0.42f} : Vec3{1.00f, 0.965f, 0.875f};
 
     for (int py = minY; py <= maxY; ++py) {
         auto *row = reinterpret_cast<QRgb *>(dst.scanLine(py));
@@ -679,7 +692,7 @@ void renderPageCurlSoftware(QImage &dst,
                     const float vFr = qFront.y / leafH;
                     const float fBlurPx = blurPx * frontMotion;
                     Vec3 fTex;
-                    if (fBlurPx > 0.85f) {
+                    if (fBlurPx > 1.15f) {
                         const float leverF = clampf(std::fabs(qFront.x - spineX) / std::max(1.0f, leafW), 0.0f, 1.0f);
                         const float locF = fBlurPx * (0.15f + 0.85f * leverF);
                         fTex = sampleMotionBlurSw(frontImg, uFr, vFr,
@@ -753,35 +766,51 @@ void renderPageCurlSoftware(QImage &dst,
                     const float uF = clampf((qBack.x - leafX0) / leafW, 0.001f, 0.999f);
                     const float vF = clampf(qBack.y / leafH, 0.001f, 0.999f);
                     Vec3 bTex;
-                    if (localBlurPx > 0.75f) {
+                    if (localBlurPx > 0.85f) {
                         bTex = sampleMotionBlurSw(backImg, 1.0f - uF, vF,
                                                   (N.x / std::max(1.0f, leafW)) * localBlurPx,
                                                   (-N.y / std::max(1.0f, leafH)) * localBlurPx);
                     } else {
                         bTex = sampleBilinear(backImg, 1.0f - uF, vF);
                     }
-                    const Vec3 fBleed = sampleBilinear(frontImg, uF, vF);
-                    const Vec3 paperCol = mix3(bTex, fBleed, bleedAmt);
+                    Vec3 paperCol = bTex;
+                    if (bell > 0.04f) {
+                        const Vec3 fBleed = sampleBilinear(frontImg, uF, vF);
+                        paperCol = mix3(bTex, fBleed, bleedAmt);
+                    }
 
-                    const float ndotl = std::max(0.0f, nN * lightDir.x + nZ * lightDir.y);
-                    const float spec = std::pow(std::max(0.0f, nN * halfVec.x + nZ * halfVec.y), 13.0f);
-                    const float fresnel = std::pow(1.0f - nZ, 2.8f) * smoothstepf(0.0f, 0.28f, nZ);
+                    float shadeAmt = 0.0f;
+                    float hiAmt = 0.0f;
+                    float sssAmt = 0.0f;
+                    if (d >= 0.0f) {
+                        const float diffDark = (1.0f - lightDir.y) * (isDark > 0.5f ? 0.25f : 0.13f) * valleyDecay;
+                        const float valleyAO = valleyDecay * (isDark > 0.5f ? 0.21f : 0.13f);
+                        shadeAmt = clampf((diffDark + valleyAO) * bell, 0.0f, 0.52f);
+                        hiAmt = 0.78f * (isDark > 0.5f ? 0.14f : 0.34f) * valleyDecay * bell;
+                        sssAmt = valleyDecay * (isDark > 0.5f ? 0.045f : 0.095f) * bell;
+                    } else {
+                        const float ndotl = std::max(0.0f, nN * lightDir.x + nZ * lightDir.y);
+                        const float ndoth = std::max(0.0f, nN * halfVec.x + nZ * halfVec.y);
+                        const float specTight = std::pow(ndoth, 18.0f);
+                        const float specBroad = std::pow(ndoth, 5.5f) * 0.42f;
+                        const float fresnel = std::pow(1.0f - nZ, 2.5f) * smoothstepf(0.0f, 0.28f, nZ);
 
-                    const float flatFade = (d >= 0.0f) ? valleyDecay : 1.0f;
-                    const float lipDark = (1.0f - smoothstepf(0.0f, 0.34f, nZ)) * (isDark > 0.5f ? 0.34f : 0.22f);
-                    const float diffDark = (1.0f - ndotl) * (isDark > 0.5f ? 0.26f : 0.14f) * flatFade;
-                    const float valleyAO = valleyDecay * (isDark > 0.5f ? 0.20f : 0.12f);
+                        const float lipDark = (1.0f - smoothstepf(0.0f, 0.34f, nZ)) * (isDark > 0.5f ? 0.36f : 0.23f);
+                        const float diffDark = (1.0f - ndotl) * (isDark > 0.5f ? 0.25f : 0.13f);
+                        const float valleyAO = valleyDecay * (isDark > 0.5f ? 0.21f : 0.13f);
+                        shadeAmt = clampf((lipDark + diffDark + valleyAO) * bell, 0.0f, 0.54f);
+                        hiAmt = ((specTight + specBroad) * (isDark > 0.5f ? 0.14f : 0.34f)
+                               + fresnel * (isDark > 0.5f ? 0.08f : 0.17f)) * bell;
+                        sssAmt = std::pow(nZ, 1.35f) * smoothstepf(0.05f, 0.55f, bell) * (isDark > 0.5f ? 0.055f : 0.115f);
+                    }
 
-                    const float shadeAmt = clampf((lipDark + diffDark + valleyAO) * bell, 0.0f, 0.52f);
                     Vec3 litCol = mix3(paperCol, shCol, shadeAmt);
+                    litCol = mix3(litCol, sssTint, clampf(sssAmt, 0.0f, 0.16f));
+                    litCol = mix3(litCol, hiCol, clampf(hiAmt, 0.0f, 0.44f));
 
-                    const float hiAmt = (spec * (isDark > 0.5f ? 0.12f : 0.30f) * flatFade
-                                       + fresnel * (isDark > 0.5f ? 0.06f : 0.13f)) * bell;
-                    litCol = mix3(litCol, hiCol, clampf(hiAmt, 0.0f, 0.38f));
-
-                    const float rimDamp = 1.0f / (1.0f + localBlurPx * 0.12f);
-                    const float rimCatch = smoothstepf(1.3f + edgeBlur * 0.25f, 0.0f, std::fabs(sdB))
-                                         * (isDark > 0.5f ? 0.12f : 0.26f) * bell * rimDamp;
+                    const float rimDamp = 1.0f / (1.0f + localBlurPx * 0.09f);
+                    const float rimCatch = smoothstepf(1.55f + edgeBlur * 0.25f, 0.0f, std::fabs(sdB))
+                                         * (isDark > 0.5f ? 0.16f : 0.32f) * bell * rimDamp;
                     litCol = mix3(litCol, hiCol, rimCatch);
 
                     outCol = overPremulSw({litCol.r * covB, litCol.g * covB, litCol.b * covB, covB}, outCol);

@@ -30,6 +30,7 @@ public:
     CurlUniforms uniforms;
     QSGTexture *frontTexture = nullptr;
     QSGTexture *backTexture = nullptr;
+    QSGTexture *preUploadTexture = nullptr; // Optional next-frame texture committed on idle frames
 };
 
 // Pixel-exact software evaluator matching the GPU fragment shader 1-for-1,
