@@ -116,10 +116,122 @@ int resolveShortcutKey(const QKeyEvent *ke) {
     return key;
 }
 
+bool isShiftedPunctuationKey(int key) {
+    return key == Qt::Key_Question || key == Qt::Key_Colon
+        || key == Qt::Key_BraceLeft || key == Qt::Key_BraceRight
+        || key == Qt::Key_Plus || key == Qt::Key_Exclam
+        || key == Qt::Key_At || key == Qt::Key_NumberSign;
+}
+
+QString keyToken(int key) {
+    if (key >= Qt::Key_A && key <= Qt::Key_Z)
+        return QString(QChar('A' + (key - Qt::Key_A)));
+    if (key >= Qt::Key_0 && key <= Qt::Key_9)
+        return QString::number(key - Qt::Key_0);
+    if (key >= Qt::Key_F1 && key <= Qt::Key_F12)
+        return QStringLiteral("F%1").arg(key - Qt::Key_F1 + 1);
+    switch (key) {
+    case Qt::Key_Space:        return QStringLiteral("Space");
+    case Qt::Key_Return:
+    case Qt::Key_Enter:        return QStringLiteral("Enter");
+    case Qt::Key_Tab:          return QStringLiteral("Tab");
+    case Qt::Key_Comma:        return QStringLiteral(",");
+    case Qt::Key_Period:       return QStringLiteral(".");
+    case Qt::Key_Slash:        return QStringLiteral("/");
+    case Qt::Key_Question:     return QStringLiteral("?");
+    case Qt::Key_Semicolon:    return QStringLiteral(";");
+    case Qt::Key_Colon:        return QStringLiteral(":");
+    case Qt::Key_BracketLeft:  return QStringLiteral("[");
+    case Qt::Key_BracketRight: return QStringLiteral("]");
+    case Qt::Key_BraceLeft:    return QStringLiteral("{");
+    case Qt::Key_BraceRight:   return QStringLiteral("}");
+    case Qt::Key_Minus:        return QStringLiteral("-");
+    case Qt::Key_Equal:        return QStringLiteral("=");
+    case Qt::Key_Plus:         return QStringLiteral("+");
+    case Qt::Key_Backslash:    return QStringLiteral("\\");
+    case Qt::Key_QuoteLeft:    return QStringLiteral("`");
+    case Qt::Key_Left:         return QStringLiteral("←");
+    case Qt::Key_Right:        return QStringLiteral("→");
+    case Qt::Key_Up:           return QStringLiteral("↑");
+    case Qt::Key_Down:         return QStringLiteral("↓");
+    default:                   return {};
+    }
+}
+
+int parseKeyToken(const QString &tok) {
+    if (tok.size() == 1) {
+        const QChar c = tok.at(0).toUpper();
+        if (c >= QLatin1Char('A') && c <= QLatin1Char('Z'))
+            return Qt::Key_A + (c.unicode() - 'A');
+        if (c >= QLatin1Char('0') && c <= QLatin1Char('9'))
+            return Qt::Key_0 + (c.unicode() - '0');
+        switch (tok.at(0).unicode()) {
+        case ',': return Qt::Key_Comma;
+        case '.': return Qt::Key_Period;
+        case '/': return Qt::Key_Slash;
+        case '?': return Qt::Key_Question;
+        case ';': return Qt::Key_Semicolon;
+        case ':': return Qt::Key_Colon;
+        case '[': return Qt::Key_BracketLeft;
+        case ']': return Qt::Key_BracketRight;
+        case '{': return Qt::Key_BraceLeft;
+        case '}': return Qt::Key_BraceRight;
+        case '-': return Qt::Key_Minus;
+        case '=': return Qt::Key_Equal;
+        case '+': return Qt::Key_Plus;
+        case '\\': return Qt::Key_Backslash;
+        case '`': return Qt::Key_QuoteLeft;
+        default: break;
+        }
+    }
+    const QString up = tok.toUpper();
+    if (up.startsWith(QLatin1Char('F')) && up.size() <= 3) {
+        bool ok = false;
+        const int n = up.mid(1).toInt(&ok);
+        if (ok && n >= 1 && n <= 12)
+            return Qt::Key_F1 + (n - 1);
+    }
+    if (up == QLatin1String("SPACE")) return Qt::Key_Space;
+    if (up == QLatin1String("ENTER") || up == QLatin1String("RETURN")) return Qt::Key_Return;
+    if (up == QLatin1String("TAB")) return Qt::Key_Tab;
+    return 0;
+}
+
 } // namespace
 
 KeyRouter::KeyRouter(QObject *parent)
-    : QObject(parent) {}
+    : QObject(parent) {
+    initDefaultBindings();
+}
+
+void KeyRouter::initDefaultBindings() {
+    m_actions = {
+        // Study & Audio
+        { "openTafsir",          tr("Open Tafsir for focused verse"),       tr("STUDY & AUDIO"), Qt::Key_E,        Qt::NoModifier,    Qt::Key_E,        Qt::NoModifier },
+        { "toggleAudio",         tr("Play or pause Al-Minshawi"),           tr("STUDY & AUDIO"), Qt::Key_P,        Qt::NoModifier,    Qt::Key_P,        Qt::NoModifier },
+        { "stopAudio",           tr("Stop audio recitation"),               tr("STUDY & AUDIO"), Qt::Key_P,        Qt::ShiftModifier, Qt::Key_P,        Qt::ShiftModifier },
+        { "cycleAudioMode",      tr("Cycle recitation mode"),               tr("STUDY & AUDIO"), Qt::Key_A,        Qt::NoModifier,    Qt::Key_A,        Qt::NoModifier },
+        { "toggleBookmark",      tr("Bookmark verse or page"),              tr("STUDY & AUDIO"), Qt::Key_M,        Qt::NoModifier,    Qt::Key_M,        Qt::NoModifier },
+        { "copyVerse",           tr("Copy focused verse or page"),          tr("STUDY & AUDIO"), Qt::Key_Y,        Qt::NoModifier,    Qt::Key_Y,        Qt::NoModifier },
+
+        // Navigation
+        { "openSearch",          tr("Open omni-search"),                    tr("NAVIGATION"),    Qt::Key_Slash,    Qt::NoModifier,    Qt::Key_Slash,    Qt::NoModifier },
+        { "openSurahs",          tr("Open Surah index"),                    tr("NAVIGATION"),    Qt::Key_S,        Qt::NoModifier,    Qt::Key_S,        Qt::NoModifier },
+        { "openBookmarks",       tr("Open Bookmarks"),                      tr("NAVIGATION"),    Qt::Key_B,        Qt::NoModifier,    Qt::Key_B,        Qt::NoModifier },
+
+        // Appearance & Tools
+        { "cycleTheme",          tr("Cycle theme (Paper / Night / Sepia)"), tr("VIEW & TOOLS"),  Qt::Key_T,        Qt::NoModifier,    Qt::Key_T,        Qt::NoModifier },
+        { "toggleTajweed",       tr("Toggle Tajweed colors"),               tr("VIEW & TOOLS"),  Qt::Key_C,        Qt::NoModifier,    Qt::Key_C,        Qt::NoModifier },
+        { "toggleTajweedLegend", tr("Toggle printed Tajweed legend"),       tr("VIEW & TOOLS"),  Qt::Key_R,        Qt::NoModifier,    Qt::Key_R,        Qt::NoModifier },
+        { "toggleViewMode",      tr("Toggle two-page / single page"),       tr("VIEW & TOOLS"),  Qt::Key_V,        Qt::NoModifier,    Qt::Key_V,        Qt::NoModifier },
+        { "toggleQuickHud",      tr("Toggle quick action bar"),             tr("VIEW & TOOLS"),  Qt::Key_Period,   Qt::ControlModifier, Qt::Key_Period, Qt::ControlModifier },
+        { "openSettings",        tr("Open settings"),                       tr("VIEW & TOOLS"),  Qt::Key_Comma,    Qt::NoModifier,    Qt::Key_Comma,    Qt::NoModifier },
+        { "toggleStatus",        tr("Show reading status"),                 tr("VIEW & TOOLS"),  Qt::Key_I,        Qt::NoModifier,    Qt::Key_I,        Qt::NoModifier },
+        { "toggleFullscreen",    tr("Toggle fullscreen"),                   tr("VIEW & TOOLS"),  Qt::Key_F,        Qt::NoModifier,    Qt::Key_F,        Qt::NoModifier },
+        { "togglePerfHud",       tr("Toggle performance HUD"),              tr("VIEW & TOOLS"),  Qt::Key_F3,       Qt::NoModifier,    Qt::Key_F3,       Qt::NoModifier },
+        { "openHelp",            tr("Show keyboard shortcuts"),             tr("VIEW & TOOLS"),  Qt::Key_Question, Qt::NoModifier,    Qt::Key_Question, Qt::NoModifier },
+    };
+}
 
 void KeyRouter::attachWindow(QQuickWindow *window) {
     if (window)
@@ -131,7 +243,281 @@ void KeyRouter::setActiveModal(const QString &modal) {
     if (m_activeModal == norm)
         return;
     m_activeModal = norm;
+    if (m_activeModal != QLatin1String("settings") && !m_capturingAction.isEmpty()) {
+        m_capturingAction.clear();
+        emit captureChanged();
+    }
     emit activeModalChanged();
+}
+
+Qt::KeyboardModifiers KeyRouter::cleanMods(int key, Qt::KeyboardModifiers mods) {
+    Qt::KeyboardModifiers out = Qt::NoModifier;
+    if (mods.testFlag(Qt::ControlModifier))
+        out |= Qt::ControlModifier;
+    if (mods.testFlag(Qt::AltModifier))
+        out |= Qt::AltModifier;
+    if (mods.testFlag(Qt::ShiftModifier) && !isShiftedPunctuationKey(key))
+        out |= Qt::ShiftModifier;
+    return out;
+}
+
+QString KeyRouter::formatBinding(int key, Qt::KeyboardModifiers mods) {
+    const QString tok = keyToken(key);
+    if (tok.isEmpty())
+        return {};
+    QStringList parts;
+    if (mods.testFlag(Qt::ControlModifier)) parts.append(QStringLiteral("Ctrl"));
+    if (mods.testFlag(Qt::AltModifier))     parts.append(QStringLiteral("Alt"));
+    if (mods.testFlag(Qt::ShiftModifier))   parts.append(QStringLiteral("Shift"));
+    parts.append(tok);
+    return parts.join(QLatin1Char('+'));
+}
+
+QStringList KeyRouter::bindingToKeycaps(int key, Qt::KeyboardModifiers mods) {
+    const QString tok = keyToken(key);
+    if (tok.isEmpty())
+        return {};
+    QStringList out;
+    if (mods.testFlag(Qt::ControlModifier)) out.append(QStringLiteral("Ctrl"));
+    if (mods.testFlag(Qt::AltModifier))     out.append(QStringLiteral("Alt"));
+    if (mods.testFlag(Qt::ShiftModifier))   out.append(QStringLiteral("⇧"));
+    out.append(tok);
+    return out;
+}
+
+bool KeyRouter::parseBinding(const QString &str, int &outKey, Qt::KeyboardModifiers &outMods) {
+    const QString s = str.trimmed();
+    if (s.isEmpty())
+        return false;
+    Qt::KeyboardModifiers mods = Qt::NoModifier;
+    // Handle literal "+" key cleanly as well as "Ctrl+." / "Shift+P".
+    QStringList parts;
+    if (s == QLatin1String("+")) {
+        parts = { QStringLiteral("+") };
+    } else if (s.endsWith(QLatin1String("++"))) {
+        parts = s.left(s.size() - 2).split(QLatin1Char('+'), Qt::SkipEmptyParts);
+        parts.append(QStringLiteral("+"));
+    } else {
+        parts = s.split(QLatin1Char('+'), Qt::SkipEmptyParts);
+    }
+    if (parts.isEmpty())
+        return false;
+    const int k = parseKeyToken(parts.last());
+    if (k == 0)
+        return false;
+    for (int i = 0; i + 1 < parts.size(); ++i) {
+        const QString m = parts[i].toLower();
+        if (m == QLatin1String("ctrl") || m == QLatin1String("control"))
+            mods |= Qt::ControlModifier;
+        else if (m == QLatin1String("alt"))
+            mods |= Qt::AltModifier;
+        else if (m == QLatin1String("shift"))
+            mods |= Qt::ShiftModifier;
+    }
+    outKey = k;
+    outMods = cleanMods(k, mods);
+    return true;
+}
+
+void KeyRouter::loadCustomBindings(const QVariantMap &bindings) {
+    bool changed = false;
+    for (ActionBinding &a : m_actions) {
+        a.key = a.defaultKey;
+        a.mods = a.defaultMods;
+        if (bindings.contains(a.id)) {
+            int k = 0;
+            Qt::KeyboardModifiers m = Qt::NoModifier;
+            if (parseBinding(bindings.value(a.id).toString(), k, m)) {
+                a.key = k;
+                a.mods = m;
+                changed = true;
+            }
+        }
+    }
+    if (changed)
+        emit shortcutsChanged();
+}
+
+QVariantMap KeyRouter::customBindingsMap() const {
+    QVariantMap map;
+    for (const ActionBinding &a : m_actions) {
+        if (a.key != a.defaultKey || a.mods != a.defaultMods)
+            map.insert(a.id, formatBinding(a.key, a.mods));
+    }
+    return map;
+}
+
+bool KeyRouter::hasCustomShortcuts() const {
+    for (const ActionBinding &a : m_actions) {
+        if (a.key != a.defaultKey || a.mods != a.defaultMods)
+            return true;
+    }
+    return false;
+}
+
+QVariantList KeyRouter::shortcutEntries() const {
+    QVariantList list;
+    list.reserve(m_actions.size());
+    for (const ActionBinding &a : m_actions) {
+        QVariantMap m;
+        m.insert("id", a.id);
+        m.insert("label", a.label);
+        m.insert("group", a.group);
+        m.insert("keys", bindingToKeycaps(a.key, a.mods));
+        m.insert("defaultKeys", bindingToKeycaps(a.defaultKey, a.defaultMods));
+        m.insert("isCustom", a.key != a.defaultKey || a.mods != a.defaultMods);
+        list.append(m);
+    }
+    return list;
+}
+
+QStringList KeyRouter::keysFor(const QString &actionId) const {
+    for (const ActionBinding &a : m_actions) {
+        if (a.id == actionId)
+            return bindingToKeycaps(a.key, a.mods);
+    }
+    return {};
+}
+
+void KeyRouter::startCapture(const QString &actionId) {
+    if (m_capturingAction == actionId)
+        return;
+    m_capturingAction = actionId;
+    emit captureChanged();
+}
+
+void KeyRouter::cancelCapture() {
+    if (m_capturingAction.isEmpty())
+        return;
+    m_capturingAction.clear();
+    emit captureChanged();
+}
+
+bool KeyRouter::assignShortcut(const QString &actionId, const QString &binding) {
+    int k = 0;
+    Qt::KeyboardModifiers m = Qt::NoModifier;
+    if (!parseBinding(binding, k, m))
+        return false;
+
+    int targetIdx = -1;
+    for (int i = 0; i < m_actions.size(); ++i) {
+        if (m_actions[i].id == actionId) {
+            targetIdx = i;
+            break;
+        }
+    }
+    if (targetIdx < 0)
+        return false;
+
+    const int oldKey = m_actions[targetIdx].key;
+    const Qt::KeyboardModifiers oldMods = m_actions[targetIdx].mods;
+
+    // Resolve any collision cleanly by swapping with the previous holder!
+    for (int i = 0; i < m_actions.size(); ++i) {
+        if (i != targetIdx && m_actions[i].key == k && m_actions[i].mods == m) {
+            m_actions[i].key = oldKey;
+            m_actions[i].mods = oldMods;
+        }
+    }
+
+    m_actions[targetIdx].key = k;
+    m_actions[targetIdx].mods = m;
+    emit shortcutsChanged();
+    return true;
+}
+
+void KeyRouter::resetShortcut(const QString &actionId) {
+    for (ActionBinding &a : m_actions) {
+        if (a.id == actionId) {
+            if (a.key != a.defaultKey || a.mods != a.defaultMods) {
+                a.key = a.defaultKey;
+                a.mods = a.defaultMods;
+                emit shortcutsChanged();
+            }
+            return;
+        }
+    }
+}
+
+void KeyRouter::resetAllShortcuts() {
+    bool changed = false;
+    for (ActionBinding &a : m_actions) {
+        if (a.key != a.defaultKey || a.mods != a.defaultMods) {
+            a.key = a.defaultKey;
+            a.mods = a.defaultMods;
+            changed = true;
+        }
+    }
+    cancelCapture();
+    if (changed)
+        emit shortcutsChanged();
+}
+
+bool KeyRouter::triggerAction(const QString &id) {
+    if (id == QLatin1String("openTafsir"))          { emit openTafsir(); return true; }
+    if (id == QLatin1String("toggleAudio"))         { emit toggleAudioPlay(); return true; }
+    if (id == QLatin1String("stopAudio"))           { emit stopAudio(); return true; }
+    if (id == QLatin1String("cycleAudioMode"))      { emit cycleAudioMode(); return true; }
+    if (id == QLatin1String("toggleBookmark"))      { emit toggleBookmark(); return true; }
+    if (id == QLatin1String("copyVerse"))           { emit copyRequested(); return true; }
+    if (id == QLatin1String("openSearch"))          { emit openSearch(QString()); return true; }
+    if (id == QLatin1String("openSurahs"))          { emit openSurahs(); return true; }
+    if (id == QLatin1String("openBookmarks"))       { emit openBookmarks(); return true; }
+    if (id == QLatin1String("cycleTheme"))          { emit cyclePaperMode(); return true; }
+    if (id == QLatin1String("toggleTajweed"))       { emit toggleTajweed(); return true; }
+    if (id == QLatin1String("toggleTajweedLegend")) { emit openTajweedLegend(); return true; }
+    if (id == QLatin1String("toggleViewMode"))      { emit toggleViewMode(); return true; }
+    if (id == QLatin1String("toggleQuickHud"))      { emit toggleQuickHud(); return true; }
+    if (id == QLatin1String("openSettings"))        { emit openSettings(); return true; }
+    if (id == QLatin1String("toggleStatus"))        { emit toggleStatus(); return true; }
+    if (id == QLatin1String("toggleFullscreen"))    { emit toggleFullscreen(); return true; }
+    if (id == QLatin1String("togglePerfHud"))       { emit togglePerfHud(); return true; }
+    if (id == QLatin1String("openHelp"))            { emit openHelp(); return true; }
+    return false;
+}
+
+bool KeyRouter::matchCustomAction(int key, Qt::KeyboardModifiers mods) {
+    const Qt::KeyboardModifiers cm = cleanMods(key, mods);
+    for (const ActionBinding &a : m_actions) {
+        if (a.key == key && a.mods == cm)
+            return triggerAction(a.id);
+    }
+    return false;
+}
+
+bool KeyRouter::handleCaptureKey(int key, Qt::KeyboardModifiers mods) {
+    // Ignore bare modifier presses until the user hits the main key.
+    if (key == Qt::Key_Control || key == Qt::Key_Shift || key == Qt::Key_Alt
+        || key == Qt::Key_Meta || key == Qt::Key_AltGr) {
+        return true;
+    }
+    if (key == Qt::Key_Escape) {
+        cancelCapture();
+        return true;
+    }
+    if (key == Qt::Key_Backspace || key == Qt::Key_Delete) {
+        const QString id = m_capturingAction;
+        cancelCapture();
+        resetShortcut(id);
+        return true;
+    }
+    const Qt::KeyboardModifiers cm = cleanMods(key, mods);
+    const QString formatted = formatBinding(key, cm);
+    if (formatted.isEmpty())
+        return true;
+
+    const QString id = m_capturingAction;
+    QString label;
+    for (const ActionBinding &a : m_actions) {
+        if (a.id == id) {
+            label = a.label;
+            break;
+        }
+    }
+    assignShortcut(id, formatted);
+    cancelCapture();
+    emit shortcutCaptured(id, label, formatted);
+    return true;
 }
 
 bool KeyRouter::eventFilter(QObject *watched, QEvent *event) {
@@ -145,6 +531,10 @@ bool KeyRouter::eventFilter(QObject *watched, QEvent *event) {
     const Qt::KeyboardModifiers mods = ke->modifiers();
     const QString text = ke->text();
 
+    // Live shortcut capture inside Settings takes top priority!
+    if (!m_capturingAction.isEmpty())
+        return handleCaptureKey(shortcutKey, mods);
+
     // Global function keys work in every mode.
     if (rawKey == Qt::Key_F11) {
         emit toggleFullscreen();
@@ -156,8 +546,6 @@ bool KeyRouter::eventFilter(QObject *watched, QEvent *event) {
     }
 
     if (m_activeModal != QLatin1String("none")) {
-        // In text-input modals, only use layout-independent keys for Ctrl-modified shortcuts;
-        // let unmodified Arabic/Unicode typing go straight to the filter TextInput!
         const bool hasInput = (m_activeModal == QLatin1String("search")
                                || m_activeModal == QLatin1String("surahs"));
         const int modalKey = (hasInput && !mods.testFlag(Qt::ControlModifier)) ? rawKey : shortcutKey;
@@ -183,7 +571,7 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
             emit modalClose();
             return true;
         }
-        return true; // swallow stray keys while help sheet is open
+        return true;
     }
 
     if (m_activeModal == QLatin1String("settings")) {
@@ -191,7 +579,7 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
             emit modalClose();
             return true;
         }
-        return true; // swallow stray reading keys while settings page is open
+        return true;
     }
 
     if (m_activeModal == QLatin1String("tafsir")) {
@@ -200,7 +588,6 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
             emit modalClose();
             return true;
         }
-        // Smooth scrolling inside Tafsir text (J/K, arrows, Space/PgDn/PgUp, Ctrl+D/U).
         if (!ctrl && !alt && (key == Qt::Key_J || key == Qt::Key_Down)) {
             emit tafsirScroll(1);
             return true;
@@ -217,7 +604,6 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
             emit tafsirScroll(-8);
             return true;
         }
-        // Step between Ayahs live while keeping Tafsir open!
         if (!ctrl && !alt && (key == Qt::Key_Right || key == Qt::Key_BracketRight || text == QLatin1String("]"))) {
             emit tafsirNextAyah();
             return true;
@@ -226,7 +612,6 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
             emit tafsirPrevAyah();
             return true;
         }
-        // Switch between Tafasir via Tab / Shift+Tab or 1..9!
         if (key == Qt::Key_Tab) {
             emit tafsirSwitchEdition(shift ? -1 : 1);
             return true;
@@ -243,7 +628,6 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
             emit tafsirSelectEdition(9);
             return true;
         }
-        // Listen to Al-Minshawi right from inside Tafsir!
         if (!ctrl && !alt && key == Qt::Key_P) {
             if (shift)
                 emit stopAudio();
@@ -255,7 +639,6 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
             emit cycleAudioMode();
             return true;
         }
-        // Adjust Tafsir font size, bookmark, copy.
         if (key == Qt::Key_Plus || key == Qt::Key_Equal || text == QLatin1String("+")) {
             emit tafsirZoom(1);
             return true;
@@ -272,10 +655,9 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
             emit tafsirCopy();
             return true;
         }
-        return true; // swallow stray keys while reading Tafsir
+        return true;
     }
 
-    // Unified list navigation across Search, Surahs, and Bookmarks regardless of inner focus.
     if (key == Qt::Key_Down || (ctrl && key == Qt::Key_N) || (ctrl && key == Qt::Key_J)) {
         emit modalMove(1);
         return true;
@@ -317,8 +699,6 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
         return true;
     }
 
-    // Search & Surahs: allow switching modal cleanly with Ctrl+K/Ctrl+P, and route all text
-    // editing keys straight to the filter TextInput (auto-restoring focus if user clicked list).
     if (hasInput) {
         if (ctrl && (key == Qt::Key_K || key == Qt::Key_P)) {
             if (m_activeModal != QLatin1String("search"))
@@ -327,8 +707,6 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
                 emit modalEnsureInputFocus();
             return true;
         }
-        // Let TextInput handle printable characters, Backspace, Delete, Left/Right, Home/End,
-        // Ctrl+A/C/V/X/Z, and IME composition. Ensure it has active focus first!
         if (!text.isEmpty() || key == Qt::Key_Backspace || key == Qt::Key_Delete)
             emit modalEnsureInputFocus();
         return false;
@@ -343,16 +721,20 @@ bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QStr
     const bool alt = mods.testFlag(Qt::AltModifier);
     const bool meta = mods.testFlag(Qt::MetaModifier);
 
-    if (alt || meta)
+    if (meta)
         return false;
 
+    // 1. Check all user-customizable action bindings first (supports Ctrl/Alt/Shift combinations!).
+    if (matchCustomAction(key, mods))
+        return true;
+
+    if (alt)
+        return false;
+
+    // 2. Built-in secondary Ctrl shortcuts (always available unless overridden above).
     if (ctrl) {
         if (key == Qt::Key_K || key == Qt::Key_P) {
             emit openSearch(QString());
-            return true;
-        }
-        if (key == Qt::Key_Period) {
-            emit toggleQuickHud();
             return true;
         }
         if (key == Qt::Key_Comma) {
@@ -375,12 +757,10 @@ bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QStr
         return true;
     }
 
-    // Page turning
+    // Core reading navigation
     if (key == Qt::Key_Space) {
-        if (shift)
-            emit previousTurn();
-        else
-            emit nextTurn();
+        if (shift) emit previousTurn();
+        else emit nextTurn();
         return true;
     }
     if (key == Qt::Key_Right || key == Qt::Key_PageDown || (!shift && key == Qt::Key_L)) {
@@ -401,22 +781,10 @@ bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QStr
     }
 
     // Surah & Juz navigation
-    if (key == Qt::Key_BracketRight || text == QLatin1String("]")) {
-        emit nextSurah();
-        return true;
-    }
-    if (key == Qt::Key_BracketLeft || text == QLatin1String("[")) {
-        emit previousSurah();
-        return true;
-    }
-    if (key == Qt::Key_BraceRight || text == QLatin1String("}")) {
-        emit nextJuz();
-        return true;
-    }
-    if (key == Qt::Key_BraceLeft || text == QLatin1String("{")) {
-        emit previousJuz();
-        return true;
-    }
+    if (key == Qt::Key_BracketRight || text == QLatin1String("]")) { emit nextSurah(); return true; }
+    if (key == Qt::Key_BracketLeft  || text == QLatin1String("[")) { emit previousSurah(); return true; }
+    if (key == Qt::Key_BraceRight   || text == QLatin1String("}")) { emit nextJuz(); return true; }
+    if (key == Qt::Key_BraceLeft    || text == QLatin1String("{")) { emit previousJuz(); return true; }
 
     // Numeric page jump prefix (0-9) and g/G
     if (!shift && key >= Qt::Key_0 && key <= Qt::Key_9) {
@@ -428,20 +796,9 @@ bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QStr
         return true;
     }
 
-    // Verse selection, Tafsir, Audio recitation, bookmark, copy
-    if (key == Qt::Key_Return || key == Qt::Key_Enter || (!shift && key == Qt::Key_E)) {
+    // Verse focus & universal Enter -> Tafsir alias
+    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
         emit openTafsir();
-        return true;
-    }
-    if (key == Qt::Key_P) {
-        if (shift)
-            emit stopAudio();
-        else
-            emit toggleAudioPlay();
-        return true;
-    }
-    if (!shift && key == Qt::Key_A) {
-        emit cycleAudioMode();
         return true;
     }
     if (key == Qt::Key_Down || (!shift && key == Qt::Key_J)) {
@@ -452,58 +809,18 @@ bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QStr
         emit selectPreviousVerse();
         return true;
     }
-    if (!shift && key == Qt::Key_M) {
-        emit toggleBookmark();
-        return true;
-    }
-    if (!shift && key == Qt::Key_Y) {
-        emit copyRequested();
-        return true;
-    }
-    if ((!shift && key == Qt::Key_C) || (shift && key == Qt::Key_T)) {
-        emit toggleTajweed();
-        return true;
-    }
-    if ((!shift && key == Qt::Key_R) || (shift && key == Qt::Key_C)) {
-        emit openTajweedLegend();
-        return true;
-    }
 
-    // Overlays & view toggles
-    if (key == Qt::Key_Slash || key == Qt::Key_Colon || text == QLatin1String("/") || text == QLatin1String(":")) {
+    // Secondary aliases (colon for search, Shift+T / Shift+C for Tajweed, Q for quit)
+    if (key == Qt::Key_Colon || text == QLatin1String(":")) {
         emit openSearch(QString());
         return true;
     }
-    if (!shift && key == Qt::Key_S) {
-        emit openSurahs();
+    if (shift && key == Qt::Key_T) {
+        emit toggleTajweed();
         return true;
     }
-    if (!shift && key == Qt::Key_B) {
-        emit openBookmarks();
-        return true;
-    }
-    if (key == Qt::Key_Question || text == QLatin1String("?")) {
-        emit openHelp();
-        return true;
-    }
-    if (!shift && key == Qt::Key_Comma) {
-        emit openSettings();
-        return true;
-    }
-    if (!shift && key == Qt::Key_T) {
-        emit cyclePaperMode();
-        return true;
-    }
-    if (!shift && key == Qt::Key_V) {
-        emit toggleViewMode();
-        return true;
-    }
-    if (!shift && key == Qt::Key_I) {
-        emit toggleStatus();
-        return true;
-    }
-    if (!shift && key == Qt::Key_F) {
-        emit toggleFullscreen();
+    if (shift && key == Qt::Key_C) {
+        emit openTajweedLegend();
         return true;
     }
     if (!shift && key == Qt::Key_Q) {

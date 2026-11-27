@@ -3,6 +3,7 @@
         <file>Main.qml</file>
         <file>MadinaText.qml</file>
         <file>Kbd.qml</file>
+        <file>UiIcon.qml</file>
         <file>CommandPalette.qml</file>
         <file>SurahDrawer.qml</file>
         <file>BookmarksSheet.qml</file>

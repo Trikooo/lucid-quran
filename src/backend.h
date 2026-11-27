@@ -65,8 +65,10 @@ public:
     QString savedTafsirSlug() const { return m_savedTafsirSlug; }
     int savedTafsirFontSize() const { return m_savedTafsirFontSize; }
     int savedAudioMode() const { return m_savedAudioMode; }
+    QVariantMap savedShortcuts() const { return m_savedShortcuts; }
     void saveTafsirPrefs(const QString &slug, int fontSize);
     void saveAudioMode(int mode);
+    void saveShortcuts(const QVariantMap &shortcuts);
 
     QString selectedKey() const { return m_selectedKey; }
     QVariantMap selectedVerse() const;
@@ -214,5 +216,6 @@ private:
     QString m_savedTafsirSlug = QStringLiteral("ar-tafsir-muyassar");
     int m_savedTafsirFontSize = 18;
     int m_savedAudioMode = 0;
+    QVariantMap m_savedShortcuts;
     QTimer m_saveTimer;
 };

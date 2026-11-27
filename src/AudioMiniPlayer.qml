@@ -1,11 +1,12 @@
 import QtQuick
 
 // Minimalist floating recitation dock for Sheikh Al-Minshawi (Murattal, Hafs 'an 'Asim).
-// Appears ONLY when audio is active; automatically shifts to the opposite side when Tafsir
-// is open on wide screens and stacks cleanly above QuickHud — zero overlaps ever!
+// Uses crisp vector UiIcon symbols and a properly inset rounded progress bar that never
+// overflows the card's rounded corners.
 Item {
     id: root
     visible: opacity > 0
+    enabled: shown
     opacity: shown ? 1 : 0
     z: 94
 
@@ -19,7 +20,7 @@ Item {
 
     signal jumpToActiveAyah()
 
-    readonly property int barWidth: Math.min(availableZoneWidth - 24, Math.max(340, row.implicitWidth + 22))
+    readonly property int barWidth: Math.min(availableZoneWidth - 24, Math.max(360, row.implicitWidth + 24))
     readonly property int availableZoneWidth: tafsirOpen && tafsirWideSpread
                                               ? Math.round(width * 0.5)
                                               : (tafsirOpen && tafsirSingleSplit
@@ -37,14 +38,13 @@ Item {
         id: dock
         x: Math.max(12, Math.min(parent.width - width - 12, root.zoneCenterX - width * 0.5))
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: root.quickHudVisible ? 58 : 10
+        anchors.bottomMargin: root.quickHudVisible ? 60 : 12
         width: root.barWidth
-        height: 40
-        radius: Math.max(8, Math.min(12, theme.panelRadius))
+        height: 46
+        radius: Math.max(10, Math.min(12, theme.panelRadius))
         color: theme.surface
         border.color: theme.surfaceBorder
         border.width: 1
-        clip: true
 
         Behavior on x { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
@@ -57,30 +57,38 @@ Item {
 
         Row {
             id: row
-            anchors.centerIn: parent
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -2
             spacing: 6
 
             // Previous Ayah
             Rectangle {
-                width: 26; height: 26; radius: 6
+                width: 28; height: 28; radius: 7
                 anchors.verticalCenter: parent.verticalCenter
                 color: prevH.hovered ? theme.surfaceRaised : "transparent"
+                border.color: prevH.hovered ? theme.surfaceBorder : "transparent"
+                border.width: 1
                 HoverHandler { id: prevH }
-                Text { anchors.centerIn: parent; text: "‹"; color: theme.uiText; font.pixelSize: 16 }
+                UiIcon {
+                    anchors.centerIn: parent
+                    name: "chevron-left"
+                    size: 13
+                    color: theme.uiText
+                }
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: audio.playPreviousAyah() }
             }
 
-            // Play / Pause / Loading button
+            // Primary Play / Pause / Loading circular button
             Rectangle {
-                width: 28; height: 28; radius: 14
+                width: 30; height: 30; radius: 15
                 anchors.verticalCenter: parent.verticalCenter
                 color: theme.accent
-                Text {
+                UiIcon {
                     anchors.centerIn: parent
-                    text: audio.loading ? "…" : (audio.playing ? "❚❚" : "▸")
+                    name: audio.loading ? "loading" : (audio.playing ? "pause" : "play")
+                    size: audio.loading ? 15 : 14
                     color: theme.accentForeground
-                    font.pixelSize: audio.loading ? 13 : (audio.playing ? 9 : 14)
-                    font.bold: true
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -91,21 +99,28 @@ Item {
 
             // Next Ayah
             Rectangle {
-                width: 26; height: 26; radius: 6
+                width: 28; height: 28; radius: 7
                 anchors.verticalCenter: parent.verticalCenter
                 color: nextH.hovered ? theme.surfaceRaised : "transparent"
+                border.color: nextH.hovered ? theme.surfaceBorder : "transparent"
+                border.width: 1
                 HoverHandler { id: nextH }
-                Text { anchors.centerIn: parent; text: "›"; color: theme.uiText; font.pixelSize: 16 }
+                UiIcon {
+                    anchors.centerIn: parent
+                    name: "chevron-right"
+                    size: 13
+                    color: theme.uiText
+                }
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: audio.playNextAyah() }
             }
 
-            Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: theme.surfaceBorder }
+            Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: theme.surfaceBorder; opacity: 0.85 }
 
-            // Active Ayah + Reciter readout (clickable to snap back to reciting Ayah if user flipped away)
+            // Active Ayah + Reciter readout (clickable to jump back if user flipped away)
             Rectangle {
                 width: infoRow.implicitWidth + 12
-                height: 26
-                radius: 6
+                height: 28
+                radius: 7
                 anchors.verticalCenter: parent.verticalCenter
                 color: infoH.hovered ? theme.surfaceRaised : "transparent"
                 HoverHandler { id: infoH }
@@ -133,7 +148,7 @@ Item {
                         font.pixelSize: 11
                     }
 
-                    // Quiet Surah caching indicator (vanishes once surah is cached on disk!)
+                    // Quiet Surah caching counter (disappears once Surah is cached on disk!)
                     Text {
                         visible: audio.cachingSurah && audio.error === ""
                         anchors.verticalCenter: parent.verticalCenter
@@ -151,13 +166,13 @@ Item {
                 }
             }
 
-            Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: theme.surfaceBorder }
+            Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: theme.surfaceBorder; opacity: 0.85 }
 
             // Playback mode pill: Single Ayah / Continuous / Repeat
             Rectangle {
                 width: modeTxt.implicitWidth + 14
-                height: 24
-                radius: 6
+                height: 26
+                radius: 7
                 anchors.verticalCenter: parent.verticalCenter
                 color: audio.playbackMode !== 0 ? theme.surfaceRaised : (modeH.hovered ? theme.surfaceRaised : "transparent")
                 border.color: audio.playbackMode !== 0 ? theme.accent : (modeH.hovered ? theme.surfaceBorder : "transparent")
@@ -182,34 +197,58 @@ Item {
 
             // Stop & close button
             Rectangle {
-                width: 24; height: 24; radius: 6
+                width: 28; height: 28; radius: 7
                 anchors.verticalCenter: parent.verticalCenter
                 color: stopH.hovered ? theme.surfaceRaised : "transparent"
+                border.color: stopH.hovered ? theme.surfaceBorder : "transparent"
+                border.width: 1
                 HoverHandler { id: stopH }
-                Text { anchors.centerIn: parent; text: "×"; color: stopH.hovered ? theme.uiText : theme.uiMuted; font.pixelSize: 15 }
+                UiIcon {
+                    anchors.centerIn: parent
+                    name: "close"
+                    size: 12
+                    color: stopH.hovered ? theme.uiText : theme.uiMuted
+                }
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: audio.stop() }
             }
         }
 
-        // Sleek 2.5px playback progress hairline along the bottom edge (clickable to seek!)
-        Rectangle {
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        // Inset rounded progress bar that stays strictly inside the rounded card corners!
+        Item {
+            id: progressTrack
+            anchors {
+                left: parent.left
+                right: parent.right
+                bottom: parent.bottom
+                leftMargin: dock.radius
+                rightMargin: dock.radius
+                bottomMargin: 4
+            }
             height: 3
-            color: theme.surfaceBorder
-            opacity: 0.45
-        }
 
-        Rectangle {
-            anchors { left: parent.left; bottom: parent.bottom }
-            width: parent.width * audio.progress
-            height: 3
-            color: theme.accent
-            Behavior on width { NumberAnimation { duration: 120 } }
+            Rectangle {
+                anchors.fill: parent
+                radius: 1.5
+                color: theme.surfaceBorder
+                opacity: 0.55
+            }
+
+            Rectangle {
+                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                width: Math.max(0, Math.min(parent.width, parent.width * audio.progress))
+                radius: 1.5
+                color: theme.accent
+                Behavior on width { NumberAnimation { duration: 110 } }
+            }
         }
 
         MouseArea {
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-            height: 7
+            anchors {
+                left: progressTrack.left
+                right: progressTrack.right
+                bottom: parent.bottom
+            }
+            height: 10
             cursorShape: Qt.PointingHandCursor
             onClicked: (mouse) => {
                 if (width > 0)

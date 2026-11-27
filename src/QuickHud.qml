@@ -1,12 +1,12 @@
 import QtQuick
 import QtQuick.Layouts
 
-// Simple, beginner-friendly floating Quick Action HUD toggled with Ctrl+.
-// Uses clean labels and self-evident symbols only where genuinely helpful,
-// plus an explicit Hide button so users can dismiss it at any time.
+// Simple, beginner-friendly floating Quick Action HUD toggled with Ctrl+. or Right-Click.
+// Uses uniform crisp vector UiIcon symbols and matches AudioMiniPlayer styling identically.
 Item {
     id: root
     visible: opacity > 0
+    enabled: open
     opacity: open ? 1 : 0
     z: 92
 
@@ -34,25 +34,31 @@ Item {
 
     component HudDivider: Rectangle {
         width: 1
-        height: 20
+        height: 18
         anchors.verticalCenter: parent.verticalCenter
         color: theme.surfaceBorder
+        opacity: 0.85
     }
 
     component HudButton: Rectangle {
         id: btn
         property string label: ""
+        property string iconName: ""
         property string iconText: ""
+        property int iconSize: 12
         property bool active: false
         property bool subtle: false
         property color swatchColor: "transparent"
         property bool showSwatch: false
         signal clicked()
 
-        width: contentRow.implicitWidth + (label !== "" ? 18 : 14)
-        height: 30
+        readonly property color fgColor: btn.active ? theme.accentForeground
+                                       : (btn.subtle ? theme.uiMuted : theme.uiText)
+
+        width: label !== "" ? (contentRow.implicitWidth + 16) : 28
+        height: 28
         anchors.verticalCenter: parent.verticalCenter
-        radius: Math.max(5, Math.min(8, theme.panelRadius - 3))
+        radius: 7
         color: active ? theme.accent
              : (hover.hovered ? theme.surfaceRaised : "transparent")
         border.color: active ? theme.accent
@@ -77,22 +83,28 @@ Item {
                 border.width: 1
             }
 
+            UiIcon {
+                visible: btn.iconName !== ""
+                anchors.verticalCenter: parent.verticalCenter
+                name: btn.iconName
+                size: btn.iconSize
+                color: btn.fgColor
+            }
+
             Text {
                 visible: btn.iconText !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: btn.iconText
-                color: btn.active ? theme.accentForeground
-                     : (btn.subtle ? theme.uiMuted : theme.uiText)
-                font.pixelSize: 13
-                font.bold: btn.active
+                color: btn.fgColor
+                font.pixelSize: 12
+                font.bold: true
             }
 
             Text {
                 visible: btn.label !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: btn.label
-                color: btn.active ? theme.accentForeground
-                     : (btn.subtle ? theme.uiMuted : theme.uiText)
+                color: btn.fgColor
                 font.pixelSize: 12
                 font.bold: btn.active
             }
@@ -111,15 +123,14 @@ Item {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: root.open ? 10 : 4
         width: Math.min(parent.width - 28, barRow.implicitWidth + 16)
-        height: 40
-        radius: Math.max(8, Math.min(12, theme.panelRadius))
+        height: 42
+        radius: Math.max(10, Math.min(12, theme.panelRadius))
         color: theme.surface
         border.color: theme.surfaceBorder
         border.width: 1
 
         Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
-        // Swallow stray clicks on the HUD bar so clicking between buttons never turns a page.
         MouseArea {
             anchors.fill: parent
             onClicked: (mouse) => { mouse.accepted = true }
@@ -132,7 +143,8 @@ Item {
 
             // Page navigation
             HudButton {
-                iconText: "←"
+                iconName: "arrow-left"
+                iconSize: 13
                 onClicked: root.previousPageRequested()
             }
 
@@ -140,8 +152,10 @@ Item {
                 width: Math.min(110, pageLabelTxt.implicitWidth + 16)
                 height: 28
                 anchors.verticalCenter: parent.verticalCenter
-                radius: Math.max(5, Math.min(7, theme.panelRadius - 3))
+                radius: 7
                 color: pgHover.hovered ? theme.surfaceRaised : "transparent"
+                border.color: pgHover.hovered ? theme.surfaceBorder : "transparent"
+                border.width: 1
 
                 HoverHandler { id: pgHover }
 
@@ -162,7 +176,8 @@ Item {
             }
 
             HudButton {
-                iconText: "→"
+                iconName: "arrow-right"
+                iconSize: 13
                 onClicked: root.nextPageRequested()
             }
 
@@ -185,7 +200,8 @@ Item {
             }
 
             HudButton {
-                iconText: root.pageBookmarked ? "★" : "☆"
+                iconName: root.pageBookmarked ? "star-filled" : "star"
+                iconSize: 13
                 active: root.pageBookmarked
                 onClicked: root.bookmarkToggleRequested()
             }
@@ -200,7 +216,8 @@ Item {
             }
 
             HudButton {
-                iconText: root.audioPlaying ? "❚❚" : "▸"
+                iconName: root.audioPlaying ? "pause" : "play"
+                iconSize: 11
                 label: root.audioPlaying ? qsTr("Pause") : qsTr("Listen")
                 active: root.audioPlaying
                 onClicked: root.listenRequested()
@@ -239,10 +256,11 @@ Item {
 
             HudDivider {}
 
-            // Explicit Hide button requested for dismissing the HUD cleanly.
+            // Explicit Hide button
             HudButton {
+                iconName: "close"
+                iconSize: 11
                 label: qsTr("Hide")
-                iconText: "×"
                 subtle: true
                 onClicked: root.hideRequested()
             }

@@ -33,7 +33,7 @@ ApplicationWindow {
                                           || settingsModal.open
     readonly property bool overlayOpen: fullModalOpen || tafsirPanel.open
     readonly property bool audioBarShown: audio.active && !fullModalOpen
-    readonly property int bottomStackOffset: (quickHudVisible ? 50 : 0) + (audioBarShown ? 48 : 0)
+    readonly property int bottomStackOffset: (quickHudVisible ? 52 : 0) + (audioBarShown ? 56 : 0)
     readonly property bool flipping: mushafBook.flipping
     readonly property bool currentIsBookmarked: (backend.bookmarks.length >= 0) && (
         backend.selectedKey !== ""
@@ -76,12 +76,12 @@ ApplicationWindow {
         shortcutsModal.show()
     }
 
-    function openSettings() {
+    function openSettings(tabIndex) {
         closeAllOverlays()
         clearPendingMotion()
         tafsir.refreshCacheStats()
         audio.refreshCacheStats()
-        settingsModal.show()
+        settingsModal.show(tabIndex || 0)
     }
 
     function openTafsir() {
@@ -316,6 +316,14 @@ ApplicationWindow {
                 else
                     backend.selectVerse(key)
             }
+            onEmptySpaceClicked: {
+                if (backend.selectedKey !== "")
+                    backend.clearSelection()
+            }
+            onRightClicked: {
+                if (!win.fullModalOpen)
+                    win.toggleQuickHud()
+            }
         }
 
         // Native Qt 6 VSync-locked animation driver: ticks directly inside QSGThreadedRenderLoop's
@@ -476,57 +484,75 @@ ApplicationWindow {
             }
         }
 
-        // Ephemeral status / Ayah Action pill (on-demand via I, or when a verse is focused).
-        // When an Ayah is highlighted, offers quiet 1-click/keyboard hints for Tafsir, Listen & Bookmark!
-        // Strictly mutually exclusive with toast & TafsirPanel, and always stacks above QuickHud + Audio!
+        // Ayah Action Pill (shown ONLY when an Ayah is highlighted).
+        // Latches last reference so fading out on deselect NEVER morphs into the page status pill!
         Rectangle {
-            id: statusPill
+            id: ayahActionPill
+            property string latchedRef: ""
+            property bool latchedSaved: false
+            readonly property bool active: !win.overlayOpen && win.toastText === "" && backend.selectedKey !== ""
+
+            Component.onCompleted: {
+                if (backend.selectedKey !== "") {
+                    latchedRef = backend.selectedVerse.reference || backend.selectedKey
+                    latchedSaved = win.currentIsBookmarked
+                }
+            }
+
+            Connections {
+                target: backend
+                function onSelectionChanged() {
+                    if (backend.selectedKey !== "") {
+                        ayahActionPill.latchedRef = backend.selectedVerse.reference || backend.selectedKey
+                        ayahActionPill.latchedSaved = win.currentIsBookmarked
+                    }
+                }
+                function onBookmarksChanged() {
+                    if (backend.selectedKey !== "")
+                        ayahActionPill.latchedSaved = win.currentIsBookmarked
+                }
+            }
+
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 14 + win.bottomStackOffset
-            width: Math.min(parent.width - 36, statusContent.implicitWidth + 26)
-            height: backend.selectedKey !== "" ? 36 : 32
+            anchors.bottomMargin: 12 + win.bottomStackOffset
+            width: Math.min(parent.width - 36, ayahContent.implicitWidth + 24)
+            height: 36
             radius: 18
             color: theme.surface
             border.color: theme.surfaceBorder
             border.width: 1
-            opacity: (!win.overlayOpen && win.toastText === "" && (win.statusVisible || backend.selectedKey !== "")) ? 0.96 : 0
+            opacity: active ? 0.96 : 0
             visible: opacity > 0
-            z: 88
-            Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+            z: 89
+            Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
             Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
             Row {
-                id: statusContent
+                id: ayahContent
                 anchors.centerIn: parent
-                spacing: 10
+                spacing: 8
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: !statusPill.visible ? ""
-                          : (backend.selectedKey !== ""
-                             ? (backend.selectedVerse.reference || backend.selectedKey)
-                             : (backend.surahName + " · " + qsTr("Juz %1").arg(backend.juz)
-                                + " · " + qsTr("Page %1 of %2").arg(backend.pageLabel).arg(backend.totalPages)
-                                + " · " + Math.round(backend.progress * 100) + "%"))
-                    color: backend.selectedKey !== "" ? theme.accent : theme.uiText
+                    text: ayahActionPill.latchedRef
+                    color: theme.accent
                     font.pixelSize: 12
-                    font.bold: backend.selectedKey !== ""
+                    font.bold: true
                 }
 
                 Rectangle {
-                    visible: backend.selectedKey !== ""
                     width: 1; height: 16
                     anchors.verticalCenter: parent.verticalCenter
                     color: theme.surfaceBorder
+                    opacity: 0.85
                 }
 
-                // Clickable Tafsir action chip
+                // Clickable Tafsir chip
                 Rectangle {
-                    visible: backend.selectedKey !== ""
                     width: tafChipRow.implicitWidth + 10
                     height: 26
-                    radius: 6
+                    radius: 7
                     anchors.verticalCenter: parent.verticalCenter
                     color: tafChipH.hovered ? theme.surfaceRaised : "transparent"
                     HoverHandler { id: tafChipH }
@@ -540,12 +566,11 @@ ApplicationWindow {
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.openTafsir() }
                 }
 
-                // Clickable Listen action chip (Al-Minshawi Murattal)
+                // Clickable Listen chip (dynamically reflects user's custom shortcut!)
                 Rectangle {
-                    visible: backend.selectedKey !== ""
                     width: audChipRow.implicitWidth + 10
                     height: 26
-                    radius: 6
+                    radius: 7
                     anchors.verticalCenter: parent.verticalCenter
                     color: audChipH.hovered ? theme.surfaceRaised : "transparent"
                     HoverHandler { id: audChipH }
@@ -553,18 +578,17 @@ ApplicationWindow {
                         id: audChipRow
                         anchors.centerIn: parent
                         spacing: 5
-                        Kbd { text: "P"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                        Kbd { keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleAudio") : ["P"]; compact: true; anchors.verticalCenter: parent.verticalCenter }
                         Text { text: qsTr("Listen"); color: theme.uiText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                     }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.toggleAudioAction() }
                 }
 
-                // Clickable Bookmark chip
+                // Clickable Save/Bookmark chip (dynamically reflects user's custom shortcut!)
                 Rectangle {
-                    visible: backend.selectedKey !== ""
                     width: bmChipRow.implicitWidth + 10
                     height: 26
-                    radius: 6
+                    radius: 7
                     anchors.verticalCenter: parent.verticalCenter
                     color: bmChipH.hovered ? theme.surfaceRaised : "transparent"
                     HoverHandler { id: bmChipH }
@@ -572,11 +596,41 @@ ApplicationWindow {
                         id: bmChipRow
                         anchors.centerIn: parent
                         spacing: 5
-                        Kbd { text: "M"; compact: true; anchors.verticalCenter: parent.verticalCenter }
-                        Text { text: win.currentIsBookmarked ? qsTr("Saved") : qsTr("Save"); color: win.currentIsBookmarked ? theme.accent : theme.uiText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Kbd { keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleBookmark") : ["M"]; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: ayahActionPill.latchedSaved ? qsTr("Saved") : qsTr("Save"); color: ayahActionPill.latchedSaved ? theme.accent : theme.uiText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                     }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.toggleBookmarkAction() }
                 }
+            }
+        }
+
+        // On-demand page status pill (ONLY shown when user presses I, never flickers on Ayah deselect!).
+        Rectangle {
+            id: statusPill
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12 + win.bottomStackOffset
+            width: Math.min(parent.width - 36, statusText.implicitWidth + 28)
+            height: 34
+            radius: 17
+            color: theme.surface
+            border.color: theme.surfaceBorder
+            border.width: 1
+            opacity: (!win.overlayOpen && win.toastText === "" && backend.selectedKey === "" && win.statusVisible) ? 0.95 : 0
+            visible: opacity > 0
+            z: 88
+            Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+            Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+            Text {
+                id: statusText
+                anchors.centerIn: parent
+                text: !statusPill.visible ? ""
+                      : (backend.surahName + " · " + qsTr("Juz %1").arg(backend.juz)
+                         + " · " + qsTr("Page %1 of %2").arg(backend.pageLabel).arg(backend.totalPages)
+                         + " · " + Math.round(backend.progress * 100) + "%")
+                color: theme.uiText
+                font.pixelSize: 12
             }
         }
 
@@ -692,6 +746,7 @@ ApplicationWindow {
         ShortcutsModal {
             id: shortcutsModal
             anchors.fill: parent
+            onCustomizeRequested: win.openSettings(1)
         }
 
         SettingsModal {

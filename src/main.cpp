@@ -142,6 +142,10 @@ int main(int argc, char *argv[]) {
         backend.selectVerse(parser.value(selectOption));
 
     KeyRouter keyRouter;
+    keyRouter.loadCustomBindings(backend.savedShortcuts());
+    QObject::connect(&keyRouter, &KeyRouter::shortcutsChanged, &backend, [&] {
+        backend.saveShortcuts(keyRouter.customBindingsMap());
+    });
     TafsirManager tafsir(&backend);
     AudioEngine audio(&backend);
 
@@ -183,7 +187,11 @@ int main(int argc, char *argv[]) {
             else if (overlay == "help")
                 QMetaObject::invokeMethod(root, "openHelp");
             else if (overlay == "settings")
-                QMetaObject::invokeMethod(root, "openSettings");
+                QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 0));
+            else if (overlay == "settings-shortcuts")
+                QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 1));
+            else if (overlay == "audio")
+                QMetaObject::invokeMethod(root, "toggleAudioAction");
             else if (overlay == "hud")
                 QMetaObject::invokeMethod(root, "openQuickHud");
             else if (overlay == "perf")

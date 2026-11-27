@@ -720,7 +720,7 @@ public:
 
 BookCurlItem::BookCurlItem(QQuickItem *parent) : QQuickItem(parent) {
     setFlag(ItemHasContents, true);
-    setAcceptedMouseButtons(Qt::LeftButton);
+    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
     m_frameClock.start();
 
     // Fallback animation ticker used only when no QQuickWindow VSync signal is pumping (e.g. offscreen tests).
@@ -2119,6 +2119,15 @@ void BookCurlItem::mousePressEvent(QMouseEvent *event) {
         event->ignore();
         return;
     }
+    if (event->button() == Qt::RightButton) {
+        event->accept();
+        emit rightClicked();
+        return;
+    }
+    if (event->button() != Qt::LeftButton) {
+        event->ignore();
+        return;
+    }
     const QPointF pos = event->position();
     m_pressPos = pos;
     m_lastMovePos = pos;
@@ -2305,6 +2314,7 @@ void BookCurlItem::mouseReleaseEvent(QMouseEvent *event) {
 
     const BookMetrics m = computeMetrics();
     if (!m_movedEnoughToCurl) {
+        bool hitVerse = false;
         const QPointF local = event->position() - m.innerRect.topLeft();
         if (m_backend && m.innerRect.contains(event->position())) {
             const bool single = m_backend->singlePage();
@@ -2323,12 +2333,15 @@ void BookCurlItem::mouseReleaseEvent(QMouseEvent *event) {
                 const auto &cp = ensurePageSync(clickedPage, spineSideForPage(clickedPage), true);
                 for (const auto &box : cp.hitBoxes) {
                     if (box.rect.contains(pageLocal)) {
+                        hitVerse = true;
                         emit verseClicked(box.key);
                         break;
                     }
                 }
             }
         }
+        if (!hitVerse)
+            emit emptySpaceClicked();
         return;
     }
 

@@ -34,6 +34,7 @@ private slots:
     void themeAndPaperPalettes();
     void themeFollowsHyprlandRounding();
     void translatorFollowsLanguage();
+    void customShortcutsPersistenceAndCapture();
     void qmlKeyboardFlipping();
 
 private:
@@ -527,6 +528,49 @@ void QuranTests::translatorFollowsLanguage()
     QCOMPARE(da.translate("Main", "Surahs"), QString("Suraer"));
 }
 
+void QuranTests::customShortcutsPersistenceAndCapture()
+{
+    QTemporaryDir state;
+    {
+        Backend backend(":/data/mushaf.json", state.path());
+        KeyRouter router;
+        router.loadCustomBindings(backend.savedShortcuts());
+        QVERIFY(!router.hasCustomShortcuts());
+        QCOMPARE(router.keysFor("toggleTajweed"), QStringList({"C"}));
+        QCOMPARE(router.keysFor("toggleQuickHud"), QStringList({"Ctrl", "."}));
+
+        // Rebind toggleTajweed to Ctrl+T and verify keysFor + customBindingsMap.
+        QVERIFY(router.assignShortcut("toggleTajweed", "Ctrl+T"));
+        QVERIFY(router.hasCustomShortcuts());
+        QCOMPARE(router.keysFor("toggleTajweed"), QStringList({"Ctrl", "T"}));
+
+        // Conflict swap: assigning toggleTajweed to 'T' (currently cycleTheme) swaps them!
+        QVERIFY(router.assignShortcut("toggleTajweed", "T"));
+        QCOMPARE(router.keysFor("toggleTajweed"), QStringList({"T"}));
+        QCOMPARE(router.keysFor("cycleTheme"), QStringList({"Ctrl", "T"}));
+
+        // Save to state.json via Backend.
+        backend.saveShortcuts(router.customBindingsMap());
+    }
+
+    // Reload from state.json in fresh Backend + KeyRouter instance!
+    {
+        Backend backend(":/data/mushaf.json", state.path());
+        KeyRouter router;
+        router.loadCustomBindings(backend.savedShortcuts());
+        QVERIFY(router.hasCustomShortcuts());
+        QCOMPARE(router.keysFor("toggleTajweed"), QStringList({"T"}));
+        QCOMPARE(router.keysFor("cycleTheme"), QStringList({"Ctrl", "T"}));
+
+        // Reset single shortcut & reset all.
+        router.resetShortcut("toggleTajweed");
+        QCOMPARE(router.keysFor("toggleTajweed"), QStringList({"C"}));
+        router.resetAllShortcuts();
+        QVERIFY(!router.hasCustomShortcuts());
+        QCOMPARE(router.keysFor("cycleTheme"), QStringList({"T"}));
+    }
+}
+
 void QuranTests::qmlKeyboardFlipping()
 {
     QTemporaryDir state;
@@ -780,6 +824,40 @@ void QuranTests::qmlKeyboardFlipping()
     QTRY_COMPARE(audio.playbackMode(), int(AudioEngine::RepeatAyah));
     QTest::keyClick(window, Qt::Key_A);
     QTRY_COMPARE(audio.playbackMode(), int(AudioEngine::SingleAyah));
+
+    // Mouse left-click on empty margin deselects currently highlighted verse.
+    QVERIFY(backend.goToVerse(QStringLiteral("1:1")));
+    QCOMPARE(backend.selectedKey(), QStringLiteral("1:1"));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(18, 18));
+    QTRY_COMPARE(backend.selectedKey(), QString());
+
+    // Mouse right-click toggles the compact Quick Action HUD (same as Ctrl+.).
+    QCOMPARE(window->property("quickHudVisible").toBool(), false);
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, QPoint(400, 300));
+    QTRY_COMPARE(window->property("quickHudVisible").toBool(), true);
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, QPoint(400, 300));
+    QTRY_COMPARE(window->property("quickHudVisible").toBool(), false);
+
+    // Live shortcut capture in KeyRouter: capture toggleTajweed -> press X -> X toggles Tajweed!
+    QVERIFY(!backend.tajweed());
+    keyRouter.startCapture(QStringLiteral("toggleTajweed"));
+    QCOMPARE(keyRouter.capturingAction(), QStringLiteral("toggleTajweed"));
+    QTest::keyClick(window, Qt::Key_X);
+    QTRY_COMPARE(keyRouter.capturingAction(), QString());
+    QCOMPARE(keyRouter.keysFor(QStringLiteral("toggleTajweed")), QStringList({"X"}));
+    QTest::keyClick(window, Qt::Key_X);
+    QTRY_VERIFY(backend.tajweed());
+
+    // Capture + Backspace resets that shortcut back to default ('C'); Esc cancels capture cleanly.
+    keyRouter.startCapture(QStringLiteral("toggleTajweed"));
+    QTest::keyClick(window, Qt::Key_Backspace);
+    QTRY_COMPARE(keyRouter.capturingAction(), QString());
+    QCOMPARE(keyRouter.keysFor(QStringLiteral("toggleTajweed")), QStringList({"C"}));
+
+    keyRouter.startCapture(QStringLiteral("toggleTajweed"));
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_COMPARE(keyRouter.capturingAction(), QString());
+    QCOMPARE(keyRouter.keysFor(QStringLiteral("toggleTajweed")), QStringList({"C"}));
 }
 
 QTEST_MAIN(QuranTests)

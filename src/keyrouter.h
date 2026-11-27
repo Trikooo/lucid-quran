@@ -2,15 +2,22 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QVector>
 
 class QQuickWindow;
 
 // Single centralized keyboard shortcut & modal navigation router installed directly on the
-// QQuickWindow via eventFilter(). Eliminates scattered QML Shortcut/Keys.onPressed listeners
-// and focus traps so shortcuts never stop working after opening or closing any overlay.
+// QQuickWindow via eventFilter(). Supports layout-independent physical key mapping (works in
+// Arabic & Latin layouts) AND user-customizable action shortcuts with live key capture!
 class KeyRouter : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString activeModal READ activeModal WRITE setActiveModal NOTIFY activeModalChanged)
+    Q_PROPERTY(QString capturingAction READ capturingAction NOTIFY captureChanged)
+    Q_PROPERTY(QVariantList shortcutEntries READ shortcutEntries NOTIFY shortcutsChanged)
+    Q_PROPERTY(bool hasCustomShortcuts READ hasCustomShortcuts NOTIFY shortcutsChanged)
 
 public:
     explicit KeyRouter(QObject *parent = nullptr);
@@ -20,8 +27,25 @@ public:
     QString activeModal() const { return m_activeModal; }
     void setActiveModal(const QString &modal);
 
+    QString capturingAction() const { return m_capturingAction; }
+    QVariantList shortcutEntries() const;
+    bool hasCustomShortcuts() const;
+
+    void loadCustomBindings(const QVariantMap &bindings);
+    QVariantMap customBindingsMap() const;
+
+    Q_INVOKABLE QStringList keysFor(const QString &actionId) const;
+    Q_INVOKABLE void startCapture(const QString &actionId);
+    Q_INVOKABLE void cancelCapture();
+    Q_INVOKABLE bool assignShortcut(const QString &actionId, const QString &binding);
+    Q_INVOKABLE void resetShortcut(const QString &actionId);
+    Q_INVOKABLE void resetAllShortcuts();
+
 signals:
     void activeModalChanged();
+    void captureChanged();
+    void shortcutsChanged();
+    void shortcutCaptured(const QString &actionId, const QString &label, const QString &binding);
 
     // Reading-mode navigation & actions
     void nextTurn();
@@ -80,8 +104,29 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    struct ActionBinding {
+        QString id;
+        QString label;
+        QString group;
+        int defaultKey = 0;
+        Qt::KeyboardModifiers defaultMods = Qt::NoModifier;
+        int key = 0;
+        Qt::KeyboardModifiers mods = Qt::NoModifier;
+    };
+
+    void initDefaultBindings();
+    bool triggerAction(const QString &id);
+    bool matchCustomAction(int key, Qt::KeyboardModifiers mods);
+    bool handleCaptureKey(int key, Qt::KeyboardModifiers mods);
     bool handleReadingKey(int key, Qt::KeyboardModifiers mods, const QString &text);
     bool handleModalKey(int key, Qt::KeyboardModifiers mods, const QString &text);
 
+    static Qt::KeyboardModifiers cleanMods(int key, Qt::KeyboardModifiers mods);
+    static QString formatBinding(int key, Qt::KeyboardModifiers mods);
+    static QStringList bindingToKeycaps(int key, Qt::KeyboardModifiers mods);
+    static bool parseBinding(const QString &str, int &outKey, Qt::KeyboardModifiers &outMods);
+
     QString m_activeModal = QStringLiteral("none");
+    QString m_capturingAction;
+    QVector<ActionBinding> m_actions;
 };

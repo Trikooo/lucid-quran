@@ -75,6 +75,8 @@ signals:
     void animatingChanged();
     void perfChanged();
     void verseClicked(const QString &key);
+    void emptySpaceClicked();
+    void rightClicked();
 
 protected:
     QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) override;

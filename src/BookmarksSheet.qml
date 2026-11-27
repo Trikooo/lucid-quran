@@ -260,15 +260,18 @@ Item {
                         }
 
                         Rectangle {
-                            anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 6 }
-                            width: 32
-                            height: 32
-                            color: "transparent"
+                            anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 8 }
+                            width: 28
+                            height: 28
+                            radius: 7
+                            color: delHover.hovered ? theme.surfaceRaised : "transparent"
+                            border.color: delHover.hovered ? theme.surfaceBorder : "transparent"
+                            border.width: 1
 
-                            Text {
+                            UiIcon {
                                 anchors.centerIn: parent
-                                text: "×"
-                                font.pixelSize: 18
+                                name: "close"
+                                size: 12
                                 color: delHover.hovered ? theme.uiText : theme.uiMuted
                             }
 

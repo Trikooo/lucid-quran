@@ -11,6 +11,7 @@ import QtQuick.Layouts
 Item {
     id: root
     visible: opacity > 0
+    enabled: open
     opacity: open ? 1 : 0
     z: 105
 
@@ -167,27 +168,23 @@ Item {
 
                 // Previous Ayah button
                 Rectangle {
-                    width: 28
-                    height: 28
-                    radius: 6
+                    width: 28; height: 28; radius: 7
                     color: prevHover.hovered ? theme.surfaceRaised : "transparent"
                     border.color: prevHover.hovered ? theme.surfaceBorder : "transparent"
                     border.width: 1
                     HoverHandler { id: prevHover }
-                    Text { anchors.centerIn: parent; text: "←"; color: theme.uiText; font.pixelSize: 13 }
+                    UiIcon { anchors.centerIn: parent; name: "arrow-left"; size: 13; color: theme.uiText }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.prevAyahRequested() }
                 }
 
                 // Next Ayah button
                 Rectangle {
-                    width: 28
-                    height: 28
-                    radius: 6
+                    width: 28; height: 28; radius: 7
                     color: nextHover.hovered ? theme.surfaceRaised : "transparent"
                     border.color: nextHover.hovered ? theme.surfaceBorder : "transparent"
                     border.width: 1
                     HoverHandler { id: nextHover }
-                    Text { anchors.centerIn: parent; text: "→"; color: theme.uiText; font.pixelSize: 13 }
+                    UiIcon { anchors.centerIn: parent; name: "arrow-right"; size: 13; color: theme.uiText }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.nextAyahRequested() }
                 }
 
@@ -222,7 +219,7 @@ Item {
                     readonly property bool playingThis: audio.playing && audio.currentKey === backend.selectedKey
                     width: listenRow.implicitWidth + 16
                     height: 28
-                    radius: 6
+                    radius: 7
                     color: playingThis ? theme.accent : (listenHover.hovered ? theme.surfaceRaised : "transparent")
                     border.color: playingThis ? theme.accent : theme.surfaceBorder
                     border.width: 1
@@ -231,12 +228,12 @@ Item {
                     Row {
                         id: listenRow
                         anchors.centerIn: parent
-                        spacing: 5
-                        Text {
+                        spacing: 6
+                        UiIcon {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: parent.parent.playingThis ? "❚❚" : "▸"
+                            name: parent.parent.playingThis ? "pause" : "play"
+                            size: 11
                             color: parent.parent.playingThis ? theme.accentForeground : theme.accent
-                            font.pixelSize: parent.parent.playingThis ? 9 : 13
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
@@ -256,9 +253,7 @@ Item {
 
                 // Font size A- / A+
                 Rectangle {
-                    width: 26
-                    height: 28
-                    radius: 6
+                    width: 28; height: 28; radius: 7
                     color: zmHover.hovered ? theme.surfaceRaised : "transparent"
                     border.color: zmHover.hovered ? theme.surfaceBorder : "transparent"
                     border.width: 1
@@ -268,9 +263,7 @@ Item {
                 }
 
                 Rectangle {
-                    width: 26
-                    height: 28
-                    radius: 6
+                    width: 28; height: 28; radius: 7
                     color: zpHover.hovered ? theme.surfaceRaised : "transparent"
                     border.color: zpHover.hovered ? theme.surfaceBorder : "transparent"
                     border.width: 1
@@ -281,12 +274,12 @@ Item {
 
                 // Close button
                 Rectangle {
-                    width: 28
-                    height: 28
-                    radius: 6
+                    width: 28; height: 28; radius: 7
                     color: closeHover.hovered ? theme.surfaceRaised : "transparent"
+                    border.color: closeHover.hovered ? theme.surfaceBorder : "transparent"
+                    border.width: 1
                     HoverHandler { id: closeHover }
-                    Text { anchors.centerIn: parent; text: "×"; color: closeHover.hovered ? theme.uiText : theme.uiMuted; font.pixelSize: 18 }
+                    UiIcon { anchors.centerIn: parent; name: "close"; size: 12; color: closeHover.hovered ? theme.uiText : theme.uiMuted }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.close() }
                 }
             }
@@ -529,7 +522,7 @@ Item {
                 Row {
                     visible: root.panelWidth >= 460
                     spacing: 5
-                    Kbd { text: "P"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                    Kbd { keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleAudio") : ["P"]; compact: true; anchors.verticalCenter: parent.verticalCenter }
                     Text { text: qsTr("Listen"); color: theme.uiMuted; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
                 }
 

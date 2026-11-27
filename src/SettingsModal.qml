@@ -2,11 +2,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Clean, straightforward Settings modal (opened with , or Ctrl+, or via Quick HUD).
-// Styled 100% with the unified bespoke Mushaf theme across Paper, Sepia, and Night modes.
+// Clean, unified Settings modal with two focused tabs:
+// - General (Appearance, Tajweed, Study & Audio, Interface)
+// - Shortcuts (live keycap remapping with instant conflict swap & reset)
 Item {
     id: root
     visible: opacity > 0
+    enabled: open
     opacity: open ? 1 : 0
     z: 120
 
@@ -14,6 +16,7 @@ Item {
     property bool quickHudVisible: false
     property bool perfHudVisible: false
     property bool isFullscreen: false
+    property int activeTab: 0 // 0 = General, 1 = Shortcuts
 
     signal closed()
     signal toggleQuickHudRequested()
@@ -23,13 +26,16 @@ Item {
 
     Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
-    function show() {
+    function show(tabIndex) {
+        activeTab = (tabIndex === 1) ? 1 : 0
+        keyRouter.cancelCapture()
         open = true
     }
 
     function close() {
         if (!open)
             return
+        keyRouter.cancelCapture()
         open = false
         closed()
     }
@@ -54,8 +60,8 @@ Item {
         signal toggled()
 
         Layout.fillWidth: true
-        Layout.preferredHeight: 48
-        radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
+        Layout.preferredHeight: 46
+        radius: 7
         color: rowHover.hovered ? theme.surfaceRaised : "transparent"
         opacity: dimmed ? 0.62 : 1.0
 
@@ -100,9 +106,7 @@ Item {
                 }
             }
 
-            // Crisp custom toggle switch using unified theme colors.
             Rectangle {
-                id: track
                 Layout.preferredWidth: 40
                 Layout.preferredHeight: 22
                 radius: 11
@@ -144,13 +148,13 @@ Item {
         }
     }
 
-    // Centered Settings Card (auto-sized to fit all 3 sections cleanly with zero clipping!)
+    // Centered Settings Card
     Rectangle {
         id: panel
         anchors.centerIn: parent
-        width: Math.min(parent.width - 56, 560)
-        height: Math.min(parent.height - 48, bodyCol.implicitHeight + 158)
-        radius: Math.max(8, Math.min(12, theme.panelRadius))
+        width: Math.min(parent.width - 56, 580)
+        height: Math.min(parent.height - 48, 720)
+        radius: Math.max(10, Math.min(12, theme.panelRadius))
         color: theme.surface
         border.color: theme.surfaceBorder
         border.width: 1
@@ -162,9 +166,10 @@ Item {
             anchors.margins: 20
             spacing: 12
 
-            // Header
+            // Header with General / Shortcuts tabs + Close icon
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 12
 
                 Text {
                     text: qsTr("Settings")
@@ -173,18 +178,71 @@ Item {
                     color: theme.uiText
                 }
 
+                // Clean segmented tab switcher
+                Rectangle {
+                    width: tabRow.implicitWidth + 6
+                    height: 30
+                    radius: 8
+                    color: theme.surfaceRaised
+                    border.color: theme.surfaceBorder
+                    border.width: 1
+
+                    Row {
+                        id: tabRow
+                        anchors.centerIn: parent
+                        spacing: 3
+
+                        Repeater {
+                            model: [qsTr("General"), qsTr("Shortcuts")]
+
+                            delegate: Rectangle {
+                                id: tabBtn
+                                required property string modelData
+                                required property int index
+                                readonly property bool selected: root.activeTab === index
+                                width: tabLbl.implicitWidth + 18
+                                height: 24
+                                radius: 6
+                                color: selected ? theme.surface : "transparent"
+                                border.color: selected ? theme.surfaceBorder : "transparent"
+                                border.width: selected ? 1 : 0
+
+                                Text {
+                                    id: tabLbl
+                                    anchors.centerIn: parent
+                                    text: tabBtn.modelData
+                                    color: tabBtn.selected ? theme.uiText : theme.uiMuted
+                                    font.pixelSize: 12
+                                    font.bold: tabBtn.selected
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        keyRouter.cancelCapture()
+                                        root.activeTab = tabBtn.index
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Item { Layout.fillWidth: true }
 
                 Rectangle {
                     width: 28
                     height: 28
-                    radius: 6
+                    radius: 7
                     color: closeHover.hovered ? theme.surfaceRaised : "transparent"
+                    border.color: closeHover.hovered ? theme.surfaceBorder : "transparent"
+                    border.width: 1
 
-                    Text {
+                    UiIcon {
                         anchors.centerIn: parent
-                        text: "×"
-                        font.pixelSize: 18
+                        name: "close"
+                        size: 12
                         color: closeHover.hovered ? theme.uiText : theme.uiMuted
                     }
 
@@ -203,25 +261,25 @@ Item {
                 color: theme.surfaceBorder
             }
 
-            // Scrollable Settings Body (guarantees zero overlap/clipping even on minimum-height windows)
+            // -------- TAB 0: GENERAL SETTINGS --------
             Flickable {
+                visible: root.activeTab === 0
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
                 contentWidth: width
-                contentHeight: bodyCol.implicitHeight
+                contentHeight: bodyCol.implicitHeight + 8
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
                     id: bodyCol
-                    width: parent.width - 6
+                    width: parent.width - 8
                     spacing: 6
 
-                    // -------- APPEARANCE --------
                     SectionHeading { label: qsTr("APPEARANCE") }
 
-                    // Paper Theme Selector (3 unified presets)
+                    // Paper Theme Selector
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 6
@@ -231,21 +289,9 @@ Item {
                             Layout.leftMargin: 12
                             Layout.rightMargin: 12
 
-                            Text {
-                                text: qsTr("Theme")
-                                color: theme.uiText
-                                font.pixelSize: 13
-                                font.bold: true
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-
+                            Text { text: qsTr("Theme"); color: theme.uiText; font.pixelSize: 13; font.bold: true; Layout.alignment: Qt.AlignVCenter }
                             Item { Layout.fillWidth: true }
-
-                            Kbd {
-                                text: "T"
-                                compact: true
-                                Layout.alignment: Qt.AlignVCenter
-                            }
+                            Kbd { keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("cycleTheme") : ["T"]; compact: true; Layout.alignment: Qt.AlignVCenter }
                         }
 
                         RowLayout {
@@ -263,10 +309,11 @@ Item {
 
                                 delegate: Rectangle {
                                     id: palBtn
+                                    required property var modelData
                                     readonly property bool selected: theme.paperMode === modelData.mode
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 38
-                                    radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
+                                    Layout.preferredHeight: 36
+                                    radius: 7
                                     color: selected ? theme.surfaceRaised : (palHover.hovered ? theme.surfaceRaised : "transparent")
                                     border.color: selected ? theme.accent : theme.surfaceBorder
                                     border.width: selected ? 1.5 : 1
@@ -278,18 +325,16 @@ Item {
                                         spacing: 8
 
                                         Rectangle {
-                                            width: 13
-                                            height: 13
-                                            radius: 6.5
+                                            width: 12; height: 12; radius: 6
                                             anchors.verticalCenter: parent.verticalCenter
-                                            color: modelData.swatch
-                                            border.color: modelData.ring
+                                            color: palBtn.modelData.swatch
+                                            border.color: palBtn.modelData.ring
                                             border.width: 1
                                         }
 
                                         Text {
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: modelData.label
+                                            text: palBtn.modelData.label
                                             color: palBtn.selected ? theme.uiText : theme.uiMuted
                                             font.pixelSize: 12
                                             font.bold: palBtn.selected
@@ -299,7 +344,7 @@ Item {
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: theme.paperMode = modelData.mode
+                                        onClicked: theme.paperMode = palBtn.modelData.mode
                                     }
                                 }
                             }
@@ -317,21 +362,9 @@ Item {
                             Layout.leftMargin: 12
                             Layout.rightMargin: 12
 
-                            Text {
-                                text: qsTr("Page layout")
-                                color: theme.uiText
-                                font.pixelSize: 13
-                                font.bold: true
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-
+                            Text { text: qsTr("Page layout"); color: theme.uiText; font.pixelSize: 13; font.bold: true; Layout.alignment: Qt.AlignVCenter }
                             Item { Layout.fillWidth: true }
-
-                            Kbd {
-                                text: "V"
-                                compact: true
-                                Layout.alignment: Qt.AlignVCenter
-                            }
+                            Kbd { keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleViewMode") : ["V"]; compact: true; Layout.alignment: Qt.AlignVCenter }
                         }
 
                         RowLayout {
@@ -348,10 +381,11 @@ Item {
 
                                 delegate: Rectangle {
                                     id: layBtn
+                                    required property var modelData
                                     readonly property bool selected: backend.singlePage === modelData.single
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 36
-                                    radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
+                                    Layout.preferredHeight: 34
+                                    radius: 7
                                     color: selected ? theme.surfaceRaised : (layHover.hovered ? theme.surfaceRaised : "transparent")
                                     border.color: selected ? theme.accent : theme.surfaceBorder
                                     border.width: selected ? 1.5 : 1
@@ -360,7 +394,7 @@ Item {
 
                                     Text {
                                         anchors.centerIn: parent
-                                        text: modelData.label
+                                        text: layBtn.modelData.label
                                         color: layBtn.selected ? theme.uiText : theme.uiMuted
                                         font.pixelSize: 12
                                         font.bold: layBtn.selected
@@ -369,7 +403,7 @@ Item {
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: backend.singlePage = modelData.single
+                                        onClicked: backend.singlePage = layBtn.modelData.single
                                     }
                                 }
                             }
@@ -383,21 +417,14 @@ Item {
                         onToggled: backend.togglePaperTexture()
                     }
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 1
-                        Layout.topMargin: 2
-                        color: theme.surfaceBorder
-                        opacity: 0.7
-                    }
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 2; color: theme.surfaceBorder; opacity: 0.7 }
 
-                    // -------- TAJWEED --------
                     SectionHeading { label: qsTr("TAJWEED") }
 
                     ToggleRow {
                         title: qsTr("Tajweed colors")
                         subtitle: qsTr("Color-code Madd, Ghunnah, Qalqalah, and Tafkheem")
-                        keys: ["C"]
+                        keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleTajweed") : ["C"]
                         checked: backend.tajweed
                         onToggled: backend.toggleTajweed()
                     }
@@ -405,59 +432,17 @@ Item {
                     ToggleRow {
                         title: qsTr("Printed Tajweed legend")
                         subtitle: qsTr("Print rule key on the bottom margin of the pages")
-                        keys: ["R"]
+                        keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleTajweedLegend") : ["R"]
                         checked: backend.tajweedLegend
                         dimmed: !backend.tajweed
                         onToggled: backend.toggleTajweedLegend()
                     }
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 1
-                        Layout.topMargin: 2
-                        color: theme.surfaceBorder
-                        opacity: 0.7
-                    }
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 2; color: theme.surfaceBorder; opacity: 0.7 }
 
-                    // -------- INTERFACE --------
-                    SectionHeading { label: qsTr("INTERFACE") }
-
-                    ToggleRow {
-                        title: qsTr("Quick action bar")
-                        subtitle: qsTr("Show floating controls along the bottom edge")
-                        keys: ["Ctrl", "."]
-                        checked: root.quickHudVisible
-                        onToggled: root.toggleQuickHudRequested()
-                    }
-
-                    ToggleRow {
-                        title: qsTr("Performance HUD")
-                        subtitle: qsTr("Display live FPS and render timing telemetry")
-                        keys: ["F3"]
-                        checked: root.perfHudVisible
-                        onToggled: root.togglePerfHudRequested()
-                    }
-
-                    ToggleRow {
-                        title: qsTr("Fullscreen")
-                        subtitle: qsTr("Distraction-free fullscreen reading")
-                        keys: ["F11"]
-                        checked: root.isFullscreen
-                        onToggled: root.toggleFullscreenRequested()
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 1
-                        Layout.topMargin: 2
-                        color: theme.surfaceBorder
-                        opacity: 0.7
-                    }
-
-                    // -------- STUDY & AUDIO --------
                     SectionHeading { label: qsTr("STUDY & AUDIO") }
 
-                    // Default Tafsir Edition switcher
+                    // Default Tafsir Edition
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.leftMargin: 12
@@ -472,7 +457,7 @@ Item {
                             RowLayout {
                                 spacing: 8
                                 Text { text: qsTr("Default Tafsir"); color: theme.uiText; font.pixelSize: 13; font.bold: true; Layout.alignment: Qt.AlignVCenter }
-                                Kbd { text: "Enter"; compact: true; Layout.alignment: Qt.AlignVCenter }
+                                Kbd { keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("openTafsir") : ["E"]; compact: true; Layout.alignment: Qt.AlignVCenter }
                             }
 
                             Text {
@@ -488,25 +473,25 @@ Item {
                         Row {
                             spacing: 4
                             Rectangle {
-                                width: 28; height: 28; radius: 6
+                                width: 28; height: 28; radius: 7
                                 color: ptH.hovered ? theme.surfaceRaised : "transparent"
                                 border.color: theme.surfaceBorder; border.width: 1
                                 HoverHandler { id: ptH }
-                                Text { anchors.centerIn: parent; text: "‹"; color: theme.uiText; font.pixelSize: 15 }
+                                UiIcon { anchors.centerIn: parent; name: "chevron-left"; size: 12; color: theme.uiText }
                                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: tafsir.cycleEdition(-1) }
                             }
                             Rectangle {
-                                width: 28; height: 28; radius: 6
+                                width: 28; height: 28; radius: 7
                                 color: ntH.hovered ? theme.surfaceRaised : "transparent"
                                 border.color: theme.surfaceBorder; border.width: 1
                                 HoverHandler { id: ntH }
-                                Text { anchors.centerIn: parent; text: "›"; color: theme.uiText; font.pixelSize: 15 }
+                                UiIcon { anchors.centerIn: parent; name: "chevron-right"; size: 12; color: theme.uiText }
                                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: tafsir.cycleEdition(1) }
                             }
                         }
                     }
 
-                    // Recitation Playback Mode (Al-Minshawi Murattal Hafs)
+                    // Recitation Playback Mode
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.topMargin: 4
@@ -517,17 +502,9 @@ Item {
                             Layout.leftMargin: 12
                             Layout.rightMargin: 12
 
-                            Text {
-                                text: qsTr("Recitation mode · Al-Minshawi (Murattal)")
-                                color: theme.uiText
-                                font.pixelSize: 13
-                                font.bold: true
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-
+                            Text { text: qsTr("Recitation mode · Al-Minshawi (Murattal)"); color: theme.uiText; font.pixelSize: 13; font.bold: true; Layout.alignment: Qt.AlignVCenter }
                             Item { Layout.fillWidth: true }
-
-                            Kbd { text: "A"; compact: true; Layout.alignment: Qt.AlignVCenter }
+                            Kbd { keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("cycleAudioMode") : ["A"]; compact: true; Layout.alignment: Qt.AlignVCenter }
                         }
 
                         RowLayout {
@@ -549,7 +526,7 @@ Item {
                                     readonly property bool selected: audio.playbackMode === modelData.mode
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 34
-                                    radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
+                                    radius: 7
                                     color: selected ? theme.surfaceRaised : (amHover.hovered ? theme.surfaceRaised : "transparent")
                                     border.color: selected ? theme.accent : theme.surfaceBorder
                                     border.width: selected ? 1.5 : 1
@@ -580,7 +557,6 @@ Item {
                         Layout.leftMargin: 12
                         Layout.rightMargin: 12
                         Layout.topMargin: 4
-                        Layout.bottomMargin: 4
                         spacing: 10
 
                         ColumnLayout {
@@ -599,7 +575,7 @@ Item {
                             readonly property bool hasCache: (tafsir.cacheBytes + audio.cacheBytes) > 0
                             width: clrLbl.implicitWidth + 18
                             height: 28
-                            radius: 6
+                            radius: 7
                             opacity: hasCache ? 1.0 : 0.45
                             color: clrH.hovered && hasCache ? theme.surfaceRaised : "transparent"
                             border.color: theme.surfaceBorder
@@ -625,6 +601,160 @@ Item {
                             }
                         }
                     }
+
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 2; color: theme.surfaceBorder; opacity: 0.7 }
+
+                    SectionHeading { label: qsTr("INTERFACE") }
+
+                    ToggleRow {
+                        title: qsTr("Quick action bar")
+                        subtitle: qsTr("Show floating controls along the bottom edge (or right-click)")
+                        keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleQuickHud") : ["Ctrl", "."]
+                        checked: root.quickHudVisible
+                        onToggled: root.toggleQuickHudRequested()
+                    }
+
+                    ToggleRow {
+                        title: qsTr("Performance HUD")
+                        subtitle: qsTr("Display live FPS and render timing telemetry")
+                        keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("togglePerfHud") : ["F3"]
+                        checked: root.perfHudVisible
+                        onToggled: root.togglePerfHudRequested()
+                    }
+
+                    ToggleRow {
+                        title: qsTr("Fullscreen")
+                        subtitle: qsTr("Distraction-free fullscreen reading")
+                        keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleFullscreen") : ["F"]
+                        checked: root.isFullscreen
+                        onToggled: root.toggleFullscreenRequested()
+                    }
+                }
+            }
+
+            // -------- TAB 1: CUSTOMIZABLE KEYBOARD SHORTCUTS --------
+            ColumnLayout {
+                visible: root.activeTab === 1
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 8
+
+                Text {
+                    Layout.fillWidth: true
+                    text: keyRouter.capturingAction !== ""
+                          ? qsTr("Press any key combination to bind · Esc to cancel · Backspace to reset")
+                          : qsTr("Click any shortcut to rebind it. Mouse right-click also toggles the quick action bar.")
+                    color: keyRouter.capturingAction !== "" ? theme.accent : theme.uiMuted
+                    font.pixelSize: 11
+                    font.bold: keyRouter.capturingAction !== ""
+                    wrapMode: Text.Wrap
+                }
+
+                ListView {
+                    id: scList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 4
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: keyRouter.shortcutEntries
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    delegate: Rectangle {
+                        id: scRow
+                        required property var modelData
+                        required property int index
+                        readonly property bool capturing: keyRouter.capturingAction === modelData.id
+
+                        width: scList.width - 8
+                        height: 40
+                        radius: 7
+                        color: capturing ? theme.surfaceRaised
+                             : (scHover.hovered ? theme.surfaceRaised : "transparent")
+                        border.color: capturing ? theme.accent : "transparent"
+                        border.width: capturing ? 1.5 : 0
+
+                        HoverHandler { id: scHover }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 10
+                            spacing: 10
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: scRow.modelData.label
+                                color: theme.uiText
+                                font.pixelSize: 12
+                                font.bold: scRow.capturing
+                                elide: Text.ElideRight
+                            }
+
+                            // Per-shortcut reset button when customized
+                            Rectangle {
+                                visible: scRow.modelData.isCustom && !scRow.capturing
+                                width: rstLbl.implicitWidth + 12
+                                height: 22
+                                radius: 5
+                                color: rstH.hovered ? theme.surface : "transparent"
+                                border.color: theme.surfaceBorder
+                                border.width: 1
+                                HoverHandler { id: rstH }
+
+                                Text {
+                                    id: rstLbl
+                                    anchors.centerIn: parent
+                                    text: qsTr("Reset")
+                                    color: theme.uiMuted
+                                    font.pixelSize: 10
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: keyRouter.resetShortcut(scRow.modelData.id)
+                                }
+                            }
+
+                            // Keycap pill OR live "Press keys…" prompt
+                            Rectangle {
+                                visible: scRow.capturing
+                                width: capTxt.implicitWidth + 16
+                                height: 24
+                                radius: 6
+                                color: theme.accent
+
+                                Text {
+                                    id: capTxt
+                                    anchors.centerIn: parent
+                                    text: qsTr("Press keys…")
+                                    color: theme.accentForeground
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                }
+                            }
+
+                            Kbd {
+                                visible: !scRow.capturing
+                                keys: scRow.modelData.keys
+                                compact: true
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.rightMargin: scRow.modelData.isCustom && !scRow.capturing ? 58 : 0
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (scRow.capturing)
+                                    keyRouter.cancelCapture()
+                                else
+                                    keyRouter.startCapture(scRow.modelData.id)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -639,37 +769,53 @@ Item {
                 Layout.fillWidth: true
 
                 Rectangle {
-                    width: scRow.implicitWidth + 18
+                    visible: root.activeTab === 0
+                    width: scBtnRow.implicitWidth + 18
                     height: 32
-                    radius: Math.max(5, Math.min(7, theme.panelRadius - 3))
-                    color: scHover.hovered ? theme.surfaceRaised : "transparent"
+                    radius: 7
+                    color: scBtnHover.hovered ? theme.surfaceRaised : "transparent"
                     border.color: theme.surfaceBorder
                     border.width: 1
 
                     Row {
-                        id: scRow
+                        id: scBtnRow
                         anchors.centerIn: parent
                         spacing: 7
 
-                        Kbd {
-                            text: "?"
-                            compact: true
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-
-                        Text {
-                            text: qsTr("Keyboard shortcuts")
-                            color: theme.uiText
-                            font.pixelSize: 12
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
+                        Kbd { text: "?"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: qsTr("All shortcuts"); color: theme.uiText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                     }
 
-                    HoverHandler { id: scHover }
+                    HoverHandler { id: scBtnHover }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         onClicked: root.openShortcutsRequested()
+                    }
+                }
+
+                Rectangle {
+                    visible: root.activeTab === 1 && keyRouter.hasCustomShortcuts
+                    width: rstAllLbl.implicitWidth + 18
+                    height: 32
+                    radius: 7
+                    color: rstAllH.hovered ? theme.surfaceRaised : "transparent"
+                    border.color: theme.surfaceBorder
+                    border.width: 1
+                    HoverHandler { id: rstAllH }
+
+                    Text {
+                        id: rstAllLbl
+                        anchors.centerIn: parent
+                        text: qsTr("Reset all to defaults")
+                        color: theme.uiText
+                        font.pixelSize: 12
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: keyRouter.resetAllShortcuts()
                     }
                 }
 
@@ -679,18 +825,8 @@ Item {
                     spacing: 6
                     Layout.alignment: Qt.AlignVCenter
 
-                    Kbd {
-                        text: "Esc"
-                        compact: true
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    Text {
-                        text: qsTr("to close")
-                        color: theme.uiMuted
-                        font.pixelSize: 11
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
+                    Kbd { text: "Esc"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: qsTr("to close"); color: theme.uiMuted; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
                 }
             }
         }
