@@ -673,11 +673,35 @@ void QuranTests::qmlKeyboardFlipping()
     QTest::keyClick(window, Qt::Key_H);
     QTRY_COMPARE(backend.page(), 3);
 
-    // Vim-style numeric page jump: 42g -> page 42.
+    // Vim-style numeric page jump: 42g -> page 42 (triggers multi-sheet jump riffle!).
     QTest::keyClick(window, Qt::Key_4);
     QTest::keyClick(window, Qt::Key_2);
     QTest::keyClick(window, Qt::Key_G);
     QTRY_COMPARE(backend.page(), 42);
+    QVERIFY(window->property("flipping").toBool());
+
+    // Multi-page Surah jump (]) from page 42 -> Ali 'Imran (page 50) riffles multiple sheets cleanly,
+    // and G (page 604) -> gg (page 1) caps cleanly at 10 sheets and settles fast!
+    QTest::keyClick(window, Qt::Key_BracketRight);
+    QTRY_COMPARE(backend.page(), 50);
+    QVERIFY(window->property("flipping").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+
+    QTest::keyClick(window, Qt::Key_G, Qt::ShiftModifier);
+    QTRY_COMPARE(backend.page(), 604);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+
+    QTest::keyClick(window, Qt::Key_G);
+    QTest::keyClick(window, Qt::Key_G);
+    QTRY_COMPARE(backend.page(), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+
+    // Return to page 42 for the interactive drag test below.
+    QTest::keyClick(window, Qt::Key_4);
+    QTest::keyClick(window, Qt::Key_2);
+    QTest::keyClick(window, Qt::Key_G);
+    QTRY_COMPARE(backend.page(), 42);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
 
     // Interactive mouse grab on left side and drag left->right turns to next spread (43-44).
     const QPoint startPt(120, 680);

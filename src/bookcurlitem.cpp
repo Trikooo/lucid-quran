@@ -1792,7 +1792,81 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
         }
     }
 
-    // Instant Max-Speed "Thumb-Riffle" Physics:
+    const bool single = m_backend->singlePage();
+    const int stepSize = single ? 1 : 2;
+    const int startUnit = single ? fromPage : m_backend->spreadStartFor(fromPage);
+    const int endUnit   = single ? toPage   : m_backend->spreadStartFor(toPage);
+    const int turnDelta = std::abs(endUnit - startUnit) / stepSize;
+
+    // Already on the exact same visible spread/page (e.g. Al-Fatihah p.1 -> Al-Baqarah p.2 in spread mode).
+    if (turnDelta == 0) {
+        m_displayPage = toPage;
+        m_frameDirty = true;
+        prepareVisiblePages(false);
+        update();
+        return;
+    }
+
+    // Multi-page jump riffle (Surah [] / Juz {} / gg / G / Ng / Search / Bookmarks):
+    // Flip the exact number of intermediate leaves traversed, capped cleanly at 10 sheets max
+    // so big jumps (e.g. 604 -> 1 via gg) feel rich and physical without ever feeling slow!
+    constexpr int kMaxJumpFlips = 10;
+    if (turnDelta >= 2) {
+        m_pendingLaunches.clear();
+        const int numFlips = qMin(turnDelta, kMaxJumpFlips);
+        const int jumpDir = (endUnit > startUnit) ? 1 : -1;
+
+        // Scale thumb-riffle energy naturally to the jump length (snappy 2-page hop vs full 10-sheet breeze).
+        if (numFlips <= 2) {
+            m_gustMomentum = 0.68;
+            m_windIntensity = 0.55;
+        } else if (numFlips == 3) {
+            m_gustMomentum = 0.82;
+            m_windIntensity = 0.72;
+        } else {
+            m_gustMomentum = 1.0;
+            m_windIntensity = 0.96;
+        }
+        m_gustHoldSec = 2.0;
+
+        // Build strictly monotonic real intermediate page waypoints from startUnit -> toPage.
+        QVector<int> stops;
+        stops.reserve(numFlips + 1);
+        stops.append(startUnit);
+        int prevIdx = 0;
+        for (int i = 1; i < numFlips; ++i) {
+            int idx = qRound(qreal(i) * qreal(turnDelta) / qreal(numFlips));
+            idx = qBound(prevIdx + 1, idx, turnDelta - (numFlips - i));
+            prevIdx = idx;
+            stops.append(startUnit + jumpDir * idx * stepSize);
+        }
+        stops.append(toPage);
+
+        for (int i = 0; i < numFlips; ++i)
+            m_pendingLaunches.append({stops[i], stops[i + 1], jumpDir});
+
+        updateActivePageWindow();
+        // Pre-render all queued jump waypoints in parallel on the 4-thread pool (highest priority first!).
+        for (int i = 0; i < m_pendingLaunches.size(); ++i) {
+            const PendingTurn &pt = m_pendingLaunches[i];
+            requestTurnPagesAsync(pt.fromPage, pt.toPage, pt.dir, qMax(10, 26 - i));
+        }
+
+        // Launch the first sheet immediately on this frame if already cached for 0 ms latency.
+        if ((m_curls.isEmpty() || m_curls.size() < kMaxCurls)
+            && areTurnPagesCached(m_pendingLaunches.first().fromPage, m_pendingLaunches.first().toPage, jumpDir)) {
+            const PendingTurn first = m_pendingLaunches.takeFirst();
+            launchTurnSheet(first.fromPage, first.toPage, first.dir);
+        }
+
+        scheduleLookahead(toPage, jumpDir);
+        startAnimLoop();
+        if (!wasFlipping)
+            emit flippingChanged();
+        return;
+    }
+
+    // Instant Max-Speed "Thumb-Riffle" Physics for single-step taps & held key-repeat:
     // - Calm single tap (gap >= 520ms): crisp, dignified turn with subtle optical velocity polish.
     // - Rapid tap or held key-repeat (gap < 520ms — covers every OS repeat delay): IMMEDIATELY
     //   engages full max thumb-riffle speed + full cinema shutter motion blur (zero slow ramp!)
@@ -1982,10 +2056,10 @@ void BookCurlItem::advanceAnimations() {
     dtSec = qBound(0.001, dtSec, 0.033);
     m_lastTickNs = nowNs;
 
-    // Disney Follow-Through & Cushioned Settle: the instant you lift your thumb off the key,
-    // momentum fades smoothly so the final 2-3 airborne pages decelerate, sharpen out of
-    // cinema shutter blur into razor-crisp calligraphy, and kiss down one by one!
-    if (nowMs - m_lastTurnReqMs > 145) {
+    // Disney Follow-Through & Cushioned Settle: once all queued riffle sheets have launched
+    // (or you lift your thumb off the key), momentum fades smoothly so the final 2-3 airborne
+    // pages decelerate, sharpen out of cinema shutter blur into razor-crisp calligraphy, and kiss down!
+    if (m_pendingLaunches.isEmpty() && nowMs - m_lastTurnReqMs > 145) {
         const qreal windDecay = std::exp(-dtSec * 3.4);
         m_windIntensity *= windDecay;
         m_gustMomentum *= windDecay;
