@@ -46,6 +46,8 @@ public:
         QColor accent = QColor("#d4a853");
         bool dark = false;
         bool tajweed = false;
+        bool tajweedLegend = false;
+        bool paperTexture = true;
     };
 
     // Single-buffer zero-swizzle fast path (directly produces GPU-ready RGBA8888_Premultiplied

@@ -1178,11 +1178,13 @@ struct PaperPlateKey {
     QRgb paperRgb = 0;
     QRgb edgeRgb = 0;
     bool dark = false;
+    bool textured = true;
     int variant = 0;
 
     bool operator==(const PaperPlateKey &o) const {
         return pw == o.pw && ph == o.ph && paperRgb == o.paperRgb
-            && edgeRgb == o.edgeRgb && dark == o.dark && variant == o.variant;
+            && edgeRgb == o.edgeRgb && dark == o.dark && textured == o.textured
+            && variant == o.variant;
     }
 };
 
@@ -1197,8 +1199,9 @@ QImage createTexturedPaperImage(int pw,
                                 qreal dpr,
                                 const MushafRenderer::Palette &palette,
                                 int pageNum) {
-    const int variant = (pageNum >= 0 ? pageNum : 0) & 3;
-    const PaperPlateKey key{pw, ph, palette.paper.rgb(), palette.paperEdge.rgb(), palette.dark, variant};
+    const int variant = palette.paperTexture ? ((pageNum >= 0 ? pageNum : 0) & 3) : 0;
+    const PaperPlateKey key{pw, ph, palette.paper.rgb(), palette.paperEdge.rgb(),
+                            palette.dark, palette.paperTexture, variant};
 
     static std::mutex s_plateMutex;
     static std::vector<PaperPlateEntry> s_plates;
@@ -1230,9 +1233,10 @@ QImage createTexturedPaperImage(int pw,
     const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
     // Calibrated amplitudes in sRGB [0..255] units: authentic uncoated 80gsm Mushaf paper tooth
     // without distracting digital noise or reducing calligraphy/Tajweed legibility!
-    const float formAmp  = palette.dark ? 1.85f : (isSepia ? 4.20f : 3.10f);
-    const float toothAmp = palette.dark ? 1.70f : (isSepia ? 3.25f : 2.55f);
-    const float fiberAmp = palette.dark ? 2.15f : (isSepia ? 5.10f : 3.90f);
+    const float texGain  = palette.paperTexture ? 1.0f : 0.0f;
+    const float formAmp  = (palette.dark ? 1.85f : (isSepia ? 4.20f : 3.10f)) * texGain;
+    const float toothAmp = (palette.dark ? 1.70f : (isSepia ? 3.25f : 2.55f)) * texGain;
+    const float fiberAmp = (palette.dark ? 2.15f : (isSepia ? 5.10f : 3.90f)) * texGain;
     const float vigAmp   = palette.dark ? 2.20f : (isSepia ? 4.40f : 3.20f);
 
     // Subtle warm cellulose color weighting (natural cotton fibers shift warm-amber, never flat grey).
@@ -1483,6 +1487,178 @@ QString MushafRenderer::arabicDigits(int value) {
 
 namespace {
 
+// Prints the Dar Al-Ma'rifah Tajweed color key directly onto the Mushaf paper margin
+// as part of the engraved page print:
+// - Right/odd spread page (spineSide == "left"):  the 4 Madd rules (2 cols x 2 rows)
+// - Left/even spread page (spineSide == "right"): the 4 Consonant/Ghunnah/Tafkheem/Qalqalah rules (2 cols x 2 rows)
+// - Single-page mode (spineSide empty):           all 8 rules compactly (4 cols x 2 rows)
+void paintPrintedTajweedLegend(QPainter *p,
+                               qreal padX,
+                               qreal targetW,
+                               qreal legendY,
+                               qreal legendH,
+                               const QString &spineSide,
+                               int themeMode,
+                               const MushafRenderer::Palette &palette) {
+    struct PrintedRule {
+        int cpalIdx;
+        int row;
+        int col;
+        const char *arabic;
+    };
+
+    static const PrintedRule kRightHalf[] = {
+        { 3, 0, 0, "مدّ ٦ حركات لزوماً" },
+        { 4, 0, 1, "مدّ ٢ أو ٤ أو ٦ جوازاً" },
+        { 9, 1, 0, "مدّ واجب ٤ أو ٥ حركات" },
+        { 5, 1, 1, "مدّ حركتان" },
+    };
+    static const PrintedRule kLeftHalf[] = {
+        { 6, 0, 0, "إخفاء، ومواقع الغنّة (حركتان)" },
+        { 7, 0, 1, "تفخيم" },
+        { 1, 1, 0, "إدغام، وما لا يُلفَظ" },
+        { 8, 1, 1, "قلقلة" },
+    };
+    static const PrintedRule kFullSingle[] = {
+        { 3, 0, 0, "مدّ ٦ حركات لزوماً" },
+        { 4, 0, 1, "مدّ ٢ أو ٤ أو ٦ جوازاً" },
+        { 6, 0, 2, "إخفاء، ومواقع الغنّة (حركتان)" },
+        { 7, 0, 3, "تفخيم" },
+        { 9, 1, 0, "مدّ واجب ٤ أو ٥ حركات" },
+        { 5, 1, 1, "مدّ حركتان" },
+        { 1, 1, 2, "إدغام، وما لا يُلفَظ" },
+        { 8, 1, 3, "قلقلة" },
+    };
+
+    const PrintedRule *rules = nullptr;
+    int ruleCount = 0;
+    int numCols = 2;
+    if (spineSide == QLatin1String("left")) {
+        rules = kRightHalf;
+        ruleCount = 4;
+        numCols = 2;
+    } else if (spineSide == QLatin1String("right")) {
+        rules = kLeftHalf;
+        ruleCount = 4;
+        numCols = 2;
+    } else {
+        rules = kFullSingle;
+        ruleCount = 8;
+        numCols = 4;
+    }
+
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
+
+    // Subtle engraved letterpress double top rule + delicate bottom hairline (no card fill).
+    QColor outerRule = palette.subtle;
+    outerRule.setAlphaF(palette.dark ? 0.36 : 0.34);
+    QColor innerRule = palette.subtle;
+    innerRule.setAlphaF(palette.dark ? 0.16 : 0.15);
+
+    p->setPen(QPen(outerRule, 0.85));
+    p->drawLine(QPointF(padX, legendY), QPointF(padX + targetW, legendY));
+    p->setPen(QPen(innerRule, 0.55));
+    p->drawLine(QPointF(padX, legendY + 2.1), QPointF(padX + targetW, legendY + 2.1));
+
+    QColor botRule = palette.subtle;
+    botRule.setAlphaF(palette.dark ? 0.24 : 0.22);
+    p->setPen(QPen(botRule, 0.7));
+    p->drawLine(QPointF(padX, legendY + legendH), QPointF(padX + targetW, legendY + legendH));
+
+    // Measure and auto-fit Amiri typography cleanly inside [padX, padX + targetW].
+    const qreal usableW = qMax(80.0, targetW - 10.0);
+    qreal fontPx = (numCols == 4)
+        ? qBound(8.5, targetW * 0.0205, 11.2)
+        : qBound(9.5, targetW * 0.0245, 12.6);
+
+    QFont legFont(QStringLiteral("Amiri"));
+    legFont.setHintingPreference(QFont::PreferNoHinting);
+
+    qreal colMaxW[4] = {0, 0, 0, 0};
+    qreal dotR = 3.0;
+    qreal dotGap = 5.0;
+    const qreal minColGap = (numCols == 4) ? 10.0 : 22.0;
+
+    auto measureAt = [&](qreal px) -> qreal {
+        legFont.setPixelSize(qMax(7, qRound(px)));
+        const QFontMetricsF fm(legFont);
+        dotR = qBound(2.3, px * 0.27, 3.4);
+        dotGap = qBound(3.5, px * 0.42, 5.5);
+        for (int c = 0; c < numCols; ++c)
+            colMaxW[c] = 0.0;
+        for (int i = 0; i < ruleCount; ++i) {
+            const qreal tw = fm.horizontalAdvance(QString::fromUtf8(rules[i].arabic));
+            colMaxW[rules[i].col] = qMax(colMaxW[rules[i].col], dotR * 2.0 + dotGap + tw);
+        }
+        qreal sum = 0.0;
+        for (int c = 0; c < numCols; ++c)
+            sum += colMaxW[c];
+        return sum + minColGap * qreal(numCols - 1);
+    };
+
+    qreal totalNeeded = measureAt(fontPx);
+    if (totalNeeded > usableW && totalNeeded > 1.0) {
+        fontPx = qMax(7.5, fontPx * (usableW / totalNeeded) * 0.98);
+        totalNeeded = measureAt(fontPx);
+    }
+
+    qreal sumCols = 0.0;
+    for (int c = 0; c < numCols; ++c)
+        sumCols += colMaxW[c];
+
+    // Distribute columns cleanly RTL: col 0 rightmost -> col N-1 leftmost.
+    qreal colRight[4] = {0, 0, 0, 0};
+    if (numCols == 2) {
+        const qreal slack = qMax(0.0, usableW - sumCols);
+        const qreal gap = qBound(minColGap, slack * 0.44, 68.0);
+        const qreal blockW = sumCols + gap;
+        const qreal blockRight = padX + (targetW + blockW) * 0.5;
+        colRight[0] = blockRight;
+        colRight[1] = blockRight - colMaxW[0] - gap;
+    } else {
+        const qreal gap = (numCols > 1)
+            ? qMax(6.0, (usableW - sumCols) / qreal(numCols - 1))
+            : 0.0;
+        qreal cursor = padX + targetW - 5.0;
+        for (int c = 0; c < numCols; ++c) {
+            colRight[c] = cursor;
+            cursor -= (colMaxW[c] + gap);
+        }
+    }
+
+    const qreal innerTop = legendY + 4.0;
+    const qreal innerH = qMax(14.0, legendH - 6.0);
+    const qreal rowH = innerH * 0.5;
+
+    QColor labelInk = palette.ink;
+    labelInk.setAlphaF(palette.dark ? 0.86 : 0.88);
+    p->setFont(legFont);
+
+    for (int i = 0; i < ruleCount; ++i) {
+        const PrintedRule &r = rules[i];
+        const qreal cellRight = colRight[r.col];
+        const qreal rowTop = innerTop + qreal(r.row) * rowH;
+        const qreal rowMidY = rowTop + rowH * 0.5;
+
+        // Printed Tajweed ink swatch dot on the right side of the RTL label.
+        const QColor swatch = QcfFontManager::tajweedColor(themeMode, r.cpalIdx);
+        p->setPen(Qt::NoPen);
+        p->setBrush(swatch);
+        p->drawEllipse(QPointF(cellRight - dotR, rowMidY + 0.4), dotR, dotR);
+
+        // Crisp Arabic rule label immediately to the left of the swatch dot.
+        const qreal textRight = cellRight - dotR * 2.0 - dotGap;
+        const qreal textW = qMax(12.0, colMaxW[r.col] - dotR * 2.0 - dotGap + 6.0);
+        p->setPen(labelInk);
+        p->drawText(QRectF(textRight - textW, rowTop - 2.0, textW, rowH + 4.0),
+                    Qt::AlignRight | Qt::AlignVCenter,
+                    QString::fromUtf8(r.arabic));
+    }
+
+    p->restore();
+}
+
 MushafRenderer::PageLayers renderPageCore(const QVariantMap &page,
                                           const QSize &logicalSize,
                                           qreal dpr,
@@ -1594,11 +1770,30 @@ MushafRenderer::PageLayers renderPageCore(const QVariantMap &page,
         p->restore();
     }
 
-    // -------------------- MINIMAL FOOTER (Page Number) --------------------
-    const qreal footerH = qMax(20.0, h * 0.032);
-    const qreal footerY = h - footerH - h * 0.018;
+    // -------------------- MINIMAL FOOTER (Page Number + Optional Carved Tajweed Key) --------------------
+    const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
+    const int themeMode = palette.dark ? 2 : (isSepia ? 1 : 0);
+    const bool showPrintedLegend = palette.tajweed && palette.tajweedLegend;
+
+    qreal footerH = qMax(20.0, h * 0.032);
+    qreal footerY = h - footerH - h * 0.018;
+    qreal bottomY = footerY - h * 0.010;
+
+    if (showPrintedLegend) {
+        footerH = qMax(18.0, h * 0.025);
+        footerY = h - footerH - h * 0.008;
+        const qreal legendH = qMax(34.0, h * 0.044);
+        const qreal legendY = footerY - legendH - h * 0.004;
+        bottomY = legendY - h * 0.008;
+
+        paintPrintedTajweedLegend(p, padX, targetW, legendY, legendH, spineSide, themeMode, palette);
+    }
+
     {
-        p->setFont(digitFont);
+        QFont pageNumFont = digitFont;
+        if (showPrintedLegend)
+            pageNumFont.setPixelSize(qMax(12, qRound(targetW * 0.027)));
+        p->setFont(pageNumFont);
         p->setPen(palette.subtle);
         p->drawText(QRectF(padX, footerY, targetW, footerH), Qt::AlignCenter, MushafRenderer::arabicDigits(pageNum));
     }
@@ -1607,7 +1802,6 @@ MushafRenderer::PageLayers renderPageCore(const QVariantMap &page,
     const QVariantList lines = page.value("lines").toList();
     const bool opening = (pageNum == 1 || pageNum == 2);
     const qreal topY = headerY + headerH + h * 0.010;
-    const qreal bottomY = footerY - h * 0.010;
     const qreal bodyH = qMax(100.0, bottomY - topY);
 
     QSet<QString> bookmarkedSet;
@@ -1620,8 +1814,6 @@ MushafRenderer::PageLayers renderPageCore(const QVariantMap &page,
     // -------------------- OFFICIAL KING FAHD COMPLEX QCF V4 RENDERER --------------------
     // Direct lock-free FreeType2 COLR/CPAL rasterizer: zero QFontDatabase / Fontconfig calls,
     // zero GUI-thread stalls, ~4-5 ms/page at 2.0x HiDPI, exact tight bitmap ink bounds for free!
-    const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
-    const int themeMode = palette.dark ? 2 : (isSepia ? 1 : 0);
     QcfPageFace qcfFace = QcfFontManager::instance().openPageFace(
         pageNum, themeMode, palette.tajweed, palette.ink);
 

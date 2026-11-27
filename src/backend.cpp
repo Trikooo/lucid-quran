@@ -146,6 +146,9 @@ void Backend::loadState() {
         m_page = page;
     m_singlePage = object.value("singlePage").toBool(false);
     m_tajweed = object.value("tajweed").toBool(false);
+    m_tajweedLegendPreferred = object.value("tajweedLegendPreferred").toBool(true);
+    m_tajweedLegend = m_tajweed ? object.value("tajweedLegend").toBool(m_tajweedLegendPreferred) : false;
+    m_paperTexture = object.value("paperTexture").toBool(true);
     m_savedPaperMode = qBound(0, object.value("paperMode").toInt(0), 2);
 
     for (const QJsonValue &value : object.value("bookmarks").toArray()) {
@@ -181,6 +184,9 @@ void Backend::saveNow() {
     object.insert("page", m_page);
     object.insert("singlePage", m_singlePage);
     object.insert("tajweed", m_tajweed);
+    object.insert("tajweedLegend", m_tajweedLegend);
+    object.insert("tajweedLegendPreferred", m_tajweedLegendPreferred);
+    object.insert("paperTexture", m_paperTexture);
     object.insert("paperMode", m_savedPaperMode);
 
     QJsonArray bookmarks;
@@ -226,12 +232,53 @@ void Backend::setTajweed(bool enabled) {
     if (enabled == m_tajweed)
         return;
     m_tajweed = enabled;
+    // First time enabling Tajweed colors shows the carved legend automatically (default preference = true).
+    // Turning Tajweed off always hides the legend; turning it back on restores the user's saved choice!
+    const bool wantLegend = m_tajweed ? m_tajweedLegendPreferred : false;
+    const bool legendChanged = (wantLegend != m_tajweedLegend);
+    m_tajweedLegend = wantLegend;
     emit tajweedChanged();
+    if (legendChanged)
+        emit tajweedLegendChanged();
     scheduleSave();
 }
 
 void Backend::toggleTajweed() {
     setTajweed(!m_tajweed);
+}
+
+void Backend::setTajweedLegend(bool enabled) {
+    m_tajweedLegendPreferred = enabled;
+    if (enabled && !m_tajweed) {
+        m_tajweed = true;
+        m_tajweedLegend = true;
+        emit tajweedChanged();
+        emit tajweedLegendChanged();
+        scheduleSave();
+        return;
+    }
+    const bool wantLegend = m_tajweed ? enabled : false;
+    if (wantLegend != m_tajweedLegend) {
+        m_tajweedLegend = wantLegend;
+        emit tajweedLegendChanged();
+    }
+    scheduleSave();
+}
+
+void Backend::toggleTajweedLegend() {
+    setTajweedLegend(!m_tajweedLegend);
+}
+
+void Backend::setPaperTexture(bool enabled) {
+    if (enabled == m_paperTexture)
+        return;
+    m_paperTexture = enabled;
+    emit paperTextureChanged();
+    scheduleSave();
+}
+
+void Backend::togglePaperTexture() {
+    setPaperTexture(!m_paperTexture);
 }
 
 int Backend::spreadStartFor(int page) const {

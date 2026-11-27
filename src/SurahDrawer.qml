@@ -82,7 +82,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: "#000000"
+        color: theme.scrim
         opacity: 0.48
 
         MouseArea {
@@ -132,9 +132,9 @@ Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 44
                 color: theme.surfaceRaised
-                border.color: filterInput.activeFocus ? "#c89e5a" : theme.surfaceBorder
+                border.color: filterInput.activeFocus ? theme.accent : theme.surfaceBorder
                 border.width: 1
-                radius: Math.max(4, Math.min(6, theme.radius))
+                radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -155,8 +155,8 @@ Item {
                     anchors.leftMargin: 14
                     anchors.rightMargin: 14
                     color: theme.uiText
-                    selectionColor: "#c89e5a"
-                    selectedTextColor: "#14100c"
+                    selectionColor: theme.accent
+                    selectedTextColor: theme.accentForeground
                     font.pixelSize: 14
                     selectByMouse: true
                     verticalAlignment: TextInput.AlignVCenter
@@ -183,7 +183,7 @@ Item {
                     readonly property bool isCurrent: index === root.currentIndex
                     width: list.width - 6
                     height: 62
-                    radius: Math.max(4, Math.min(6, theme.radius))
+                    radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
                     color: "transparent"
 
                     HoverHandler { id: rowHover }
@@ -191,15 +191,15 @@ Item {
                     Rectangle {
                         anchors.fill: parent
                         radius: parent.radius
-                        color: row.isCurrent ? "#c89e5a" : theme.uiText
-                        opacity: row.isCurrent ? 0.18 : (rowHover.hovered ? 0.06 : 0)
+                        color: row.isCurrent ? theme.accent : theme.uiText
+                        opacity: row.isCurrent ? 0.16 : (rowHover.hovered ? 0.06 : 0)
                     }
 
                     Rectangle {
                         anchors { left: parent.left; top: parent.top; bottom: parent.bottom; topMargin: 8; bottomMargin: 8 }
                         width: 3
                         radius: 1.5
-                        color: "#d4aa62"
+                        color: theme.accent
                         visible: row.isCurrent
                     }
 
@@ -211,7 +211,7 @@ Item {
 
                         Text {
                             text: modelData.number
-                            color: row.isCurrent ? "#d4aa62" : theme.uiMuted
+                            color: row.isCurrent ? theme.accent : theme.uiMuted
                             font.pixelSize: 12
                             font.family: "monospace"
                             font.bold: row.isCurrent
@@ -244,7 +244,7 @@ Item {
                             text: root.surahGlyphCode(modelData.number)
                             font.family: surahNameFontFamily
                             font.pixelSize: 28
-                            color: row.isCurrent ? "#d4aa62" : theme.uiText
+                            color: row.isCurrent ? theme.accent : theme.uiText
                             horizontalAlignment: Text.AlignRight
                             verticalAlignment: Text.AlignVCenter
                             Layout.alignment: Qt.AlignVCenter

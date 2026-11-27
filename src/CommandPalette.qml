@@ -98,7 +98,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: "#000000"
+        color: theme.scrim
         opacity: 0.56
 
         MouseArea {
@@ -113,7 +113,7 @@ Item {
         y: Math.max(40, Math.round(parent.height * 0.08))
         width: Math.min(parent.width - 56, 780)
         height: Math.min(parent.height - y - 40, 620)
-        radius: Math.max(6, Math.min(12, theme.radius))
+        radius: Math.max(8, Math.min(12, theme.panelRadius))
         color: theme.surface
         border.color: theme.surfaceBorder
         border.width: 1
@@ -129,9 +129,9 @@ Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 48
                 color: theme.surfaceRaised
-                border.color: input.activeFocus ? "#c89e5a" : theme.surfaceBorder
+                border.color: input.activeFocus ? theme.accent : theme.surfaceBorder
                 border.width: 1
-                radius: Math.max(4, Math.min(6, theme.radius))
+                radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -152,8 +152,8 @@ Item {
                     anchors.leftMargin: 14
                     anchors.rightMargin: 14
                     color: theme.uiText
-                    selectionColor: "#c89e5a"
-                    selectedTextColor: "#14100c"
+                    selectionColor: theme.accent
+                    selectedTextColor: theme.accentForeground
                     font.pixelSize: 16
                     selectByMouse: true
                     verticalAlignment: TextInput.AlignVCenter
@@ -183,7 +183,7 @@ Item {
                         readonly property bool isCurrent: index === root.currentIndex
                         width: list.width - 8
                         height: modelData.kind === "verse" ? 94 : 68
-                        radius: Math.max(4, Math.min(6, theme.radius))
+                        radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
                         color: "transparent"
 
                         HoverHandler { id: rowHover }
@@ -191,15 +191,15 @@ Item {
                         Rectangle {
                             anchors.fill: parent
                             radius: parent.radius
-                            color: row.isCurrent ? "#c89e5a" : theme.uiText
-                            opacity: row.isCurrent ? 0.18 : (rowHover.hovered ? 0.06 : 0)
+                            color: row.isCurrent ? theme.accent : theme.uiText
+                            opacity: row.isCurrent ? 0.16 : (rowHover.hovered ? 0.06 : 0)
                         }
 
                         Rectangle {
                             anchors { left: parent.left; top: parent.top; bottom: parent.bottom; topMargin: 8; bottomMargin: 8 }
                             width: 3
                             radius: 1.5
-                            color: "#d4aa62"
+                            color: theme.accent
                             visible: row.isCurrent
                         }
 
@@ -219,7 +219,7 @@ Item {
                                     text: modelData.kind === "verse"
                                           ? (modelData.surahName + " · " + modelData.key)
                                           : (modelData.title || "")
-                                    color: modelData.kind === "verse" ? "#d4aa62" : theme.uiText
+                                    color: modelData.kind === "verse" ? theme.accent : theme.uiText
                                     font.pixelSize: 13
                                     font.bold: true
                                     elide: Text.ElideRight
@@ -267,7 +267,7 @@ Item {
                                     text: root.surahGlyphCode(modelData.surah)
                                     font.family: surahNameFontFamily
                                     font.pixelSize: 28
-                                    color: "#d4aa62"
+                                    color: theme.accent
                                     horizontalAlignment: Text.AlignRight
                                     verticalAlignment: Text.AlignVCenter
                                 }
@@ -276,7 +276,7 @@ Item {
                                     visible: modelData.kind !== "surah" && Boolean(modelData.arabic)
                                     text: modelData.arabic || ""
                                     pixelSize: 20
-                                    color: "#d4aa62"
+                                    color: theme.accent
                                     horizontalAlignment: Text.AlignRight
                                 }
                             }

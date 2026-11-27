@@ -901,6 +901,8 @@ void BookCurlItem::setBackendObject(QObject *obj) {
         connect(m_backend, &Backend::turned, this, &BookCurlItem::onTurned);
         connect(m_backend, &Backend::viewModeChanged, this, &BookCurlItem::onBackendStateChanged);
         connect(m_backend, &Backend::tajweedChanged, this, &BookCurlItem::onBackendStateChanged);
+        connect(m_backend, &Backend::tajweedLegendChanged, this, &BookCurlItem::onBackendStateChanged);
+        connect(m_backend, &Backend::paperTextureChanged, this, &BookCurlItem::onBackendStateChanged);
         connect(m_backend, &Backend::selectionChanged, this, &BookCurlItem::onSelectionChanged);
         connect(m_backend, &Backend::bookmarksChanged, this, &BookCurlItem::onBackendStateChanged);
     }
@@ -992,6 +994,8 @@ MushafRenderer::Palette BookCurlItem::currentPalette() const {
         pal.dark = (m_theme->paperMode() == Theme::Night);
     }
     pal.tajweed = m_backend && m_backend->tajweed();
+    pal.tajweedLegend = m_backend && m_backend->tajweedLegend();
+    pal.paperTexture = !m_backend || m_backend->paperTexture();
     return pal;
 }
 

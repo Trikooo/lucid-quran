@@ -23,6 +23,8 @@ class Backend : public QObject {
     Q_PROPERTY(double progress READ progress NOTIFY changed)
     Q_PROPERTY(bool singlePage READ singlePage WRITE setSinglePage NOTIFY viewModeChanged)
     Q_PROPERTY(bool tajweed READ tajweed WRITE setTajweed NOTIFY tajweedChanged)
+    Q_PROPERTY(bool tajweedLegend READ tajweedLegend WRITE setTajweedLegend NOTIFY tajweedLegendChanged)
+    Q_PROPERTY(bool paperTexture READ paperTexture WRITE setPaperTexture NOTIFY paperTextureChanged)
     Q_PROPERTY(int savedPaperMode READ savedPaperMode CONSTANT)
     Q_PROPERTY(QString selectedKey READ selectedKey NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selectedVerse READ selectedVerse NOTIFY selectionChanged)
@@ -51,6 +53,12 @@ public:
     bool tajweed() const { return m_tajweed; }
     void setTajweed(bool enabled);
     Q_INVOKABLE void toggleTajweed();
+    bool tajweedLegend() const { return m_tajweedLegend; }
+    void setTajweedLegend(bool enabled);
+    Q_INVOKABLE void toggleTajweedLegend();
+    bool paperTexture() const { return m_paperTexture; }
+    void setPaperTexture(bool enabled);
+    Q_INVOKABLE void togglePaperTexture();
     int savedPaperMode() const { return m_savedPaperMode; }
     Q_INVOKABLE void savePaperMode(int mode);
 
@@ -101,6 +109,8 @@ signals:
     void turned(int fromPage, int toPage, int direction);
     void viewModeChanged();
     void tajweedChanged();
+    void tajweedLegendChanged();
+    void paperTextureChanged();
     void selectionChanged();
     void bookmarksChanged();
     void historyChanged();
@@ -185,6 +195,9 @@ private:
     int m_page = 1;
     bool m_singlePage = false;
     bool m_tajweed = false;
+    bool m_tajweedLegend = false;
+    bool m_tajweedLegendPreferred = true;
+    bool m_paperTexture = true;
     int m_savedPaperMode = 0;
     QTimer m_saveTimer;
 };

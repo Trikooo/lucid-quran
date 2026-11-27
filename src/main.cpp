@@ -176,6 +176,12 @@ int main(int argc, char *argv[]) {
                 QMetaObject::invokeMethod(root, "openBookmarks");
             else if (overlay == "help")
                 QMetaObject::invokeMethod(root, "openHelp");
+            else if (overlay == "settings")
+                QMetaObject::invokeMethod(root, "openSettings");
+            else if (overlay == "hud")
+                QMetaObject::invokeMethod(root, "openQuickHud");
+            else if (overlay == "perf")
+                QMetaObject::invokeMethod(root, "openPerfHud");
             else if (overlay == "tajweed")
                 QMetaObject::invokeMethod(root, "openTajweedLegend");
         });

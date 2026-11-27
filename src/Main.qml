@@ -24,16 +24,22 @@ ApplicationWindow {
         when: !win.flipping
     }
 
-    Material.theme: Material.Dark
+    Material.theme: theme.isDark ? Material.Dark : Material.Light
     Material.accent: theme.accent
-    Material.roundedScale: theme.radius
+    Material.roundedScale: theme.panelRadius
 
     readonly property bool overlayOpen: commandPalette.open || surahDrawer.open
                                         || bookmarksSheet.open || shortcutsModal.open
+                                        || settingsModal.open
     readonly property bool flipping: mushafBook.flipping
+    readonly property bool currentIsBookmarked: (backend.bookmarks.length >= 0) && (
+        backend.selectedKey !== ""
+        ? backend.isBookmarked(backend.selectedKey)
+        : backend.isPageBookmarked(backend.page))
     property string toastText: ""
     property bool statusVisible: false
     property bool showPerfHud: false
+    property bool quickHudVisible: false
     property string countBuffer: ""
     property bool pendingG: false
 
@@ -66,11 +72,37 @@ ApplicationWindow {
         shortcutsModal.show()
     }
 
+    function openSettings() {
+        closeAllOverlays()
+        clearPendingMotion()
+        settingsModal.show()
+    }
+
+    function openQuickHud() {
+        closeAllOverlays()
+        clearPendingMotion()
+        quickHudVisible = true
+    }
+
+    function openPerfHud() {
+        closeAllOverlays()
+        clearPendingMotion()
+        showPerfHud = true
+    }
+
+    function toggleQuickHud() {
+        clearPendingMotion()
+        if (overlayOpen)
+            closeAllOverlays()
+        quickHudVisible = !quickHudVisible
+    }
+
     function openTajweedLegend() {
         clearPendingMotion()
         if (overlayOpen)
             closeAllOverlays()
-        tajweedLegend.toggle()
+        backend.toggleTajweedLegend()
+        showToast(backend.tajweedLegend ? qsTr("Tajweed legend on") : qsTr("Tajweed legend off"))
     }
 
     function previewFlip(t) {
@@ -86,7 +118,7 @@ ApplicationWindow {
         if (surahDrawer.open) surahDrawer.close()
         if (bookmarksSheet.open) bookmarksSheet.close()
         if (shortcutsModal.open) shortcutsModal.close()
-        if (tajweedLegend.open) tajweedLegend.close()
+        if (settingsModal.open) settingsModal.close()
         rootMirror.forceActiveFocus()
     }
 
@@ -123,8 +155,8 @@ ApplicationWindow {
         clearPendingMotion()
         if (overlayOpen)
             closeAllOverlays()
-        else if (tajweedLegend.open)
-            tajweedLegend.close()
+        else if (quickHudVisible)
+            quickHudVisible = false
         else if (statusVisible)
             statusVisible = false
         else if (backend.selectedKey)
@@ -167,6 +199,7 @@ ApplicationWindow {
              : surahDrawer.open    ? "surahs"
              : bookmarksSheet.open ? "bookmarks"
              : shortcutsModal.open ? "help"
+             : settingsModal.open  ? "settings"
              : "none"
     }
 
@@ -199,9 +232,11 @@ ApplicationWindow {
         function onOpenSurahs()          { win.openSurahs() }
         function onOpenBookmarks()       { win.openBookmarks() }
         function onOpenHelp()            { win.openHelp() }
+        function onOpenSettings()        { win.openSettings() }
+        function onToggleQuickHud()      { win.toggleQuickHud() }
         function onOpenTajweedLegend()   { win.openTajweedLegend() }
         function onCyclePaperMode()      { win.clearPendingMotion(); theme.cyclePaperMode(); win.showToast(theme.paperModeName) }
-        function onToggleTajweed()       { win.clearPendingMotion(); backend.toggleTajweed(); win.showToast(backend.tajweed ? qsTr("Tajweed colors on · R for rules") : qsTr("Tajweed colors off")) }
+        function onToggleTajweed()       { win.clearPendingMotion(); backend.toggleTajweed(); win.showToast(backend.tajweed ? qsTr("Tajweed colors on · R for legend") : qsTr("Tajweed colors off")) }
         function onToggleViewMode()      { win.clearPendingMotion(); backend.toggleViewMode(); win.showToast(backend.singlePage ? qsTr("Single page") : qsTr("Two-page spread")) }
         function onToggleStatus()        { win.clearPendingMotion(); win.statusVisible = !win.statusVisible; if (win.statusVisible) statusAutoHide.restart() }
         function onToggleFullscreen()    { win.toggleFullscreen() }
@@ -264,78 +299,123 @@ ApplicationWindow {
         }
 
         // Live FPS & CPU/GPU frame-timing telemetry HUD (toggle with F3).
-        // Centered over the top spine margin so it never covers Surah or Juz' titles.
+        // Fixed width and fixed-width tabular columns so digits NEVER cause width flicker or jumps!
         Rectangle {
             id: perfHud
             anchors.top: parent.top
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.topMargin: 10
-            width: perfRow.implicitWidth + 20
+            anchors.topMargin: 5
+            width: 492
             height: 24
             radius: 12
-            color: Qt.rgba(0.06, 0.07, 0.09, mushafBook.perfActive ? 0.84 : 0.56)
-            border.color: Qt.rgba(1, 1, 1, mushafBook.perfActive ? 0.16 : 0.08)
+            color: theme.surface
+            border.color: theme.surfaceBorder
             border.width: 1
+            opacity: mushafBook.perfActive ? 0.96 : 0.88
             visible: win.showPerfHud && !win.overlayOpen
             z: 95
 
             Row {
-                id: perfRow
                 anchors.centerIn: parent
-                spacing: 8
+                spacing: 10
 
                 Rectangle {
                     width: 7
                     height: 7
                     radius: 3.5
                     anchors.verticalCenter: parent.verticalCenter
-                    color: !mushafBook.perfActive ? "#7f8899"
-                         : (mushafBook.fps >= 55 ? "#4ade80"
-                         : (mushafBook.fps >= 35 ? "#fbbf24" : "#f87171"))
+                    color: !mushafBook.perfActive ? theme.uiMuted
+                         : (mushafBook.fps >= 55 ? (theme.isDark ? "#4ade80" : "#15803d")
+                         : (mushafBook.fps >= 35 ? (theme.isDark ? "#fbbf24" : "#b45309")
+                                                 : (theme.isDark ? "#f87171" : "#b91c1c")))
                 }
 
                 Text {
+                    width: 66
                     anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignLeft
                     font.family: "monospace"
                     font.pixelSize: 11
                     font.bold: true
-                    color: !mushafBook.perfActive ? "#a8b0be"
-                         : (mushafBook.fps >= 55 ? "#4ade80"
-                         : (mushafBook.fps >= 35 ? "#fbbf24" : "#f87171"))
+                    color: !mushafBook.perfActive ? theme.uiMuted
+                         : (mushafBook.fps >= 55 ? (theme.isDark ? "#4ade80" : "#15803d")
+                         : (mushafBook.fps >= 35 ? (theme.isDark ? "#fbbf24" : "#b45309")
+                                                 : (theme.isDark ? "#f87171" : "#b91c1c")))
                     text: mushafBook.perfActive
-                          ? (mushafBook.fps + " FPS")
-                          : (mushafBook.fps > 0 ? ("IDLE · " + mushafBook.fps + " FPS") : "IDLE")
+                          ? (String(mushafBook.fps).padStart(3, " ") + " FPS")
+                          : (mushafBook.fps > 0 ? (String(mushafBook.fps).padStart(3, " ") + " IDLE") : "  — IDLE")
                 }
 
                 Text {
+                    width: 58
                     anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignRight
                     font.family: "monospace"
                     font.pixelSize: 11
-                    color: "#c8d0dc"
-                    text: (mushafBook.frameMs > 0 ? (mushafBook.frameMs.toFixed(1) + "ms") : "—")
-                          + " · CPU " + mushafBook.renderMs.toFixed(1) + "ms"
-                          + " · SG " + mushafBook.sgMs.toFixed(1) + "ms"
-                          + (mushafBook.activeSheets > 0 ? (" · " + mushafBook.activeSheets + "p") : "")
-                          + " · " + mushafBook.graphicsApi + " " + mushafBook.displayHz + "Hz"
+                    color: theme.uiText
+                    text: mushafBook.frameMs > 0 ? (mushafBook.frameMs.toFixed(1) + "ms") : "— ms"
+                }
+
+                Text {
+                    width: 84
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignRight
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                    color: theme.uiMuted
+                    text: "CPU " + mushafBook.renderMs.toFixed(1).padStart(4, " ") + "ms"
+                }
+
+                Text {
+                    width: 78
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignRight
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                    color: theme.uiMuted
+                    text: "SG " + mushafBook.sgMs.toFixed(1).padStart(4, " ") + "ms"
+                }
+
+                Text {
+                    width: 26
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignCenter
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                    color: mushafBook.activeSheets > 0 ? theme.accent : theme.uiMuted
+                    text: mushafBook.activeSheets + "p"
+                }
+
+                Text {
+                    width: 96
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignRight
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                    color: theme.uiMuted
+                    text: mushafBook.graphicsApi + " " + mushafBook.displayHz + "Hz"
                 }
             }
         }
 
         // Ephemeral numeric prefix pill (shows e.g. "42g" while typing a page number).
+        // Lifts cleanly above QuickHud when open so they never overlap even on narrow screens.
         Rectangle {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            anchors.margins: 18
+            anchors.rightMargin: 18
+            anchors.bottomMargin: win.quickHudVisible ? 60 : 18
             width: motionLabel.implicitWidth + 24
             height: 32
-            radius: Math.max(4, Math.min(8, theme.radius))
+            radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
             color: theme.surface
             border.color: theme.accent
             border.width: 1
-            opacity: (win.countBuffer.length > 0 || win.pendingG) ? 0.94 : 0
+            opacity: (!win.overlayOpen && (win.countBuffer.length > 0 || win.pendingG)) ? 0.96 : 0
             visible: opacity > 0
             z: 90
             Behavior on opacity { NumberAnimation { duration: 120 } }
+            Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
             Text {
                 id: motionLabel
@@ -343,26 +423,29 @@ ApplicationWindow {
                 text: win.pendingG ? "g…" : (win.countBuffer + "g")
                 font.family: "monospace"
                 font.pixelSize: 13
+                font.bold: true
                 color: theme.accent
             }
         }
 
         // Ephemeral status pill (on-demand via I, or when a verse is focused).
+        // Strictly mutually exclusive with toast and always stacks cleanly above QuickHud.
         Rectangle {
             id: statusPill
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 16
-            width: statusText.implicitWidth + 28
+            anchors.bottomMargin: win.quickHudVisible ? 60 : 16
+            width: Math.min(parent.width - 40, statusText.implicitWidth + 28)
             height: 32
-            radius: Math.max(4, Math.min(16, theme.radius > 0 ? theme.radius : 16))
+            radius: 16
             color: theme.surface
             border.color: theme.surfaceBorder
             border.width: 1
-            opacity: (!win.overlayOpen && win.toastText === "" && (win.statusVisible || backend.selectedKey !== "")) ? 0.92 : 0
+            opacity: (!win.overlayOpen && win.toastText === "" && (win.statusVisible || backend.selectedKey !== "")) ? 0.95 : 0
             visible: opacity > 0
-            z: 80
+            z: 88
             Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+            Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
             Text {
                 id: statusText
@@ -373,27 +456,29 @@ ApplicationWindow {
                          : (backend.surahName + " · " + qsTr("Juz %1").arg(backend.juz)
                             + " · " + qsTr("Page %1 of %2").arg(backend.pageLabel).arg(backend.totalPages)
                             + " · " + Math.round(backend.progress * 100) + "%"))
-                color: backend.selectedKey ? "#d4aa62" : theme.uiText
+                color: backend.selectedKey ? theme.accent : theme.uiText
                 font.pixelSize: 12
+                font.bold: backend.selectedKey !== ""
             }
         }
 
-        // Whisper-quiet toast pill.
+        // Whisper-quiet toast pill (always sits cleanly above QuickHud when open; hides behind modals).
         Rectangle {
             id: toast
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 16
-            width: toastLabel.implicitWidth + 28
+            anchors.bottomMargin: win.quickHudVisible ? 60 : 16
+            width: Math.min(parent.width - 40, toastLabel.implicitWidth + 28)
             height: 32
-            radius: Math.max(4, Math.min(16, theme.radius > 0 ? theme.radius : 16))
+            radius: 16
             color: theme.surfaceRaised
             border.color: theme.surfaceBorder
             border.width: 1
-            opacity: win.toastText !== "" ? 0.95 : 0
+            opacity: (!win.overlayOpen && win.toastText !== "") ? 0.96 : 0
             visible: opacity > 0
-            z: 200
+            z: 96
             Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+            Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
             Text {
                 id: toastLabel
@@ -402,6 +487,38 @@ ApplicationWindow {
                 color: theme.uiText
                 font.pixelSize: 12
             }
+        }
+
+        // Beginner-friendly Quick Action HUD (revealed via Ctrl+. with explicit Hide button).
+        QuickHud {
+            id: quickHud
+            anchors.fill: parent
+            open: win.quickHudVisible && !win.overlayOpen
+            pageBookmarked: win.currentIsBookmarked
+            onPreviousPageRequested: { win.clearPendingMotion(); backend.previousTurn() }
+            onNextPageRequested: { win.clearPendingMotion(); backend.nextTurn() }
+            onSearchRequested: win.openSearch("")
+            onSurahsRequested: win.openSurahs()
+            onBookmarksRequested: win.openBookmarks()
+            onBookmarkToggleRequested: win.toggleBookmarkAction()
+            onTajweedToggleRequested: {
+                win.clearPendingMotion()
+                backend.toggleTajweed()
+                win.showToast(backend.tajweed ? qsTr("Tajweed colors on · R for legend") : qsTr("Tajweed colors off"))
+            }
+            onViewModeToggleRequested: {
+                win.clearPendingMotion()
+                backend.toggleViewMode()
+                win.showToast(backend.singlePage ? qsTr("Single page") : qsTr("Two-page spread"))
+            }
+            onPaperCycleRequested: {
+                win.clearPendingMotion()
+                theme.cyclePaperMode()
+                win.showToast(theme.paperModeName)
+            }
+            onSettingsRequested: win.openSettings()
+            onShortcutsRequested: win.openHelp()
+            onHideRequested: win.quickHudVisible = false
         }
 
         CommandPalette {
@@ -427,15 +544,22 @@ ApplicationWindow {
             anchors.fill: parent
         }
 
-        TajweedLegend {
-            id: tajweedLegend
+        SettingsModal {
+            id: settingsModal
             anchors.fill: parent
+            quickHudVisible: win.quickHudVisible
+            perfHudVisible: win.showPerfHud
+            isFullscreen: win.visibility === Window.FullScreen
+            onToggleQuickHudRequested: win.quickHudVisible = !win.quickHudVisible
+            onTogglePerfHudRequested: win.showPerfHud = !win.showPerfHud
+            onToggleFullscreenRequested: win.toggleFullscreen()
+            onOpenShortcutsRequested: win.openHelp()
         }
 
         // Fatal data error modal.
         Rectangle {
             anchors.fill: parent
-            color: "#000000"
+            color: theme.scrim
             opacity: 0.65
             visible: backend.error !== ""
             z: 300
@@ -449,7 +573,7 @@ ApplicationWindow {
             color: theme.surface
             border.color: theme.surfaceBorder
             border.width: 1
-            radius: theme.radius
+            radius: theme.panelRadius
             z: 301
 
             Column {

@@ -79,7 +79,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: "#000000"
+        color: theme.scrim
         opacity: 0.56
 
         MouseArea {
@@ -93,7 +93,7 @@ Item {
         anchors.centerIn: parent
         width: Math.min(parent.width - 56, 680)
         height: Math.min(parent.height - 56, 600)
-        radius: Math.max(6, Math.min(12, theme.radius))
+        radius: Math.max(8, Math.min(12, theme.panelRadius))
         color: theme.surface
         border.color: theme.surfaceBorder
         border.width: 1
@@ -128,7 +128,7 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 54
-                radius: Math.max(4, Math.min(6, theme.radius))
+                radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
                 color: theme.surfaceRaised
                 border.color: theme.surfaceBorder
                 border.width: 1
@@ -171,7 +171,7 @@ Item {
                             width: parent.width * backend.progress
                             height: parent.height
                             radius: 2
-                            color: "#c89e5a"
+                            color: theme.accent
                         }
                     }
                 }
@@ -197,7 +197,7 @@ Item {
                         readonly property bool isCurrent: index === root.currentIndex
                         width: list.width - 8
                         height: modelData.kind === "verse" ? 96 : 64
-                        radius: Math.max(4, Math.min(6, theme.radius))
+                        radius: Math.max(6, Math.min(8, theme.panelRadius - 2))
                         color: "transparent"
 
                         HoverHandler { id: rowHover }
@@ -205,15 +205,15 @@ Item {
                         Rectangle {
                             anchors.fill: parent
                             radius: parent.radius
-                            color: row.isCurrent ? "#c89e5a" : theme.uiText
-                            opacity: row.isCurrent ? 0.18 : (rowHover.hovered ? 0.06 : 0)
+                            color: row.isCurrent ? theme.accent : theme.uiText
+                            opacity: row.isCurrent ? 0.16 : (rowHover.hovered ? 0.06 : 0)
                         }
 
                         Rectangle {
                             anchors { left: parent.left; top: parent.top; bottom: parent.bottom; topMargin: 8; bottomMargin: 8 }
                             width: 3
                             radius: 1.5
-                            color: "#d4aa62"
+                            color: theme.accent
                             visible: row.isCurrent
                         }
 
@@ -231,7 +231,7 @@ Item {
 
                                 Text {
                                     text: modelData.reference || ""
-                                    color: "#d4aa62"
+                                    color: theme.accent
                                     font.pixelSize: 13
                                     font.bold: true
                                 }

@@ -33,9 +33,10 @@ Item {
 
         Text {
             text: kr.keys
-            color: "#d4aa62"
+            color: theme.accent
             font.pixelSize: 11
             font.family: "monospace"
+            font.bold: true
             Layout.minimumWidth: 116
         }
 
@@ -59,7 +60,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: "#000000"
+        color: theme.scrim
         opacity: 0.56
 
         MouseArea {
@@ -71,8 +72,8 @@ Item {
     Rectangle {
         anchors.centerIn: parent
         width: Math.min(parent.width - 56, 780)
-        height: Math.min(parent.height - 56, 540)
-        radius: Math.max(6, Math.min(12, theme.radius))
+        height: Math.min(parent.height - 56, 560)
+        radius: Math.max(8, Math.min(12, theme.panelRadius))
         color: theme.surface
         border.color: theme.surfaceBorder
         border.width: 1
@@ -137,8 +138,10 @@ Item {
                     KeyRow { keys: "Y"; label: qsTr("Copy focused verse or current page") }
                     KeyRow { keys: "T"; label: qsTr("Cycle paper palette (Paper / Night / Sepia)") }
                     KeyRow { keys: "C  ⇧T"; label: qsTr("Toggle Tajweed colors") }
-                    KeyRow { keys: "R  ⇧C"; label: qsTr("Ahkam al-Tajweed color legend") }
+                    KeyRow { keys: "R  ⇧C"; label: qsTr("Toggle printed Tajweed legend") }
                     KeyRow { keys: "V"; label: qsTr("Toggle two-page spread / single page") }
+                    KeyRow { keys: ",  Ctrl+,"; label: qsTr("Open settings") }
+                    KeyRow { keys: "Ctrl+."; label: qsTr("Toggle quick action bar") }
                     KeyRow { keys: "I"; label: qsTr("Show reading status") }
                     KeyRow { keys: "F  F11"; label: qsTr("Toggle fullscreen") }
                     KeyRow { keys: "F3"; label: qsTr("Toggle FPS & performance HUD") }

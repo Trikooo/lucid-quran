@@ -26,6 +26,7 @@ private slots:
     void omniSearch();
     void surahFilter();
     void pageAndVerseBookmarksPersist();
+    void tajweedLegendPersistence();
     void selectionNavigation();
     void themeAndPaperPalettes();
     void themeFollowsHyprlandRounding();
@@ -278,24 +279,98 @@ void QuranTests::selectionNavigation()
     QCOMPARE(backend.selectedKey(), QString());
 }
 
+void QuranTests::tajweedLegendPersistence()
+{
+    QTemporaryDir state;
+    {
+        Backend b(":/data/mushaf.json", state.path());
+        QVERIFY(!b.tajweed());
+        QVERIFY(!b.tajweedLegend());
+        QVERIFY(b.paperTexture());
+
+        // First time enabling Tajweed colors -> carved legend appears automatically!
+        b.toggleTajweed();
+        QVERIFY(b.tajweed());
+        QVERIFY(b.tajweedLegend());
+
+        // User turns legend OFF -> choice is remembered.
+        b.toggleTajweedLegend();
+        QVERIFY(b.tajweed());
+        QVERIFY(!b.tajweedLegend());
+
+        // Turning Tajweed OFF and back ON respects the user's OFF preference!
+        b.toggleTajweed();
+        QVERIFY(!b.tajweed());
+        QVERIFY(!b.tajweedLegend());
+        b.toggleTajweed();
+        QVERIFY(b.tajweed());
+        QVERIFY(!b.tajweedLegend());
+
+        // User turns legend ON again -> turning Tajweed OFF hides legend automatically!
+        b.toggleTajweedLegend();
+        QVERIFY(b.tajweedLegend());
+        b.toggleTajweed();
+        QVERIFY(!b.tajweed());
+        QVERIFY(!b.tajweedLegend());
+
+        // Turning Tajweed back ON restores legend ON!
+        b.toggleTajweed();
+        QVERIFY(b.tajweed());
+        QVERIFY(b.tajweedLegend());
+
+        // Turn legend OFF and test persistence across reload.
+        b.toggleTajweedLegend();
+        QVERIFY(!b.tajweedLegend());
+        b.setPaperTexture(false);
+    }
+
+    // Reopen persisted state: Tajweed ON, legend OFF (remembered), paperTexture OFF.
+    {
+        Backend b(":/data/mushaf.json", state.path());
+        QVERIFY(b.tajweed());
+        QVERIFY(!b.tajweedLegend());
+        QVERIFY(!b.paperTexture());
+
+        // Toggling colors OFF then ON still remembers user's OFF choice after restart!
+        b.toggleTajweed();
+        QVERIFY(!b.tajweed());
+        QVERIFY(!b.tajweedLegend());
+        b.toggleTajweed();
+        QVERIFY(b.tajweed());
+        QVERIFY(!b.tajweedLegend());
+    }
+}
+
 void QuranTests::themeAndPaperPalettes()
 {
     QTemporaryDir dir;
     Theme theme(dir.path());
-    QCOMPARE(theme.accent(), QString("#d4a853"));
     QCOMPARE(theme.paperMode(), int(Theme::Cream));
+    QVERIFY(!theme.isDark());
+    QCOMPARE(theme.accent(), QString("#9e6f27"));
+    QCOMPARE(theme.surface(), QString("#f7f1e3"));
+
     theme.cyclePaperMode();
     QCOMPARE(theme.paperMode(), int(Theme::Night));
+    QVERIFY(theme.isDark());
+    QCOMPARE(theme.accent(), QString("#d4a853"));
+    QCOMPARE(theme.surface(), QString("#171920"));
+
     theme.cyclePaperMode();
     QCOMPARE(theme.paperMode(), int(Theme::Sepia));
+    QVERIFY(!theme.isDark());
+    QCOMPARE(theme.accent(), QString("#8f5f1e"));
+    QCOMPARE(theme.surface(), QString("#ede2ca"));
+
     theme.cyclePaperMode();
     QCOMPARE(theme.paperMode(), int(Theme::Cream));
 
+    // Unified app theme is independent of external Omarchy colors.toml files!
     QVERIFY(QDir(dir.path()).mkpath("theme"));
     writeFile(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\nbackground = \"#101218\"\n");
     Theme custom(dir.path());
-    QCOMPARE(custom.accent(), QString("#112233"));
-    QCOMPARE(custom.accentForeground(), QString("white"));
+    QCOMPARE(custom.accent(), QString("#9e6f27"));
+    QCOMPARE(custom.surface(), QString("#f7f1e3"));
 }
 
 void QuranTests::themeFollowsHyprlandRounding()
@@ -542,6 +617,18 @@ void QuranTests::qmlKeyboardFlipping()
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPoint(440, 450));
     QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
     QCOMPARE(backend.page(), 603);
+
+    // Quick Action HUD toggle via Ctrl+. and Settings modal via ',' / Esc.
+    QCOMPARE(window->property("quickHudVisible").toBool(), false);
+    QTest::keyClick(window, Qt::Key_Period, Qt::ControlModifier);
+    QTRY_COMPARE(window->property("quickHudVisible").toBool(), true);
+    QTest::keyClick(window, Qt::Key_Period, Qt::ControlModifier);
+    QTRY_COMPARE(window->property("quickHudVisible").toBool(), false);
+
+    QTest::keyClick(window, Qt::Key_Comma);
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("settings"));
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_COMPARE(keyRouter.activeModal(), QStringLiteral("none"));
 }
 
 QTEST_MAIN(QuranTests)

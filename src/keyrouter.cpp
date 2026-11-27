@@ -55,6 +55,8 @@ int resolveShortcutKey(const QKeyEvent *ke) {
         case 48: return Qt::Key_B;
         case 49: return Qt::Key_N;
         case 50: return Qt::Key_M;
+        case 51: return Qt::Key_Comma;
+        case 52: return Qt::Key_Period;
         case 53: return shift ? Qt::Key_Question : Qt::Key_Slash;
         default: break;
         }
@@ -102,6 +104,8 @@ int resolveShortcutKey(const QKeyEvent *ke) {
     case 0x0631: return Qt::Key_V; // ر
     case 0x0649: return Qt::Key_N; // ى
     case 0x0629: return Qt::Key_M; // ة
+    case 0x0648: return Qt::Key_Comma;  // و
+    case 0x0632: return Qt::Key_Period; // ز
     case 0x0638: return shift ? Qt::Key_Question : Qt::Key_Slash; // ظ
     case 0x061F: return Qt::Key_Question; // ؟
     default: break;
@@ -180,6 +184,14 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
         return true; // swallow stray keys while help sheet is open
     }
 
+    if (m_activeModal == QLatin1String("settings")) {
+        if (key == Qt::Key_Comma) {
+            emit modalClose();
+            return true;
+        }
+        return true; // swallow stray reading keys while settings page is open
+    }
+
     // Unified list navigation across Search, Surahs, and Bookmarks regardless of inner focus.
     if (key == Qt::Key_Down || (ctrl && key == Qt::Key_N) || (ctrl && key == Qt::Key_J)) {
         emit modalMove(1);
@@ -254,6 +266,14 @@ bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QStr
     if (ctrl) {
         if (key == Qt::Key_K || key == Qt::Key_P) {
             emit openSearch(QString());
+            return true;
+        }
+        if (key == Qt::Key_Period) {
+            emit toggleQuickHud();
+            return true;
+        }
+        if (key == Qt::Key_Comma) {
+            emit openSettings();
             return true;
         }
         if (key == Qt::Key_O) {
@@ -366,6 +386,10 @@ bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QStr
     }
     if (key == Qt::Key_Question || text == QLatin1String("?")) {
         emit openHelp();
+        return true;
+    }
+    if (!shift && key == Qt::Key_Comma) {
+        emit openSettings();
         return true;
     }
     if (!shift && key == Qt::Key_T) {

@@ -13,14 +13,8 @@
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     : QObject(parent),
-      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
-    m_debounce.setSingleShot(true);
-    m_debounce.setInterval(80);
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
-    connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
-
-    // Ask hyprctl for Hyprland's effective window rounding so panels match the desktop.
+      m_directory(directory) {
+    // Ask hyprctl for Hyprland's effective window rounding so outer chrome harmonizes when set.
     m_hyprctl = !hyprctl.isEmpty() ? hyprctl
               : directory.isEmpty() && !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
                   ? QStandardPaths::findExecutable("hyprctl") : QString();
@@ -42,7 +36,8 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     connect(&m_roundingPoll, &QTimer::timeout, this, &Theme::refreshRounding);
     if (!m_hyprctl.isEmpty())
         m_roundingPoll.start();
-    reload();
+    applyUnifiedPalette();
+    refreshRounding();
 }
 
 Theme::~Theme() {
@@ -73,10 +68,11 @@ QString Theme::readColor(const QString &path, const QString &key, const QString 
 }
 
 QString Theme::accentForeground() const {
-    const QColor c(m_accent);
-    auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
-    const double luminance = .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
-    return luminance > .179 ? "black" : "white";
+    switch (m_paperMode) {
+    case Night: return "#14110c";
+    case Sepia: return "#fffaf0";
+    default:    return "#fffdf7";
+    }
 }
 
 void Theme::setPaperMode(int mode) {
@@ -84,7 +80,9 @@ void Theme::setPaperMode(int mode) {
     if (normalized == m_paperMode)
         return;
     m_paperMode = normalized;
+    applyUnifiedPalette();
     emit paperChanged();
+    emit changed();
 }
 
 void Theme::cyclePaperMode() {
@@ -101,17 +99,17 @@ QString Theme::paperModeName() const {
 
 QString Theme::desk() const {
     switch (m_paperMode) {
-    case Night: return "#0a0b0e";
-    case Sepia: return "#171411";
-    default: return "#111216";
+    case Night: return "#090a0d";
+    case Sepia: return "#16120e";
+    default: return "#141210";
     }
 }
 
 QString Theme::deskEdge() const {
     switch (m_paperMode) {
-    case Night: return "#050608";
-    case Sepia: return "#0e0c0a";
-    default: return "#090a0d";
+    case Night: return "#040507";
+    case Sepia: return "#0d0a08";
+    default: return "#0c0b09";
     }
 }
 
@@ -155,45 +153,34 @@ QString Theme::spineShade() const {
     }
 }
 
-void Theme::reload() {
-    refreshRounding();
-    const auto paths = m_watcher.files() + m_watcher.directories();
-    if (!paths.isEmpty())
-        m_watcher.removePaths(paths);
-
-    QString ancestor = m_directory;
-    while (!QFileInfo::exists(ancestor) && ancestor != "/")
-        ancestor = QFileInfo(ancestor).absolutePath();
-    QStringList candidates{ancestor, QFileInfo(ancestor).absolutePath(), m_directory,
-                           m_directory + "/theme", m_directory + "/theme/colors.toml"};
-    candidates.removeDuplicates();
-    for (const auto &path : candidates)
-        if (QFileInfo::exists(path))
-            m_watcher.addPath(path);
-
-    const QString colors = m_directory + "/theme/colors.toml";
-    const QString accent = readColor(colors, "accent", "#d4a853");
-    const QString surface = readColor(colors, "background", "#16181f");
-    const QString raised = readColor(colors, "lighter_background", "#1f222c");
-    const QString border = readColor(colors, "selection", "#2e3342");
-    const QString text = readColor(colors, "foreground", "#e4e7f0");
-    QString muted = "#8a91a6";
-    if (QFileInfo::exists(colors)) {
-        const QColor fg(text), bg(surface);
-        const QColor blended(qRound(fg.red() * 0.62 + bg.red() * 0.38),
-                             qRound(fg.green() * 0.62 + bg.green() * 0.38),
-                             qRound(fg.blue() * 0.62 + bg.blue() * 0.38));
-        muted = blended.name(QColor::HexRgb);
-    }
-
-    if (accent != m_accent || surface != m_surface || raised != m_surfaceRaised
-        || border != m_surfaceBorder || text != m_uiText || muted != m_uiMuted) {
-        m_accent = accent;
-        m_surface = surface;
-        m_surfaceRaised = raised;
-        m_surfaceBorder = border;
-        m_uiText = text;
-        m_uiMuted = muted;
-        emit changed();
+void Theme::applyUnifiedPalette() {
+    switch (m_paperMode) {
+    case Night:
+        m_accent        = "#d4a853";
+        m_surface       = "#171920";
+        m_surfaceRaised = "#20232d";
+        m_surfaceBorder = "#303545";
+        m_uiText        = "#ece6d9";
+        m_uiMuted       = "#9297a8";
+        m_scrim         = "#040507";
+        break;
+    case Sepia:
+        m_accent        = "#8f5f1e";
+        m_surface       = "#ede2ca";
+        m_surfaceRaised = "#e2d3b5";
+        m_surfaceBorder = "#c8b38d";
+        m_uiText        = "#231a10";
+        m_uiMuted       = "#6c5941";
+        m_scrim         = "#15100a";
+        break;
+    default: // Cream (Mushaf Paper)
+        m_accent        = "#9e6f27";
+        m_surface       = "#f7f1e3";
+        m_surfaceRaised = "#ede4d0";
+        m_surfaceBorder = "#d5c7ab";
+        m_uiText        = "#1f1912";
+        m_uiMuted       = "#6f624d";
+        m_scrim         = "#14100a";
+        break;
     }
 }
