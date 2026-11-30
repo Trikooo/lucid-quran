@@ -9,7 +9,7 @@ license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-svg' 'qt6-wayland' 'zstd')
 makedepends=('gcc' 'make')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('a49cb349e3bf6e96ce78f47c21ff4939f434353f66822100dad797808a68fb2c')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
