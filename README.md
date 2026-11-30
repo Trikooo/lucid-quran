@@ -1,6 +1,8 @@
 # Quran
 
-![Quran fullscreen Madinah mushaf](screenshot.png)
+![Page-turn animation in two-page spread](docs/screenshot-page-turn.jpg)
+
+![Keyboard shortcuts overlay](docs/screenshot-shortcuts.jpg)
 
 A keyboard-driven native C++17 and Qt 6 Quick reader for the **604-page, 15-line Madinah mushaf** in **DigitalKhatt New Madina** (Uthman Taha calligraphy) with authentic Arabic kashida justification, a 3D physical page-turn animation, zero chrome, and zero page decorations.
 
