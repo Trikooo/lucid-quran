@@ -1,0 +1,26 @@
+# Maintainer: Yacine Zendaoui <trikooplays@gmail.com>
+pkgname=quran
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Fullscreen keyboard-driven Quran reader in the Madinah mushaf layout'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Trikooo/quran'
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-svg' 'qt6-wayland' 'zstd')
+makedepends=('gcc' 'make')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  ./bin/build
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  install -Dm755 build/quran "$pkgdir/usr/bin/quran"
+  install -Dm644 data/qcf_v4.pack "$pkgdir/usr/share/quran/qcf_v4.pack"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 pkgbuild/quran.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/quran.svg"
+  install -Dm644 pkgbuild/quran.desktop "$pkgdir/usr/share/applications/quran.desktop"
+}
