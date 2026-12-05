@@ -92,15 +92,13 @@ void updateColoredNode(QSGGeometryNode *node, const QVector<QSGGeometry::Colored
     const int n = verts.size();
     if (n == 0) {
         if (geom->vertexCount() != 0) {
-            geom->setVertexCount(0);
+            geom->allocate(0);
             node->markDirty(QSGNode::DirtyGeometry);
         }
         return;
     }
-    if (geom->vertexCount() < n)
+    if (geom->vertexCount() != n)
         geom->allocate(n);
-    else if (geom->vertexCount() != n)
-        geom->setVertexCount(n);
     memcpy(geom->vertexData(), verts.constData(), size_t(n) * sizeof(QSGGeometry::ColoredPoint2D));
     node->markDirty(QSGNode::DirtyGeometry);
 }
@@ -127,16 +125,14 @@ void updateTexturedNode(QSGGeometryNode *node,
 
     if (n == 0) {
         if (geom->vertexCount() != 0) {
-            geom->setVertexCount(0);
+            geom->allocate(0);
             node->markDirty(QSGNode::DirtyGeometry);
         }
         return;
     }
 
-    if (geom->vertexCount() < n)
+    if (geom->vertexCount() != n)
         geom->allocate(n);
-    else if (geom->vertexCount() != n)
-        geom->setVertexCount(n);
     memcpy(geom->vertexData(), verts.constData(), size_t(n) * sizeof(QSGGeometry::TexturedPoint2D));
     node->markDirty(QSGNode::DirtyGeometry);
 }
@@ -172,16 +168,14 @@ void updateCurlQuadNode(QSGGeometryNode *node,
     QSGGeometry *geom = node->geometry();
     if (!active || !frontTex || !backTex || localSubRect.width() < 1.0 || localSubRect.height() < 1.0) {
         if (geom->vertexCount() != 0) {
-            geom->setVertexCount(0);
+            geom->allocate(0);
             node->markDirty(QSGNode::DirtyGeometry);
         }
         return;
     }
 
-    if (geom->vertexCount() < 6)
+    if (geom->vertexCount() != 6)
         geom->allocate(6);
-    else if (geom->vertexCount() != 6)
-        geom->setVertexCount(6);
 
     auto *v = geom->vertexDataAsTexturedPoint2D();
     const float lx0 = float(localSubRect.left());
