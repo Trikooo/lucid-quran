@@ -885,6 +885,10 @@ void BookCurlItem::stepFrame() {
     onVsyncTick();
 }
 
+void BookCurlItem::setKeyRepeatHeld(bool held) {
+    m_keyRepeatHeld = held;
+}
+
 QObject *BookCurlItem::backendObject() const { return m_backend; }
 
 void BookCurlItem::setBackendObject(QObject *obj) {
@@ -1776,27 +1780,61 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
     const bool wasFlipping = flipping();
     const int newDir = direction >= 0 ? 1 : -1;
     const qint64 nowMs = m_frameClock.elapsed();
-    const qint64 gapMs = (m_lastTurnReqMs > 0) ? (nowMs - m_lastTurnReqMs) : 9999;
     m_lastTurnReqMs = nowMs;
-
-    // Cleanly settle opposite-direction curls & pending queue on direction reversals.
-    if ((!m_curls.isEmpty() && m_curls.first().dir != newDir)
-        || (!m_pendingLaunches.isEmpty() && m_pendingLaunches.first().dir != newDir)) {
-        m_pendingLaunches.clear();
-        m_windIntensity *= 0.25;
-        m_gustHoldSec *= 0.25;
-        m_gustMomentum *= 0.25;
-        while (!m_curls.isEmpty()) {
-            finalizeCurl(m_curls.first());
-            m_curls.removeFirst();
-        }
-    }
 
     const bool single = m_backend->singlePage();
     const int stepSize = single ? 1 : 2;
     const int startUnit = single ? fromPage : m_backend->spreadStartFor(fromPage);
     const int endUnit   = single ? toPage   : m_backend->spreadStartFor(toPage);
     const int turnDelta = std::abs(endUnit - startUnit) / stepSize;
+
+    // Mid-air keyboard animation cancelling & re-reversing:
+    // If a single sheet is airborne between A <-> B and the user taps the opposite arrow key,
+    // reverse THAT EXACT SHEET smoothly back in mid-air with 0.0 px jump instead of snapping
+    // it finished and spawning a brand-new flip!
+    if (turnDelta == 1 && m_curls.size() == 1 && m_pendingLaunches.isEmpty() && !m_curls.first().interactive) {
+        ActiveCurl &c = m_curls.first();
+        if (c.dir != newDir && c.phase < 0.96 && (!c.useSpring || c.springTarget > 0.5)) {
+            c.phase = qBound(0.002, c.progress, 0.998);
+            c.dragLiftY = c.fingerLocal.y() - c.grabLocal.y();
+            c.useSpring = true;
+            c.springTarget = 0.0;
+            c.commitOnFinish = false;
+            c.backendCommitted = false; // Backend already moved back to origin page
+            c.phaseVel = -qMax(1.8, c.speed * 0.45);
+            c.windStrength = 0.0;
+            m_windIntensity = 0.0;
+            m_gustMomentum = 0.0;
+            m_gustHoldSec = 0.0;
+            startAnimLoop();
+            update();
+            return;
+        }
+        if (c.dir == newDir && c.useSpring && c.springTarget <= 0.01) {
+            c.springTarget = 1.0;
+            c.commitOnFinish = true;
+            c.backendCommitted = true; // Backend already moved back to target page
+            c.phaseVel = qMax(2.2, std::abs(c.phaseVel) * 0.5);
+            c.windStrength = 0.0;
+            startAnimLoop();
+            update();
+            return;
+        }
+    }
+
+    // Cleanly settle opposite-direction curls & pending queue on direction reversals
+    // (when multiple sheets are airborne or a multi-page jump is reversed).
+    if ((!m_curls.isEmpty() && m_curls.first().dir != newDir)
+        || (!m_pendingLaunches.isEmpty() && m_pendingLaunches.first().dir != newDir)) {
+        m_pendingLaunches.clear();
+        m_windIntensity = 0.0;
+        m_gustHoldSec = 0.0;
+        m_gustMomentum = 0.0;
+        while (!m_curls.isEmpty()) {
+            finalizeCurl(m_curls.first());
+            m_curls.removeFirst();
+        }
+    }
 
     // Already on the exact same visible spread/page (e.g. Al-Fatihah p.1 -> Al-Baqarah p.2 in spread mode).
     if (turnDelta == 0) {
@@ -1866,12 +1904,12 @@ void BookCurlItem::onTurned(int fromPage, int toPage, int direction) {
         return;
     }
 
-    // Instant Max-Speed "Thumb-Riffle" Physics for single-step taps & held key-repeat:
-    // - Calm single tap (gap >= 520ms): crisp, dignified turn with subtle optical velocity polish.
-    // - Rapid tap or held key-repeat (gap < 520ms — covers every OS repeat delay): IMMEDIATELY
-    //   engages full max thumb-riffle speed + full cinema shutter motion blur (zero slow ramp!)
-    //   and boosts any sheet already airborne so the riffle flows continuously until key release!
-    if (gapMs < 520) {
+    // Hold-Only "Thumb-Riffle" Speed Physics:
+    // - Distinct taps (even rapid separate taps or alternating Left/Right): ALWAYS keep the exact
+    //   same calm, dignified single-turn speed with zero acceleration.
+    // - Physically HOLDING the arrow/H/L/Space key (OS auto-repeat): engages full thumb-riffle
+    //   speed + cinema shutter motion blur until the key is released!
+    if (m_keyRepeatHeld) {
         m_gustHoldSec = 2.0;
         m_gustMomentum = 1.0;
         m_windIntensity = 1.0;
@@ -2039,6 +2077,10 @@ void BookCurlItem::finalizeCurl(const ActiveCurl &c) {
         else m_backend->nextTurn();
         m_displayPage = m_backend->page();
         m_frameDirty = true;
+    } else {
+        // Mid-air keyboard reversal landed cleanly back on the origin page.
+        m_displayPage = m_backend->page();
+        m_frameDirty = true;
     }
     m_prewarmQueue.clear();
     m_prewarmTimer.start(20);
@@ -2057,9 +2099,9 @@ void BookCurlItem::advanceAnimations() {
     m_lastTickNs = nowNs;
 
     // Disney Follow-Through & Cushioned Settle: once all queued riffle sheets have launched
-    // (or you lift your thumb off the key), momentum fades smoothly so the final 2-3 airborne
-    // pages decelerate, sharpen out of cinema shutter blur into razor-crisp calligraphy, and kiss down!
-    if (m_pendingLaunches.isEmpty() && nowMs - m_lastTurnReqMs > 145) {
+    // and the user is no longer holding the turn key, momentum fades smoothly so the final 2-3
+    // airborne pages decelerate, sharpen out of cinema shutter blur, and kiss down!
+    if (m_pendingLaunches.isEmpty() && !m_keyRepeatHeld) {
         const qreal windDecay = std::exp(-dtSec * 3.4);
         m_windIntensity *= windDecay;
         m_gustMomentum *= windDecay;

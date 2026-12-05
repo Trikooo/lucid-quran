@@ -663,6 +663,33 @@ void QuranTests::qmlKeyboardFlipping()
     QTRY_COMPARE(backend.page(), 3);
     QVERIFY(window->property("flipping").toBool());
 
+    // Mid-air keyboard animation cancel: pressing Left while Space's sheet is airborne
+    // reverses THAT EXACT SHEET cleanly back to page 1 (and pressing Right bounces it back to 3)!
+    QTest::qWait(35);
+    QTest::keyClick(window, Qt::Key_Left);
+    QTRY_COMPARE(backend.page(), 1);
+    QVERIFY(window->property("flipping").toBool());
+    QTest::qWait(35);
+    QTest::keyClick(window, Qt::Key_Right);
+    QTRY_COMPARE(backend.page(), 3);
+    QVERIFY(window->property("flipping").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+
+    // Held key-repeat (isAutoRepeat == true) vs discrete taps (isAutoRepeat == false):
+    // send synthetic held-repeat Right events and confirm clean release & settle!
+    for (int i = 0; i < 4; ++i) {
+        QKeyEvent repEv(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier, QString(), true);
+        QCoreApplication::sendEvent(window, &repEv);
+        QTest::qWait(25);
+    }
+    {
+        QKeyEvent relEv(QEvent::KeyRelease, Qt::Key_Right, Qt::NoModifier, QString(), false);
+        QCoreApplication::sendEvent(window, &relEv);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+    backend.goToPage(3);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->property("flipping").toBool(), 2500);
+
     // Right arrow and L flip forward; Left arrow and H flip backward.
     QTest::keyClick(window, Qt::Key_Right);
     QTRY_COMPARE(backend.page(), 5);

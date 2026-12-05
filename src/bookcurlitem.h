@@ -64,6 +64,7 @@ public:
     int displayHz() const { return m_displayHz; }
 
     Q_INVOKABLE void stepFrame();
+    Q_INVOKABLE void setKeyRepeatHeld(bool held);
     Q_INVOKABLE void previewCurl(qreal progress, qreal grabYRatio = 0.78);
     Q_INVOKABLE void previewWind();
 
@@ -222,6 +223,7 @@ private:
     QTimer m_perfIdleTimer;
     QList<int> m_prewarmQueue;
     bool m_frameDirty = true;
+    bool m_keyRepeatHeld = false;
 
     // Live FPS & CPU/GPU frame telemetry (updated strictly on GUI thread via frameSwapped).
     int m_fps = 0;

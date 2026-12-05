@@ -541,6 +541,19 @@ bool KeyRouter::eventFilter(QObject *watched, QEvent *event) {
         return false;
     }
 
+    if (event->type() == QEvent::KeyRelease) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (!ke->isAutoRepeat() && m_activeModal == QLatin1String("none") && m_capturingAction.isEmpty()) {
+            const int k = resolveShortcutKey(ke);
+            if (k == Qt::Key_Left || k == Qt::Key_Right || k == Qt::Key_Space
+                || k == Qt::Key_PageUp || k == Qt::Key_PageDown
+                || k == Qt::Key_H || k == Qt::Key_L) {
+                emit turnKeyReleased();
+            }
+        }
+        return false;
+    }
+
     if (event->type() != QEvent::KeyPress)
         return false;
 
@@ -549,6 +562,7 @@ bool KeyRouter::eventFilter(QObject *watched, QEvent *event) {
     const int shortcutKey = resolveShortcutKey(ke);
     const Qt::KeyboardModifiers mods = ke->modifiers();
     const QString text = ke->text();
+    const bool isRepeat = ke->isAutoRepeat();
 
     // Live shortcut capture inside Settings takes top priority!
     if (!m_capturingAction.isEmpty())
@@ -571,7 +585,7 @@ bool KeyRouter::eventFilter(QObject *watched, QEvent *event) {
         return handleModalKey(modalKey, mods, text);
     }
 
-    return handleReadingKey(shortcutKey, mods, text);
+    return handleReadingKey(shortcutKey, mods, text, isRepeat);
 }
 
 bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QString &text) {
@@ -742,7 +756,7 @@ bool KeyRouter::handleModalKey(int key, Qt::KeyboardModifiers mods, const QStrin
     return false;
 }
 
-bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QString &text) {
+bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QString &text, bool isRepeat) {
     const bool ctrl = mods.testFlag(Qt::ControlModifier);
     const bool shift = mods.testFlag(Qt::ShiftModifier);
     const bool alt = mods.testFlag(Qt::AltModifier);
@@ -786,16 +800,16 @@ bool KeyRouter::handleReadingKey(int key, Qt::KeyboardModifiers mods, const QStr
 
     // Core reading navigation
     if (key == Qt::Key_Space) {
-        if (shift) emit previousTurn();
-        else emit nextTurn();
+        if (shift) emit previousTurn(isRepeat);
+        else emit nextTurn(isRepeat);
         return true;
     }
     if (key == Qt::Key_Right || key == Qt::Key_PageDown || (!shift && key == Qt::Key_L)) {
-        emit nextTurn();
+        emit nextTurn(isRepeat);
         return true;
     }
     if (key == Qt::Key_Left || key == Qt::Key_PageUp || (!shift && key == Qt::Key_H)) {
-        emit previousTurn();
+        emit previousTurn(isRepeat);
         return true;
     }
     if (key == Qt::Key_Home) {

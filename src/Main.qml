@@ -253,8 +253,9 @@ ApplicationWindow {
     Connections {
         target: keyRouter
 
-        function onNextTurn()          { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; backend.nextTurn() }
-        function onPreviousTurn()      { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; backend.previousTurn() }
+        function onNextTurn(isRepeat)     { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; mushafBook.setKeyRepeatHeld(isRepeat); backend.nextTurn() }
+        function onPreviousTurn(isRepeat) { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; mushafBook.setKeyRepeatHeld(isRepeat); backend.previousTurn() }
+        function onTurnKeyReleased()      { mushafBook.setKeyRepeatHeld(false) }
         function onFirstPage()         { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; backend.goToPage(1) }
         function onLastPage()          { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; backend.goToPage(backend.totalPages) }
         function onNextSurah()         { win.clearPendingMotion(); if (audio.playing) win.userFlippedWhilePlaying = true; if (backend.nextSurah()) win.showToast(backend.spread.surahName + " · " + qsTr("page %1").arg(backend.page)) }

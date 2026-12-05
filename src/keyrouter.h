@@ -49,8 +49,9 @@ signals:
     void shortcutCaptured(const QString &actionId, const QString &label, const QString &binding);
 
     // Reading-mode navigation & actions
-    void nextTurn();
-    void previousTurn();
+    void nextTurn(bool isRepeat = false);
+    void previousTurn(bool isRepeat = false);
+    void turnKeyReleased();
     void firstPage();
     void lastPage();
     void nextSurah();
@@ -119,7 +120,7 @@ private:
     bool triggerAction(const QString &id);
     bool matchCustomAction(int key, Qt::KeyboardModifiers mods);
     bool handleCaptureKey(int key, Qt::KeyboardModifiers mods);
-    bool handleReadingKey(int key, Qt::KeyboardModifiers mods, const QString &text);
+    bool handleReadingKey(int key, Qt::KeyboardModifiers mods, const QString &text, bool isRepeat = false);
     bool handleModalKey(int key, Qt::KeyboardModifiers mods, const QString &text);
 
     static Qt::KeyboardModifiers cleanMods(int key, Qt::KeyboardModifiers mods);
