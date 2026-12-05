@@ -134,16 +134,16 @@ export default function App() {
                 lineHeight: 0.96,
               }}
             >
-              The Madinah mushaf,
+              The printed mushaf,
               <br />
-              <span className="italic text-[#e6d5b2]">built for the keyboard</span>
+              <span className="italic text-[#e6d5b2]">brought to your screen</span>
             </motion.h1>
 
             <p
-              className="mt-6 max-w-[54ch] text-[#9ea3b0]"
+              className="mt-6 max-w-[56ch] text-[#9ea3b0]"
               style={{ fontSize: 'var(--text-body)', lineHeight: 1.6 }}
             >
-              A native C++ and Qt 6 reader for the 604-page Madinah mushaf with GPU page-curl physics, Tajweed colors, scholarly Tafsir, and Al-Minshawi recitation.
+              Experience the 604-page Madinah mushaf with 3D page-curl physics, calibrated paper and ink palettes, color-coded Tajweed, and Sheikh Al-Minshawi recitation.
             </p>
 
             <div className="mt-8">
