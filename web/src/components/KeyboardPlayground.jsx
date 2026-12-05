@@ -3,22 +3,13 @@ import { AnimatePresence, motion } from 'framer-motion';
 
 const MODES = [
   {
-    id: 'curl',
-    keys: ['Space'],
-    title: 'Physical 3D page curl',
+    id: 'audio',
+    keys: ['P'],
+    title: 'Al-Minshawi audio per ayah',
     description:
-      'Tap Space or arrow keys for calm turns, hold to riffle rapidly, or press the opposite arrow to cancel a page smoothly mid-air.',
-    image: '/images/screenshot-page-turn.jpg',
-    imageAlt: 'Two-page Madinah mushaf mid-turn with 3D page-curl shadow and spine lighting',
-  },
-  {
-    id: 'search',
-    keys: ['/'],
-    title: 'Arabic, English & Arabizi search',
-    description:
-      'Jump to any page, verse like 2:255, juz like j3, Arabic without diacritics, or Maghrebi Latin spellings such as al fati7ah, ba9ara, and 3asr.',
-    image: '/images/screenshot-search.jpg',
-    imageAlt: 'Command palette searching al fati7ah and matching Al-Fatihah with calligraphic Surah titles',
+      'Play any highlighted verse individually, repeat it for Hifz, or switch to continuous playback across pages. Download the full 6,236-ayah recitation offline in Settings.',
+    image: '/images/screenshot-audio-night.jpg',
+    imageAlt: 'Night Ink theme playing Sheikh Al-Minshawi Murattal continuous recitation with highlighted verse',
   },
   {
     id: 'tafsir',
@@ -30,13 +21,22 @@ const MODES = [
     imageAlt: 'Al-Qurtubi Tafsir panel docked on the left opposite highlighted ayah Al-Anam 6:12 with Tajweed colors',
   },
   {
-    id: 'audio',
-    keys: ['P'],
-    title: 'Al-Minshawi audio per ayah',
+    id: 'search',
+    keys: ['/'],
+    title: 'Arabic, English & Arabizi search',
     description:
-      'Play any highlighted verse individually, repeat it for Hifz, or switch to continuous playback across pages. Download the full 6,236-ayah recitation offline in Settings.',
-    image: '/images/screenshot-audio-night.jpg',
-    imageAlt: 'Night Ink theme playing Sheikh Al-Minshawi Murattal continuous recitation with highlighted verse',
+      'Jump to any page, verse like 2:255, juz like j3, Arabic without diacritics, or Maghrebi Latin spellings such as al fati7ah, ba9ara, and 3asr.',
+    image: '/images/screenshot-search.jpg',
+    imageAlt: 'Command palette searching al fati7ah and matching Al-Fatihah with calligraphic Surah titles',
+  },
+  {
+    id: 'curl',
+    keys: ['Space'],
+    title: 'Physical 3D page curl',
+    description:
+      'Tap Space or arrow keys for calm turns, hold to riffle rapidly, or press the opposite arrow to cancel a page smoothly mid-air.',
+    image: '/images/screenshot-page-turn.jpg',
+    imageAlt: 'Two-page Madinah mushaf mid-turn with 3D page-curl shadow and spine lighting',
   },
   {
     id: 'shortcuts',
@@ -50,7 +50,7 @@ const MODES = [
 ];
 
 export default function KeyboardPlayground() {
-  const [activeId, setActiveId] = useState('curl');
+  const [activeId, setActiveId] = useState('audio');
   const active = MODES.find((m) => m.id === activeId) || MODES[0];
 
   useEffect(() => {
