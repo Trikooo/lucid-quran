@@ -36,15 +36,14 @@ const FEATURES = [
 ];
 
 const OS_LABEL = {
-  arch: 'Linux',
-  flatpak: 'Linux',
+  linux: 'Linux',
   macos: 'macOS',
   windows: 'Windows',
 };
 
 export default function App() {
   const [scrolled, setScrolled] = useState(false);
-  const [platformId, setPlatformId] = useState('arch');
+  const [platformId, setPlatformId] = useState('linux');
   const osLabel = OS_LABEL[platformId] || 'Desktop';
 
   useEffect(() => {

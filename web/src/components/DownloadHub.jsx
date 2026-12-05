@@ -5,58 +5,76 @@ import OsIcon from './OsIcon.jsx';
 const RELEASES_BASE = 'https://github.com/Trikooo/quran/releases/latest/download';
 const RELEASES_PAGE = 'https://github.com/Trikooo/quran/releases';
 
-const PLATFORMS = [
-  {
-    id: 'arch',
-    label: 'Arch Linux',
-    artifact: 'quran-1.0.0-1-x86_64.pkg.tar.zst',
-    href: `${RELEASES_BASE}/quran-1.0.0-1-x86_64.pkg.tar.zst`,
-    command: `sudo pacman -U ${RELEASES_BASE}/quran-1.0.0-1-x86_64.pkg.tar.zst`,
-    note: 'Works on Arch Linux, Omarchy, EndeavourOS, and CachyOS. ARM64 users can build in one step via git clone and ./bin/install.',
-  },
+const OS_TABS = [
+  { id: 'linux', label: 'Linux' },
+  { id: 'macos', label: 'macOS' },
+  { id: 'windows', label: 'Windows' },
+];
+
+const LINUX_FORMATS = [
   {
     id: 'flatpak',
-    label: 'Flatpak',
+    label: 'Flatpak (Any distro)',
     artifact: 'quran-linux-x86_64.flatpak',
     href: `${RELEASES_BASE}/quran-linux-x86_64.flatpak`,
     command: 'flatpak install --user quran-linux-x86_64.flatpak && flatpak run io.github.trikooo.quran',
-    note: 'Runs across Ubuntu, Fedora, Debian, Mint, openSUSE, and SteamOS with Wayland, X11, and PipeWire audio.',
+    note: 'Works across Ubuntu, Fedora, Debian, Mint, openSUSE, Arch, and SteamOS with Wayland, X11, and PipeWire audio.',
   },
   {
-    id: 'macos',
+    id: 'arch',
+    label: 'Arch Linux (pacman)',
+    artifact: 'quran-1.0.0-1-x86_64.pkg.tar.zst',
+    href: `${RELEASES_BASE}/quran-1.0.0-1-x86_64.pkg.tar.zst`,
+    command: `sudo pacman -U ${RELEASES_BASE}/quran-1.0.0-1-x86_64.pkg.tar.zst`,
+    note: 'Native package for Arch Linux, Omarchy, EndeavourOS, and CachyOS. ARM64 users can install via git clone and ./bin/install.',
+  },
+];
+
+const OS_DOWNLOADS = {
+  macos: {
     label: 'macOS',
     artifact: 'Quran-macos-arm64.dmg',
     href: `${RELEASES_BASE}/Quran-macos-arm64.dmg`,
     command: 'open Quran-macos-arm64.dmg',
     note: 'Native Apple Silicon bundle. On first launch, right-click Quran.app and choose Open to approve the ad-hoc signature.',
   },
-  {
-    id: 'windows',
+  windows: {
     label: 'Windows',
     artifact: 'Quran-windows-x64.zip',
     href: `${RELEASES_BASE}/Quran-windows-x64.zip`,
     command: 'Expand-Archive Quran-windows-x64.zip -DestinationPath Quran && .\\Quran\\Quran.exe',
     note: 'Portable 64-bit bundle including Qt 6 runtime and the compressed Madinah mushaf font pack. Extract and run.',
   },
-];
+};
 
 export function detectDefaultPlatform() {
-  if (typeof navigator === 'undefined') return 'arch';
+  if (typeof navigator === 'undefined') return 'linux';
   const ua = navigator.userAgent.toLowerCase();
   if (ua.includes('mac')) return 'macos';
   if (ua.includes('win')) return 'windows';
-  return 'arch';
+  return 'linux';
 }
 
 export default function DownloadHub() {
-  const [selectedId, setSelectedId] = useState('arch');
+  const [selectedOs, setSelectedOs] = useState('linux');
+  const [linuxFormat, setLinuxFormat] = useState('flatpak');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    setSelectedId(detectDefaultPlatform());
+    setSelectedOs(detectDefaultPlatform());
   }, []);
 
-  const current = PLATFORMS.find((p) => p.id === selectedId) || PLATFORMS[0];
+  const current =
+    selectedOs === 'linux'
+      ? LINUX_FORMATS.find((f) => f.id === linuxFormat) || LINUX_FORMATS[0]
+      : OS_DOWNLOADS[selectedOs];
+
+  const ctaLabel =
+    selectedOs === 'linux'
+      ? linuxFormat === 'flatpak'
+        ? 'Download Flatpak'
+        : 'Download Arch Package'
+      : `Download for ${current.label}`;
 
   const handleCopy = async () => {
     try {
@@ -83,22 +101,22 @@ export default function DownloadHub() {
           </p>
         </div>
 
-        {/* Connected segmented OS control */}
+        {/* Clean 3-OS segmented selector */}
         <div
           role="tablist"
           aria-label="Choose operating system"
-          className="mt-10 inline-grid w-full max-w-[620px] grid-cols-2 gap-1 rounded-xl border border-[#272b38] bg-[#14161d] p-1 sm:grid-cols-4"
+          className="mt-10 inline-grid w-full max-w-[440px] grid-cols-3 gap-1 rounded-xl border border-[#272b38] bg-[#14161d] p-1"
         >
-          {PLATFORMS.map((p) => {
-            const active = p.id === selectedId;
+          {OS_TABS.map((os) => {
+            const active = os.id === selectedOs;
             return (
               <button
-                key={p.id}
+                key={os.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
                 onClick={() => {
-                  setSelectedId(p.id);
+                  setSelectedOs(os.id);
                   setCopied(false);
                 }}
                 className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg px-3 py-2.5 font-medium ${
@@ -109,8 +127,8 @@ export default function DownloadHub() {
                   transition: 'background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
               >
-                <OsIcon id={p.id} className={`h-4 w-4 shrink-0 ${active ? 'text-[#d4a853]' : 'text-[#9ea3b0]'}`} />
-                <span>{p.label}</span>
+                <OsIcon id={os.id} className={`h-4 w-4 shrink-0 ${active ? 'text-[#d4a853]' : 'text-[#9ea3b0]'}`} />
+                <span>{os.label}</span>
               </button>
             );
           })}
@@ -118,6 +136,36 @@ export default function DownloadHub() {
 
         {/* Selected OS download details */}
         <div className="mt-6 rounded-2xl border border-[#272b38] bg-[#14161d] p-6 sm:p-8">
+          {selectedOs === 'linux' && (
+            <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-[#232735] pb-5">
+              {LINUX_FORMATS.map((fmt) => {
+                const active = fmt.id === linuxFormat;
+                return (
+                  <button
+                    key={fmt.id}
+                    type="button"
+                    onClick={() => {
+                      setLinuxFormat(fmt.id);
+                      setCopied(false);
+                    }}
+                    className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3.5 py-2 font-medium ${
+                      active
+                        ? 'border-[#d4a853] bg-[#1c1f29] text-[#f3efe6]'
+                        : 'border-[#272b38] bg-[#101218] text-[#9ea3b0] hover:border-[#383e52] hover:text-[#f3efe6]'
+                    }`}
+                    style={{
+                      fontSize: 'var(--text-sm)',
+                      transition: 'border-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    }}
+                  >
+                    <OsIcon id={fmt.id} className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#d4a853]' : 'text-[#9ea3b0]'}`} />
+                    <span>{fmt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
             <div>
               <h3 className="font-medium text-[#f3efe6]" style={{ fontSize: 'var(--text-body)' }}>
@@ -136,8 +184,8 @@ export default function DownloadHub() {
                 transition: 'background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
             >
-              <OsIcon id={current.id} className="h-4 w-4 shrink-0" />
-              <span>Download for {current.label}</span>
+              <OsIcon id={selectedOs} className="h-4 w-4 shrink-0" />
+              <span>{ctaLabel}</span>
               <Download className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
             </a>
           </div>
