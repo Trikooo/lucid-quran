@@ -38,7 +38,7 @@ linux {
 
 macx {
     CONFIG += app_bundle
-    ICON = pkgbuild/quran.svg
+    ICON = assets/icon/quran.icns
     QMAKE_INFO_PLIST =
     exists(/opt/homebrew/include) {
         INCLUDEPATH += /opt/homebrew/include /opt/homebrew/include/freetype2
@@ -50,6 +50,7 @@ macx {
 }
 
 win32 {
+    RC_ICONS = assets/icon/quran.ico
     CONFIG += link_pkgconfig
     PKGCONFIG += libzstd freetype2
 }
