@@ -143,7 +143,7 @@ export default function App() {
               className="mt-6 max-w-[56ch] text-[#9ea3b0]"
               style={{ fontSize: 'var(--text-body)', lineHeight: 1.6 }}
             >
-              Experience the 604-page Madinah mushaf with 3D page-curl physics, calibrated paper and ink palettes, color-coded Tajweed, and Sheikh Al-Minshawi recitation.
+              Experience the 604-page Madinah mushaf with 3D page-curl physics, calibrated paper and ink palettes, color-coded Tajweed, tafsir, and recitation.
             </p>
 
             <div className="mt-8">
