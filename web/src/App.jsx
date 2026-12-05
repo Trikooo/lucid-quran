@@ -4,6 +4,7 @@ import { ArrowDownRight } from 'lucide-react';
 import TiltStage from './components/TiltStage.jsx';
 import SpotlightSurface from './components/SpotlightSurface.jsx';
 import KeyboardPlayground from './components/KeyboardPlayground.jsx';
+import PaperPaletteShowcase from './components/PaperPaletteShowcase.jsx';
 import DownloadHub, { detectDefaultPlatform } from './components/DownloadHub.jsx';
 
 const FEATURES = [
@@ -85,6 +86,13 @@ export default function App() {
               Keyboard
             </a>
             <a
+              href="#themes"
+              className="hidden text-[#9ea3b0] hover:text-[#f3efe6] sm:inline"
+              style={{ transition: 'color 150ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+            >
+              Themes
+            </a>
+            <a
               href="#features"
               className="hidden text-[#9ea3b0] hover:text-[#f3efe6] sm:inline"
               style={{ transition: 'color 150ms cubic-bezier(0.22, 1, 0.36, 1)' }}
@@ -162,6 +170,9 @@ export default function App() {
 
         {/* Interactive keyboard showcase */}
         <KeyboardPlayground />
+
+        {/* Interactive paper, ink, and Tajweed theme showcase */}
+        <PaperPaletteShowcase />
 
         {/* Asymmetric editorial feature rows separated by 1px hairlines */}
         <section id="features" className="mx-auto max-w-[1140px] px-6 py-24 sm:py-32">
