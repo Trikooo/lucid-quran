@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Download } from 'lucide-react';
+import OsIcon from './OsIcon.jsx';
 
 const RELEASES_BASE = 'https://github.com/Trikooo/quran/releases/latest/download';
 const RELEASES_PAGE = 'https://github.com/Trikooo/quran/releases';
@@ -86,7 +87,7 @@ export default function DownloadHub() {
         <div
           role="tablist"
           aria-label="Choose operating system"
-          className="mt-10 inline-grid w-full max-w-[560px] grid-cols-2 gap-1 rounded-xl border border-[#272b38] bg-[#14161d] p-1 sm:grid-cols-4"
+          className="mt-10 inline-grid w-full max-w-[620px] grid-cols-2 gap-1 rounded-xl border border-[#272b38] bg-[#14161d] p-1 sm:grid-cols-4"
         >
           {PLATFORMS.map((p) => {
             const active = p.id === selectedId;
@@ -100,7 +101,7 @@ export default function DownloadHub() {
                   setSelectedId(p.id);
                   setCopied(false);
                 }}
-                className={`cursor-pointer rounded-lg px-3 py-2.5 font-medium ${
+                className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg px-3 py-2.5 font-medium ${
                   active ? 'bg-[#222634] text-[#f3efe6]' : 'text-[#9ea3b0] hover:text-[#f3efe6]'
                 }`}
                 style={{
@@ -108,7 +109,8 @@ export default function DownloadHub() {
                   transition: 'background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
               >
-                {p.label}
+                <OsIcon id={p.id} className={`h-4 w-4 shrink-0 ${active ? 'text-[#d4a853]' : 'text-[#9ea3b0]'}`} />
+                <span>{p.label}</span>
               </button>
             );
           })}
@@ -134,8 +136,9 @@ export default function DownloadHub() {
                 transition: 'background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
             >
-              <Download className="h-4 w-4" aria-hidden="true" />
+              <OsIcon id={current.id} className="h-4 w-4 shrink-0" />
               <span>Download for {current.label}</span>
+              <Download className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
             </a>
           </div>
 

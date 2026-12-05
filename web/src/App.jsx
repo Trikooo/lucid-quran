@@ -6,6 +6,7 @@ import SpotlightSurface from './components/SpotlightSurface.jsx';
 import KeyboardPlayground from './components/KeyboardPlayground.jsx';
 import PaperPaletteShowcase from './components/PaperPaletteShowcase.jsx';
 import DownloadHub, { detectDefaultPlatform } from './components/DownloadHub.jsx';
+import OsIcon from './components/OsIcon.jsx';
 
 const FEATURES = [
   {
@@ -43,10 +44,11 @@ const OS_LABEL = {
 
 export default function App() {
   const [scrolled, setScrolled] = useState(false);
-  const [osLabel, setOsLabel] = useState('Desktop');
+  const [platformId, setPlatformId] = useState('arch');
+  const osLabel = OS_LABEL[platformId] || 'Desktop';
 
   useEffect(() => {
-    setOsLabel(OS_LABEL[detectDefaultPlatform()] || 'Desktop');
+    setPlatformId(detectDefaultPlatform());
     const onScroll = () => setScrolled(window.scrollY > 24);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
@@ -148,12 +150,13 @@ export default function App() {
             <div className="mt-8">
               <a
                 href="#download"
-                className="inline-flex items-center gap-2 rounded-xl bg-[#d4a853] px-6 py-3.5 font-semibold text-[#0c0d11] hover:bg-[#e5be70]"
+                className="inline-flex items-center gap-2.5 rounded-xl bg-[#d4a853] px-6 py-3.5 font-semibold text-[#0c0d11] hover:bg-[#e5be70]"
                 style={{
                   fontSize: 'var(--text-sm)',
                   transition: 'background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
               >
+                <OsIcon id={platformId} className="h-4 w-4 shrink-0" />
                 <span>Download for {osLabel}</span>
                 <ArrowDownRight className="h-4 w-4" aria-hidden="true" />
               </a>
