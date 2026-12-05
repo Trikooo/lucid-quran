@@ -4,45 +4,63 @@
 
 ![Keyboard shortcuts overlay](docs/screenshot-shortcuts.jpg)
 
-A keyboard-driven native C++17 and Qt 6 Quick reader for the **604-page, 15-line Madinah mushaf** in **DigitalKhatt New Madina** (Uthman Taha calligraphy) with authentic Arabic kashida justification, a 3D physical page-turn animation, zero chrome, and zero page decorations.
+A keyboard-driven native C++17 and Qt 6 Quick reader for the **604-page, 15-line Madinah mushaf** in **DigitalKhatt New Madina** (Uthman Taha calligraphy) with GPU 3D page-curl physics, color-coded Tajweed, on-demand scholarly Tafsir, per-ayah Al-Minshawi recitation, and full English & Arabic RTL support.
 
 ## Highlights
 
-- **Edge-to-edge mushaf:** The mushaf fills the entire window with zero toolbars or decorative clutter — just the surah name, the juz', the 15 flush-justified calligraphic lines, and the page number. Toggle fullscreen anytime with `F` / `F11` (or `--fullscreen`).
-- **Authentic Madinah typesetting:** DigitalKhatt New Madina calligraphy rendered with calligraphic kashida and variable tatweel justification so all 15 lines form a crisp printed-mushaf rectangle with natural word spacing.
-- **3D page-turn animation:** Physical leaf flip hinged at the center spine with directional paper lighting and cast shadows in both two-page spread and single-page modes.
-- **Vim-inspired keyboard UX:** Numeric page jumps (`42g`), `gg`/`G`, jump history (`Ctrl+O`/`Ctrl+I`), instant omni-search (`/`), slide-in 114-surah drawer (`s`), page/verse ribbons (`m`), Khatmah progress (`b`), and three paper palettes (`t`: Mushaf Paper, Night Ink, Warm Sepia).
-- **Omarchy native:** Follows your Omarchy accent, Hyprland corner rounding, and system language (English, Arabic RTL, Danish) live.
+- **Edge-to-edge Madinah mushaf:** All 604 pages rendered with authentic calligraphic justification, 3D open-book spine shading, and three bespoke palettes (`Mushaf Paper`, `Warm Sepia`, `Night Ink`).
+- **Tactile GPU 3D page-curl physics:** Drag corners with the mouse, catch airborne pages mid-flight, cancel keyboard flips mid-air, hold arrow keys for thumb-riffle speed, and watch proportional multi-sheet riffles when jumping Surahs or Juz'.
+- **Color-coded Tajweed & carved printed legend:** Toggle Tajweed colors (`C`) and the printed Dar Al-Ma'rifah legend carved directly into the page margin (`R`).
+- **Arabizi & dual-orthography search:** Instant omni-search (`/` or `Ctrl+K`) supporting page numbers, `2:255`, `j3`, Arabic text without diacritics, and Maghrebi/Arabizi Latin spellings (`fati7a`, `ba9ara`, `3asr`, `i5las`).
+- **On-demand Tafsir & Al-Minshawi recitation:** 10 official Tafasir (Quran.com API v4 & QuranEnc API v1) docked opposite the active page, plus per-ayah Sheikh Al-Minshawi Murattal audio — zero pre-bundled bloat, with a dedicated **Settings → Offline** downloader showing pre-download sizes, live speed, and ETA.
+- **Customizable shortcuts & Arabic RTL UI:** Rebind any shortcut live in Settings (works in Arabic and Latin keyboard layouts) and switch the entire interface between English and Arabic (`العربية`) instantaneously.
 
-## Keyboard Shortcuts
+## Download & Install
+
+Prebuilt releases for **Linux (Arch & Flatpak)**, **macOS (Apple Silicon)**, and **Windows (x64)** are published on [GitHub Releases](https://github.com/Trikooo/quran/releases).
+
+### Arch Linux / Omarchy
+```bash
+sudo pacman -U https://github.com/Trikooo/quran/releases/latest/download/quran-1.0.0-1-x86_64.pkg.tar.zst
+```
+Or build from source:
+```bash
+git clone https://github.com/Trikooo/quran.git && cd quran && ./bin/install
+```
+
+### Flatpak (All Linux Distros)
+```bash
+flatpak install --user quran-linux-x86_64.flatpak
+flatpak run io.github.trikooo.quran
+```
+
+### macOS & Windows
+- **macOS:** Download `Quran-macos-arm64.dmg` from Releases and drag `Quran.app` to Applications. *(On first open, right-click → Open or allow in System Settings → Privacy & Security since it is ad-hoc signed.)*
+- **Windows:** Download `Quran-windows-x64.zip`, extract, and run `Quran.exe`.
+
+## Keyboard & Mouse Shortcuts
 
 | Shortcut | Action |
 |---|---|
-| `Space`, `→`, `L`, `PgDn` | Next page / spread (Apple Books page curl) |
-| `Shift+Space`, `←`, `H`, `PgUp` | Previous page / spread (reverse page curl) |
-| Mouse drag (left / right side) | Grab and curl any corner or edge interactively |
-| `]` / `[` | Next or previous surah |
-| `}` / `{` | Next or previous juz' |
-| `gg` / `G` | First or last page |
-| `<N>g` (e.g. `42g`) | Jump directly to page `N` |
-| `Ctrl+O` / `Ctrl+I` | Jump back / forward in reading history |
-| `/` or `Ctrl+K` | Omni-search (page, `2:255`, surah, `j3`, Arabic text) |
-| `S` | Slide-in 114-surah index |
-| `B` | Bookmarks & Khatmah progress |
+| `Space`, `→`, `L`, `PgDn` | Next page / spread (hold to riffle; opposite key cancels mid-air) |
+| `Shift+Space`, `←`, `H`, `PgUp` | Previous page / spread |
+| Mouse drag | Grab, curl, and catch pages interactively |
+| `Right Click` or `Ctrl+.` | Toggle quick action bar |
+| `Click` empty space or `Esc` | Deselect verse and close Tafsir |
+| `]` / `[` and `}` / `{` | Next / previous surah or juz' (multi-sheet riffle) |
+| `gg` / `G` / `<N>g` | First page, last page, or jump to page `N` (e.g. `42g`) |
+| `/` or `Ctrl+K` | Omni-search (page, `2:255`, surah, `j3`, Arabic, Arabizi) |
+| `S` / `B` | Surah index / Bookmarks & Khatmah progress |
 | `J` / `K` or `↓` / `↑` | Focus next or previous verse |
-| `M` | Toggle bookmark ribbon on focused verse or current page |
-| `Y` | Copy focused verse or current page (clean Unicode) |
-| `T` | Cycle paper palette (Mushaf Paper / Night Ink / Warm Sepia) |
-| `V` | Toggle two-page spread / single fullscreen page |
-| `I` | Briefly show reading status pill |
-| `F` / `F11` | Toggle fullscreen |
-| `?` | Keyboard shortcuts reference |
-| `Esc` | Close overlay or clear verse focus |
-| `Q` | Quit |
+| `Enter` or `E` | Open or close Tafsir for focused verse |
+| `P` / `Shift+P` / `A` | Play/pause Al-Minshawi, stop, or cycle Single / Continuous / Repeat |
+| `C` / `R` | Toggle Tajweed colors / printed Tajweed legend |
+| `T` / `V` | Cycle theme / toggle two-page spread & single page |
+| `,` / `?` | Open Settings (Appearance, Reading, Offline, Shortcuts, System) / Shortcuts sheet |
 
-## Build, Test & Install
+## Build & Test Locally
 
-```sh
+```bash
 ./bin/build    # builds build/quran via qmake6 + make
 ./bin/test     # runs the Qt Test suite offscreen
 ./bin/install  # builds and installs the Arch package via makepkg -fsi

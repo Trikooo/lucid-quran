@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.trikooo.quran</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Quran</name>
+  <name xml:lang="ar">القرآن الكريم</name>
+  <summary>Fullscreen keyboard-driven Madinah mushaf reader</summary>
+  <summary xml:lang="ar">قارئ مصحف المدينة المنورة بملء الشاشة عبر لوحة المفاتيح</summary>
+
+  <description>
+    <p>
+      A native C++17 and Qt 6 Quick reader for the 604-page, 15-line Madinah mushaf
+      rendered in authentic Uthman Taha calligraphy with GPU 3D page-curl physics,
+      color-coded Tajweed with a carved printed legend, Arabizi and Arabic search,
+      on-demand scholarly Tafsir, and per-ayah Al-Minshawi Murattal recitation.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.trikooo.quran.desktop</launchable>
+  <url type="homepage">https://github.com/Trikooo/quran</url>
+  <url type="bugtracker">https://github.com/Trikooo/quran/issues</url>
+  <developer id="io.github.trikooo">
+    <name>Yacine Zendaoui</name>
+  </developer>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Two-page Madinah mushaf with 3D page-turn animation</caption>
+      <image>https://raw.githubusercontent.com/Trikooo/quran/master/docs/screenshot-page-turn.jpg</image>
+    </screenshot>
+    <screenshot>
+      <caption>Keyboard shortcuts overlay</caption>
+      <image>https://raw.githubusercontent.com/Trikooo/quran/master/docs/screenshot-shortcuts.jpg</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="1.0.0" date="2026-12-05">
+      <description>
+        <p>Initial cross-platform release with 3D page-curl physics, Tajweed colors, on-demand Tafsir, Al-Minshawi recitation, offline downloads, and full Arabic RTL support.</p>
+      </description>
+    </release>
+  </releases>
+</component>

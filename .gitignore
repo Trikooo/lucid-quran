@@ -2,3 +2,5 @@
 /pkgbuild/pkg/
 /pkgbuild/src/
 *.pkg.tar.*
+/web/node_modules/
+/web/dist/

@@ -14,6 +14,7 @@ int resolveShortcutKey(const QKeyEvent *ke) {
     const bool shift = ke->modifiers().testFlag(Qt::ShiftModifier);
 
     // 1. Primary path on Linux Wayland & X11: evdev keycode = nativeScanCode() - 8.
+#ifdef Q_OS_LINUX
     const quint32 sc = ke->nativeScanCode();
     if (sc >= 9) {
         switch (sc - 8) {
@@ -64,6 +65,7 @@ int resolveShortcutKey(const QKeyEvent *ke) {
         default: break;
         }
     }
+#endif
 
     // 2. Fallback for synthetic events (nativeScanCode == 0) or Arabic Unicode keysyms/text:
     // standard Arabic 101/102 PC keyboard positional mapping to QWERTY.

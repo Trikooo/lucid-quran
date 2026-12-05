@@ -42,11 +42,14 @@ FT_Library threadFtLibrary() {
 QString findPackFile() {
     const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates = {
+        appDir + QStringLiteral("/data/qcf_v4.pack"),
+        appDir + QStringLiteral("/qcf_v4.pack"),
+        appDir + QStringLiteral("/../Resources/qcf_v4.pack"),
         appDir + QStringLiteral("/../data/qcf_v4.pack"),
         appDir + QStringLiteral("/../../data/qcf_v4.pack"),
         appDir + QStringLiteral("/../share/quran/qcf_v4.pack"),
+        QStringLiteral("/app/share/quran/qcf_v4.pack"),
         QStringLiteral("/usr/share/quran/qcf_v4.pack"),
-        QStringLiteral("/home/trikoo/Work/quran/data/qcf_v4.pack"),
     };
     for (const QString &path : candidates) {
         if (QFile::exists(path))

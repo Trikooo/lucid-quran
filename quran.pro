@@ -31,7 +31,27 @@ SOURCES += \
     src/theme.cpp \
     src/translator.cpp
 
-INCLUDEPATH += /usr/include/freetype2
-LIBS += -lzstd -lfreetype
+linux {
+    INCLUDEPATH += /usr/include/freetype2
+    LIBS += -lzstd -lfreetype
+}
+
+macx {
+    CONFIG += app_bundle
+    ICON = pkgbuild/quran.svg
+    QMAKE_INFO_PLIST =
+    exists(/opt/homebrew/include) {
+        INCLUDEPATH += /opt/homebrew/include /opt/homebrew/include/freetype2
+        LIBS += -L/opt/homebrew/lib -lzstd -lfreetype
+    } else {
+        INCLUDEPATH += /usr/local/include /usr/local/include/freetype2
+        LIBS += -L/usr/local/lib -lzstd -lfreetype
+    }
+}
+
+win32 {
+    CONFIG += link_pkgconfig
+    PKGCONFIG += libzstd freetype2
+}
 
 RESOURCES += src/resources.qrc

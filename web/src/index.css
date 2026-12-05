@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Instrument Serif", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --color-obsidian: #0c0d11;
+  --color-ink-surface: #14161d;
+  --color-ink-raised: #1c1f29;
+  --color-ink-border: #272b38;
+  --color-parchment: #f3efe6;
+  --color-muted: #9ea3b0;
+  --color-gold: #d4a853;
+  --color-gold-bright: #e5be70;
+}
+
+:root {
+  color-scheme: dark;
+  --text-heading: clamp(2rem, 3.6vw, 2.75rem);
+  --text-body: 1.0625rem;
+  --text-sm: 0.875rem;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--color-obsidian);
+  color: var(--color-parchment);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  background-color: var(--color-obsidian);
+  color: var(--color-parchment);
+  overflow-x: hidden;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile keycap bevel matching the native desktop app */
+.kbd-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.85rem;
+  height: 1.85rem;
+  padding: 0 0.55rem;
+  border-radius: 0.42rem;
+  background: linear-gradient(180deg, #232734 0%, #191c26 100%);
+  border: 1px solid #34394b;
+  box-shadow: 0 2px 0 #090a0e, inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #f3efe6;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kbd-cap-active {
+  border-color: var(--color-gold);
+  color: var(--color-gold-bright);
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #090a0e, 0 0 18px rgba(212, 168, 83, 0.22);
+}
+
+/* Ambient warm manuscript halo behind hero stage */
+.hero-glow {
+  background: radial-gradient(
+    ellipse 62% 48% at 50% 18%,
+    rgba(212, 168, 83, 0.14) 0%,
+    rgba(164, 120, 48, 0.05) 45%,
+    rgba(12, 13, 17, 0) 76%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

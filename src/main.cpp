@@ -42,8 +42,17 @@ int main(int argc, char *argv[]) {
         fmt.setSamples(0);
         fmt.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
         fmt.setSwapInterval(1);
+#ifdef Q_OS_MACOS
+        fmt.setVersion(4, 1);
+        fmt.setProfile(QSurfaceFormat::CoreProfile);
+#endif
         QSurfaceFormat::setDefaultFormat(fmt);
     }
+
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    // Use OpenGL RHI on macOS & Windows so the embedded GLSL 330/150 page-curl shader runs natively everywhere.
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+#endif
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("quran");
