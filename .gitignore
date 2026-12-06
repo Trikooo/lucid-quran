@@ -1,4 +1,6 @@
 /build/
+/build-flatpak/
+/.flatpak-builder/
 /pkgbuild/pkg/
 /pkgbuild/src/
 *.pkg.tar.*
