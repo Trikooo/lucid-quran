@@ -73,9 +73,10 @@ export default function App() {
         >
           <a
             href="#"
-            className="font-display text-[1.75rem] leading-none tracking-[-0.02em] text-[#f3efe6]"
+            className="inline-flex items-center gap-2.5 font-display text-[1.75rem] leading-none tracking-[-0.02em] text-[#f3efe6]"
           >
-            Quran
+            <img src="/favicon.svg" alt="" aria-hidden="true" className="h-7 w-7 rounded-md" />
+            <span>Quran</span>
           </a>
 
           <div className="flex items-center gap-7" style={{ fontSize: 'var(--text-sm)' }}>
