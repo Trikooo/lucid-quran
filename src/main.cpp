@@ -57,7 +57,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("quran");
     app.setApplicationVersion("1.0.0");
-    app.setApplicationDisplayName("Quran");
+    app.setApplicationDisplayName("Lucid Quran");
     app.setDesktopFileName("quran");
     app.setWindowIcon(QIcon::fromTheme("quran"));
 

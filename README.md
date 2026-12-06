@@ -1,4 +1,4 @@
-# Quran
+# Lucid Quran
 
 ![Page-turn animation in two-page spread](docs/screenshot-page-turn.jpg)
 

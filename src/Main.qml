@@ -13,8 +13,8 @@ ApplicationWindow {
     visible: true
     visibility: startFullscreen ? Window.FullScreen : Window.Windowed
     color: theme.paper
-    title: backend.error ? qsTr("Quran")
-                         : qsTr("Quran — %1").arg(win.settledPageLabel || "")
+    title: backend.error ? qsTr("Lucid Quran")
+                         : qsTr("Lucid Quran — %1").arg(win.settledPageLabel || "")
     property string settledPageLabel: backend.pageLabel
 
     Binding {
