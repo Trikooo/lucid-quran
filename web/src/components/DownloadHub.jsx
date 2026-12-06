@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, Download } from 'lucide-react';
 import OsIcon from './OsIcon.jsx';
 
-const RELEASES_BASE = 'https://github.com/Trikooo/quran/releases/latest/download';
-const RELEASES_PAGE = 'https://github.com/Trikooo/quran/releases';
+const RELEASES_BASE = 'https://github.com/Trikooo/lucid-quran/releases/latest/download';
+const RELEASES_PAGE = 'https://github.com/Trikooo/lucid-quran/releases';
 
 const OS_TABS = [
   { id: 'linux', label: 'Linux' },
@@ -15,17 +15,17 @@ const LINUX_FORMATS = [
   {
     id: 'flatpak',
     label: 'Flatpak (Any distro)',
-    artifact: 'quran-linux-x86_64.flatpak',
-    href: `${RELEASES_BASE}/quran-linux-x86_64.flatpak`,
-    command: 'flatpak install --user quran-linux-x86_64.flatpak && flatpak run io.github.trikooo.quran',
+    artifact: 'lucid-quran-linux-x86_64.flatpak',
+    href: `${RELEASES_BASE}/lucid-quran-linux-x86_64.flatpak`,
+    command: 'flatpak install --user lucid-quran-linux-x86_64.flatpak && flatpak run io.github.trikooo.lucidquran',
     note: 'Works across Ubuntu, Fedora, Debian, Mint, openSUSE, Arch, and SteamOS with Wayland, X11, and PipeWire audio.',
   },
   {
     id: 'arch',
     label: 'Arch Linux (pacman)',
-    artifact: 'quran-1.0.0-1-x86_64.pkg.tar.zst',
-    href: `${RELEASES_BASE}/quran-1.0.0-1-x86_64.pkg.tar.zst`,
-    command: `sudo pacman -U ${RELEASES_BASE}/quran-1.0.0-1-x86_64.pkg.tar.zst`,
+    artifact: 'lucid-quran-1.0.0-1-x86_64.pkg.tar.zst',
+    href: `${RELEASES_BASE}/lucid-quran-1.0.0-1-x86_64.pkg.tar.zst`,
+    command: `sudo pacman -U ${RELEASES_BASE}/lucid-quran-1.0.0-1-x86_64.pkg.tar.zst`,
     note: 'Native package for Arch Linux, Omarchy, EndeavourOS, and CachyOS. ARM64 users can install via git clone and ./bin/install.',
   },
 ];
@@ -33,16 +33,16 @@ const LINUX_FORMATS = [
 const OS_DOWNLOADS = {
   macos: {
     label: 'macOS',
-    artifact: 'Quran-macos-arm64.dmg',
-    href: `${RELEASES_BASE}/Quran-macos-arm64.dmg`,
-    command: 'open Quran-macos-arm64.dmg',
-    note: 'Native Apple Silicon bundle. On first launch, right-click Quran.app and choose Open to approve the ad-hoc signature.',
+    artifact: 'LucidQuran-macos-arm64.dmg',
+    href: `${RELEASES_BASE}/LucidQuran-macos-arm64.dmg`,
+    command: 'open LucidQuran-macos-arm64.dmg',
+    note: 'Native Apple Silicon bundle. On first launch, right-click Lucid Quran.app and choose Open to approve the ad-hoc signature.',
   },
   windows: {
     label: 'Windows',
-    artifact: 'Quran-windows-x64.zip',
-    href: `${RELEASES_BASE}/Quran-windows-x64.zip`,
-    command: 'Expand-Archive Quran-windows-x64.zip -DestinationPath Quran && .\\Quran\\Quran.exe',
+    artifact: 'LucidQuran-windows-x64.zip',
+    href: `${RELEASES_BASE}/LucidQuran-windows-x64.zip`,
+    command: 'Expand-Archive LucidQuran-windows-x64.zip -DestinationPath LucidQuran && .\\LucidQuran\\LucidQuran.exe',
     note: 'Portable 64-bit bundle including Qt 6 runtime and the compressed Madinah mushaf font pack. Extract and run.',
   },
 };

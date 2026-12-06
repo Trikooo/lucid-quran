@@ -109,7 +109,7 @@ export default function App() {
               Download
             </a>
             <a
-              href="https://github.com/Trikooo/quran"
+              href="https://github.com/Trikooo/lucid-quran"
               target="_blank"
               rel="noreferrer"
               className="text-[#f3efe6] hover:text-[#d4a853]"
@@ -241,7 +241,7 @@ export default function App() {
           </div>
           <div className="flex items-center gap-6">
             <a
-              href="https://github.com/Trikooo/quran"
+              href="https://github.com/Trikooo/lucid-quran"
               target="_blank"
               rel="noreferrer"
               className="hover:text-[#f3efe6]"
@@ -250,7 +250,7 @@ export default function App() {
               Source code
             </a>
             <a
-              href="https://github.com/Trikooo/quran/releases"
+              href="https://github.com/Trikooo/lucid-quran/releases"
               target="_blank"
               rel="noreferrer"
               className="hover:text-[#f3efe6]"
@@ -259,7 +259,7 @@ export default function App() {
               Releases
             </a>
             <a
-              href="https://github.com/Trikooo/quran/blob/master/flatpak/io.github.trikooo.quran.yml"
+              href="https://github.com/Trikooo/lucid-quran/blob/master/flatpak/io.github.trikooo.lucidquran.yml"
               target="_blank"
               rel="noreferrer"
               className="hover:text-[#f3efe6]"

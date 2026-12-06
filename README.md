@@ -17,26 +17,26 @@ A keyboard-driven native C++17 and Qt 6 Quick reader for the **604-page, 15-line
 
 ## Download & Install
 
-Prebuilt releases for **Linux (Arch & Flatpak)**, **macOS (Apple Silicon)**, and **Windows (x64)** are published on [GitHub Releases](https://github.com/Trikooo/quran/releases).
+Prebuilt releases for **Linux (Arch & Flatpak)**, **macOS (Apple Silicon)**, and **Windows (x64)** are published on [GitHub Releases](https://github.com/Trikooo/lucid-quran/releases).
 
 ### Arch Linux / Omarchy
 ```bash
-sudo pacman -U https://github.com/Trikooo/quran/releases/latest/download/quran-1.0.0-1-x86_64.pkg.tar.zst
+sudo pacman -U https://github.com/Trikooo/lucid-quran/releases/latest/download/lucid-quran-1.0.0-1-x86_64.pkg.tar.zst
 ```
 Or build from source:
 ```bash
-git clone https://github.com/Trikooo/quran.git && cd quran && ./bin/install
+git clone https://github.com/Trikooo/lucid-quran.git && cd lucid-quran && ./bin/install
 ```
 
 ### Flatpak (All Linux Distros)
 ```bash
-flatpak install --user quran-linux-x86_64.flatpak
-flatpak run io.github.trikooo.quran
+flatpak install --user lucid-quran-linux-x86_64.flatpak
+flatpak run io.github.trikooo.lucidquran
 ```
 
 ### macOS & Windows
-- **macOS:** Download `Quran-macos-arm64.dmg` from Releases and drag `Quran.app` to Applications. *(On first open, right-click → Open or allow in System Settings → Privacy & Security since it is ad-hoc signed.)*
-- **Windows:** Download `Quran-windows-x64.zip`, extract, and run `Quran.exe`.
+- **macOS:** Download `LucidQuran-macos-arm64.dmg` from Releases and drag `Quran.app` to Applications. *(On first open, right-click → Open or allow in System Settings → Privacy & Security since it is ad-hoc signed.)*
+- **Windows:** Download `LucidQuran-windows-x64.zip`, extract, and run `Quran.exe`.
 
 ## Keyboard & Mouse Shortcuts
 
