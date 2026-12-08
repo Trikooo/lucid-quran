@@ -1405,6 +1405,86 @@ QImage createTexturedPaperImage(int pw,
     return out;
 }
 
+// Physically bakes the exact pixel-locked 3D cotton paper relief, micro-cavities, and cellulose
+// fibers INTO printed calligraphy ink and ornaments so text never looks like crisp digital
+// vectors pasted on top of textured paper — it looks genuinely absorbed into the cotton fibers!
+void bakePaperGrainIntoInkOn(QImage &img,
+                             const MushafRenderer::Palette &palette,
+                             int pageNum) {
+    if (!palette.paperTexture || img.isNull() || img.format() != QImage::Format_RGBA8888_Premultiplied)
+        return;
+
+    const int pw = img.width();
+    const int ph = img.height();
+    if (pw < 16 || ph < 16)
+        return;
+
+    const PaperTile &tile = sharedPaperTile();
+    const int variant = (pageNum >= 0 ? pageNum : 0) & 3;
+    static constexpr int kOffX[4] = { 0, 193, 347, 89 };
+    static constexpr int kOffY[4] = { 0, 271, 113, 389 };
+    const int ox = kOffX[variant];
+    const int oy = kOffY[variant];
+
+    const bool dark = palette.dark;
+    const bool isSepia = !dark && palette.paper.lightness() < 235;
+    const float paperLum = 0.299f * float(palette.paper.red())
+                         + 0.587f * float(palette.paper.green())
+                         + 0.114f * float(palette.paper.blue());
+    const float papR = float(palette.paper.red());
+    const float papG = float(palette.paper.green());
+    const float papB = float(palette.paper.blue());
+
+    // Calibrated matte-ink absorption & 3D paper-tooth modulation over printed ink:
+    // - Blank paper (inkMask == 0) is 100% untouched (zero double-texturing).
+    // - Printed calligraphy & ornaments inherit the exact pixel-locked 3D raking-light relief,
+    //   tiny cotton-fiber dry-transfer texture, and subtle warm matte-ink floor lift!
+    const float reliefOverInk = dark ? 5.5f : (isSepia ? 11.5f : 10.5f);
+    const float cavityOverInk = dark ? 2.5f : (isSepia ? 5.2f  : 4.6f);
+    const float fiberOverInk  = dark ? 3.2f : (isSepia ? 7.5f  : 6.5f);
+    // Subtle physical paper-grain dry-transfer bleed through matte ink (~5-7% paper color on peaks)
+    const float dryTransfer   = dark ? 0.045f : (isSepia ? 0.075f : 0.068f);
+
+    for (int y = 0; y < ph; ++y) {
+        uchar *dst = img.scanLine(y);
+        const int tileRow = ((y + oy) & PaperTile::kMask) * PaperTile::kSize;
+        for (int x = 0; x < pw; ++x) {
+            const float r = float(dst[0]);
+            const float g = float(dst[1]);
+            const float b = float(dst[2]);
+            const float lum = 0.299f * r + 0.587f * g + 0.114f * b;
+
+            const float inkDiff = dark ? (lum - paperLum) : (paperLum - lum);
+            if (inkDiff > 9.0f) {
+                const float inkMask = std::clamp((inkDiff - 9.0f) / 115.0f, 0.0f, 1.0f);
+                const int tidx = tileRow + ((x + ox) & PaperTile::kMask);
+                const float rel = tile.relief[tidx];
+                const float cav = tile.cavity[tidx];
+                const float fib = tile.fiber[tidx];
+
+                // 1. Continuous 3D raking-light micro-relief right across the matte printed ink
+                const float grainDelta = (rel * reliefOverInk
+                                        + cav * cavityOverInk
+                                        + fib * fiberOverInk) * inkMask;
+
+                // 2. Micro dry-transfer: raised cotton peaks & tiny pulp valleys show subtly
+                //    through absorbed pigment so letters feel physically printed into the sheet!
+                const float peakBreak = std::max(0.0f, rel * 0.65f + cav * 0.35f + 0.22f);
+                const float bleed = std::clamp(dryTransfer * inkMask * (0.45f + 0.95f * peakBreak), 0.0f, 0.18f);
+
+                const float nr = r + (papR - r) * bleed + grainDelta * 0.94f;
+                const float ng = g + (papG - g) * bleed + grainDelta * 1.00f;
+                const float nb = b + (papB - b) * bleed + grainDelta * 1.08f;
+
+                dst[0] = uchar(std::clamp(int(std::lround(nr)), 0, 255));
+                dst[1] = uchar(std::clamp(int(std::lround(ng)), 0, 255));
+                dst[2] = uchar(std::clamp(int(std::lround(nb)), 0, 255));
+            }
+            dst += 4;
+        }
+    }
+}
+
 void paintSpineGutterOn(QImage &img,
                         qreal dpr,
                         const QString &spineSide,
@@ -2203,8 +2283,10 @@ MushafRenderer::PageLayers renderPageCore(const QVariantMap &page,
             }
         }
 
-        if (directRgbaFast)
+        if (directRgbaFast) {
+            bakePaperGrainIntoInkOn(image, palette, pageNum);
             paintSpineGutterOn(image, dpr, spineSide, palette, pageNum);
+        }
         layers.inkLayer = std::move(image);
         layers.valid = !directRgbaFast;
         return layers;
@@ -2788,8 +2870,10 @@ MushafRenderer::PageLayers renderPageCore(const QVariantMap &page,
     }
 
     painter.end();
-    if (directRgbaFast)
+    if (directRgbaFast) {
+        bakePaperGrainIntoInkOn(image, palette, pageNum);
         paintSpineGutterOn(image, dpr, spineSide, palette, pageNum);
+    }
     layers.inkLayer = std::move(image);
     layers.valid = !directRgbaFast;
     return layers;
@@ -2847,8 +2931,9 @@ QImage MushafRenderer::compositePage(const PageLayers &layers,
         p->drawImage(QPointF(0.0, 0.0), layers.inkLayer);
     }
 
-    // 4. Hyper-realistic 2D warm-radiosity open-book spine gutter & convex arch curvature lighting.
+    // 4. Bake 3D cotton paper grain into printed ink + open-book spine gutter lighting.
     painter.end();
+    bakePaperGrainIntoInkOn(image, palette, layers.pageNum);
     paintSpineGutterOn(image, dpr, layers.spineSide, palette, layers.pageNum);
     return image;
 }
