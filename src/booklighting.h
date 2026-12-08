@@ -182,7 +182,10 @@ inline float evalSpineCastShadow(float u,
     const float z0 = pageArchHeight(u, stackAsym, spineDepth);
     const float stepDir = (L.x > 0.0f) ? 1.0f : -1.0f;
     const float raySlope = (L.z / std::fabs(L.x)) * 0.46f;
-    const float softScale = lerpf(0.18f, 2.35f, clampf(shadowSoftness, 0.0f, 1.0f));
+    const float soft = clampf(shadowSoftness, 0.0f, 1.0f);
+    // Larger light source size widens the horizon penumbra and softens maximum umbra depth
+    const float softScale = lerpf(0.18f, 4.20f, soft);
+    const float maxShadowDepth = lerpf(1.00f, 0.68f, soft);
 
     float maxOcc = 0.0f;
     for (int i = 1; i <= 14; ++i) {
@@ -197,7 +200,7 @@ inline float evalSpineCastShadow(float u,
         if (occ > maxOcc)
             maxOcc = occ;
     }
-    return 1.0f - clampf(maxOcc, 0.0f, 1.0f);
+    return 1.0f - clampf(maxOcc, 0.0f, 1.0f) * maxShadowDepth;
 }
 
 // Dramatic chiaroscuro window sunlight shaft factor in [0, 1] at unified book coordinates
@@ -289,9 +292,12 @@ inline ColorMul evalPageLighting(float u,
     const float nx = nx0 * invN;
     const float nz = invN;
 
-    // Direct Lambertian shading relative to flat horizontal reference (L.z)
-    const float ndotl = std::max(0.0f, nx * L.x + nz * L.z);
-    const float flatNdotl = std::max(0.15f, L.z);
+    // Area-light wrapped Lambertian shading: bigger light source (higher shadowSoftness) wraps
+    // smoothly around the curved spine arch instead of producing a harsh point-source terminator!
+    const float areaWrap = lerpf(0.03f, 0.48f, clampf(cfg.shadowSoftness, 0.0f, 1.0f));
+    const float rawNdotl = nx * L.x + nz * L.z;
+    const float ndotl = clampf((rawNdotl + areaWrap) / (1.0f + areaWrap), 0.0f, 1.0f);
+    const float flatNdotl = std::max(0.18f, (L.z + areaWrap) / (1.0f + areaWrap));
     const float directRatio = ndotl / flatNdotl;
 
     // True horizon cast shadow from the opposite page's elevated arch

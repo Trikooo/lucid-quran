@@ -132,29 +132,35 @@ void main() {
     float lZ = max(0.18, rawL.z);
     vec2 lightDir = normalize(vec2(lN, lZ));
     vec2 halfVec  = normalize(lightDir + vec2(0.0, 1.0));
-    float shStrength = clamp((1.0 - ambFill) * 1.35 * clamp(dirInt, 0.55, 1.40), 0.18, 0.95);
-    float softMul    = mix(0.24, 2.05, shSoft);
+    // Larger light source (higher shSoft) wraps light smoothly around curved sheets, widens shadow
+    // penumbras dramatically, and eases peak shadow density like a big diffused window / softbox!
+    float areaWrap   = mix(0.04, 0.56, shSoft);
+    float softAtten  = mix(1.12, 0.64, shSoft);
+    float shStrength = clamp((1.0 - ambFill) * 1.25 * clamp(dirInt, 0.55, 1.40) * softAtten, 0.14, 0.90);
+    float softMul    = mix(0.24, 3.25, shSoft);
 
     // Accumulate premultiplied layers bottom-to-top over the static base spread.
     vec4 outCol = vec4(0.0);
 
     // -------------------- LAYER 1: UNDER-ROLL CAST SHADOW (d < -R) --------------------
     // Physically stretches away from L when light shines from +N (lN > 0), and pulls into a
-    // minimal tight contact shadow when light shines directly onto the -N side (lN < 0)!
+    // soft, breathable contact shadow under a large diffused light source!
     if (drawFronts && d < -R * 0.35) {
         float distOut = max(0.0, -d - R);
         vec2 qSil = P - N * (d + R * HALF_PI);
         float sdSil = sdLeaf(qSil, leafX0, leafW, leafH, spineX, twoPage);
-        float blurEdge = max(4.0, R * 0.42 * softMul) + blurPx * 0.25;
-        float alongMask = smoothstep(blurEdge, -blurEdge * 0.25, sdSil);
+        float blurEdge = max(4.0, R * 0.50 * softMul) + blurPx * 0.25;
+        float alongMask = smoothstep(blurEdge, -blurEdge * 0.35, sdSil);
 
         float projRatio = clamp(lN / max(0.26, lZ), -1.5, 2.6);
-        float reachScale = mix(0.24, 1.0 + max(0.0, projRatio) * 1.18, smoothstep(-0.45, 0.35, projRatio));
-        float umbra    = exp(-distOut / max(1.8, R * 0.24 * reachScale * softMul + blurPx * 0.14)) * 0.65;
-        float penumbra = exp(-distOut / max(4.5, R * 1.15 * reachScale * softMul + blurPx * 0.35)) * 0.35;
-        float sideGain = mix(0.24, 1.38, smoothstep(-0.65, 0.55, lN));
-        float rollStr  = (isDark > 0.5 ? 0.72 : 0.46) * shStrength * sideGain * smoothstep(0.0, 0.16, bell);
-        float rollShA  = clamp((umbra + penumbra) * alongMask * rollStr, 0.0, 0.88);
+        float reachScale = mix(0.26, 1.0 + max(0.0, projRatio) * 1.10, smoothstep(-0.45, 0.35, projRatio));
+        float umbraW   = mix(0.62, 0.36, shSoft);
+        float penumW   = 1.0 - umbraW;
+        float umbra    = exp(-distOut / max(2.2, R * 0.28 * reachScale * softMul + blurPx * 0.14)) * umbraW;
+        float penumbra = exp(-distOut / max(6.0, R * 1.35 * reachScale * softMul + blurPx * 0.35)) * penumW;
+        float sideGain = mix(0.28, 1.28, smoothstep(-0.65, 0.55, lN));
+        float rollStr  = (isDark > 0.5 ? 0.64 : 0.38) * shStrength * sideGain * smoothstep(0.0, 0.16, bell);
+        float rollShA  = clamp((umbra + penumbra) * alongMask * rollStr, 0.0, 0.78);
         outCol = vec4(shCol * rollShA, rollShA);
     }
 
@@ -167,8 +173,8 @@ void main() {
 
         if (d >= 0.0) {
             qFront = P;
-            float flapBlock = mix(0.42, 1.22, smoothstep(0.55, -0.55, lN));
-            float creaseSh = exp(-d / max(4.0, R * 0.48 * softMul)) * 0.14 * shStrength * flapBlock * bell;
+            float flapBlock = mix(0.42, 1.15, smoothstep(0.55, -0.55, lN));
+            float creaseSh = exp(-d / max(5.0, R * 0.55 * softMul)) * 0.12 * shStrength * flapBlock * bell;
             frontMul = 1.0 - creaseSh;
         } else {
             float uCyl = clamp(-d / R, 0.0, 1.0);
@@ -176,15 +182,16 @@ void main() {
             qFront = P - N * (d + R * alpha);
             float cylSoft = 0.75 + blurPx * 0.14;
             cylCov = smoothstep(R + cylSoft, R - cylSoft, -d);
-            // Lower concave half faces (+uCyl * N, +nZf): continuous multiplicative matte diffuse!
+            // Lower concave half faces (+uCyl * N, +nZf): wrapped area-light matte diffuse!
             float nZf = sqrt(max(0.0, 1.0 - uCyl * uCyl));
-            float ndotlF = max(0.0, uCyl * lightDir.x + nZf * lightDir.y);
-            float flatRefF = max(0.22, lightDir.y);
-            float relF = clamp(mix(ndotlF / flatRefF, sqrt(max(0.0, ndotlF / flatRefF)), 0.32), 0.0, 1.12);
+            float rawF = uCyl * lightDir.x + nZf * lightDir.y;
+            float ndotlF = clamp((rawF + areaWrap) / (1.0 + areaWrap), 0.0, 1.0);
+            float flatRefF = max(0.22, (lightDir.y + areaWrap) / (1.0 + areaWrap));
+            float relF = clamp(mix(ndotlF / flatRefF, sqrt(max(0.0, ndotlF / flatRefF)), 0.32), 0.0, 1.10);
             float diffF = ambFill + (1.0 - ambFill) * relF;
-            float flapBlock = mix(0.42, 1.22, smoothstep(0.55, -0.55, lN));
-            float cavityF = 1.0 - (0.14 * flapBlock + 0.18 * pow(uCyl, 1.35)) * shStrength;
-            frontMul = mix(1.0, clamp(diffF * cavityF, isDark > 0.5 ? 0.28 : 0.40, 1.08), bell);
+            float flapBlock = mix(0.42, 1.15, smoothstep(0.55, -0.55, lN));
+            float cavityF = 1.0 - (0.12 * flapBlock + 0.14 * pow(uCyl, 1.45)) * shStrength;
+            frontMul = mix(1.0, clamp(diffF * cavityF, isDark > 0.5 ? 0.34 : 0.48, 1.07), bell);
             frontMotion = uCyl * 0.55;
         }
 
@@ -277,23 +284,24 @@ void main() {
                     paperCol = mix(basePaper, fBleed, isDark > 0.5 ? 0.08 : 0.14);
                 }
 
-                // Unified C1-continuous matte cotton-paper Oren-Nayar diffuse lighting!
-                // Multiplicative over albedo (paperCol * litMul) so uncoated cotton paper NEVER looks
-                // glossy/plastic and printed Arabic ink NEVER washes out to milky grey!
-                float flatRef = max(0.22, lightDir.y);
-                float ndotl   = max(0.0, nN * lightDir.x + nZ * lightDir.y);
+                // Unified C1-continuous matte cotton-paper area-light diffuse lighting!
+                // Wrapped diffuse follows light source size (areaWrap) so large soft light sources wrap
+                // gently around the turning cylinder with zero harsh dark terminator!
+                float flatRef = max(0.22, (lightDir.y + areaWrap) / (1.0 + areaWrap));
+                float rawDot  = nN * lightDir.x + nZ * lightDir.y;
+                float ndotl   = clamp((rawDot + areaWrap) / (1.0 + areaWrap), 0.0, 1.0);
                 float ndoth   = max(0.0, nN * halfVec.x + nZ * halfVec.y);
                 float roughDirect = mix(ndotl / flatRef, sqrt(max(0.0, ndotl / flatRef)), 0.34);
-                float relLit  = clamp(roughDirect, 0.0, 1.13);
+                float relLit  = clamp(roughDirect, 0.0, 1.11);
 
                 // Relative diffuse exposure (exactly 1.000 at flat horizontal nN=0, nZ=1 -> zero seam at d=0!)
                 float diffMul = ambFill + (1.0 - ambFill) * relLit;
                 // Gentle grazing-lip falloff strictly near the outer cylindrical horizon (nZ -> 0)
-                float lipSoft = 1.0 - (1.0 - smoothstep(0.0, 0.26, nZ)) * (isDark > 0.5 ? 0.24 : 0.14) * shStrength;
+                float lipSoft = 1.0 - (1.0 - smoothstep(0.0, 0.26, nZ)) * (isDark > 0.5 ? 0.20 : 0.11) * shStrength;
                 // Whisper-subtle broad matte cellulose fiber lift on curved belly (strictly 0 at d=0!)
-                float velvet  = pow(ndoth, 2.5) * (1.0 - nZ) * (isDark > 0.5 ? 0.030 : 0.052) * sheenScale * clamp(dirInt, 0.4, 1.4);
+                float velvet  = pow(ndoth, 2.5) * (1.0 - nZ) * (isDark > 0.5 ? 0.028 : 0.046) * sheenScale * clamp(dirInt, 0.4, 1.4);
 
-                float litMul  = mix(1.0, clamp(diffMul * lipSoft + velvet, isDark > 0.5 ? 0.30 : 0.42, 1.11), bell);
+                float litMul  = mix(1.0, clamp(diffMul * lipSoft + velvet, isDark > 0.5 ? 0.36 : 0.52, 1.09), bell);
 
                 // Subtle cool-neutral shadow shift when rolling away from the light (never muddy brown)
                 float shAmt = clamp((1.0 - litMul) * 0.55, 0.0, 0.40);
@@ -344,11 +352,12 @@ void main() {
                 sdSh = sdLeaf(qSh, leafX0, leafW, leafH, spineX, twoPage) + beyondRoll;
             }
 
-            float blurFlap = mix(3.2, max(24.0, R * 0.95), pow(zNorm, 0.72)) * softMul + blurPx * 0.32;
-            float shT = clamp((sdSh + blurFlap * 0.28) / max(1.0, blurFlap * 1.55), 0.0, 1.0);
+            float blurFlap = mix(4.0, max(28.0, R * 1.15), pow(zNorm, 0.65)) * softMul + blurPx * 0.32;
+            float shT = clamp((sdSh + blurFlap * 0.38) / max(1.0, blurFlap * 1.75), 0.0, 1.0);
             float shCurve = 1.0 - shT * shT * (3.0 - 2.0 * shT);
-            float flapStr = (isDark > 0.5 ? 0.58 : 0.42) * shStrength * smoothstep(0.0, 0.14, bell);
-            float flapShA = shCurve * shCurve * (0.30 + 0.70 * zNorm) * flapStr;
+            float shProfile = mix(shCurve * shCurve, shCurve, shSoft * 0.55);
+            float flapStr = (isDark > 0.5 ? 0.50 : 0.36) * shStrength * smoothstep(0.0, 0.14, bell);
+            float flapShA = shProfile * (0.28 + 0.72 * zNorm) * flapStr;
             if (flapShA > 0.002) {
                 outCol = overPremul(vec4(shCol * flapShA, flapShA), outCol);
             }

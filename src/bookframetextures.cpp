@@ -261,7 +261,7 @@ QImage renderCoverBackdrop(int logicalW,
     const float projScale = clampf(9.5f / std::max(0.28f, lzDir), 5.0f, 28.0f);
     const float shOffX = -lxDir * projScale;
     const float shOffY = -lyDir * projScale;
-    const float deskPenumbra = lerpf(2.8f, 24.0f, clampf(lcfg.shadowSoftness, 0.0f, 1.0f));
+    const float deskPenumbra = lerpf(2.8f, 34.0f, clampf(lcfg.shadowSoftness, 0.0f, 1.0f));
 
     // Spine joint half-width (where rigid boards end and flexible spine bridges between them)
     constexpr float kSpineJointX = 24.0f;
