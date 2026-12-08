@@ -22,6 +22,6 @@ package() {
   ln -s quran "$pkgdir/usr/bin/lucid-quran"
   install -Dm644 data/qcf_v4.pack "$pkgdir/usr/share/quran/qcf_v4.pack"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 "$startdir/quran.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/quran.svg"
-  install -Dm644 "$startdir/quran.desktop" "$pkgdir/usr/share/applications/quran.desktop"
+  install -Dm644 "$startdir/quran.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/lucid-quran.svg"
+  install -Dm644 "$startdir/quran.desktop" "$pkgdir/usr/share/applications/lucid-quran.desktop"
 }

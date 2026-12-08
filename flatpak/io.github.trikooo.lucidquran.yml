@@ -22,7 +22,7 @@ modules:
       - install -Dm644 data/qcf_v4.pack /app/share/quran/qcf_v4.pack
       - install -Dm644 pkgbuild/quran.svg /app/share/icons/hicolor/scalable/apps/io.github.trikooo.lucidquran.svg
       - install -Dm644 pkgbuild/quran.desktop /app/share/applications/io.github.trikooo.lucidquran.desktop
-      - sed -i 's/^Icon=quran$/Icon=io.github.trikooo.lucidquran/' /app/share/applications/io.github.trikooo.lucidquran.desktop
+      - sed -i 's/^Icon=lucid-quran$/Icon=io.github.trikooo.lucidquran/' /app/share/applications/io.github.trikooo.lucidquran.desktop
       - install -Dm644 flatpak/io.github.trikooo.lucidquran.metainfo.xml /app/share/metainfo/io.github.trikooo.lucidquran.metainfo.xml
       - install -Dm644 LICENSE /app/share/licenses/io.github.trikooo.lucidquran/LICENSE
     sources:

@@ -59,7 +59,7 @@ int main(int argc, char *argv[]) {
     app.setApplicationVersion("1.0.0");
     app.setApplicationDisplayName("Lucid Quran");
     app.setDesktopFileName("quran");
-    app.setWindowIcon(QIcon::fromTheme("quran"));
+    app.setWindowIcon(QIcon::fromTheme("lucid-quran", QIcon::fromTheme("quran")));
 
     QCommandLineParser parser;
     parser.setApplicationDescription("Fullscreen keyboard-driven Quran reader in the Madinah mushaf layout.");
