@@ -244,16 +244,16 @@ QImage renderCoverBackdrop(int logicalW,
     const int skipY0 = qBound(0, int((oy + skipMarginY) * dpr), ph);
     const int skipY1 = qBound(0, int((oy + oh - skipMarginY) * dpr), ph);
 
-    // Palette (linear space) — calm, understated matte-satin bookbinding leather (never distracting)
-    const Vec3 leatherBase  = pal.dark ? hexToLin(25, 28, 34)  : hexToLin(62, 42, 30);
-    const Vec3 leatherCrest = pal.dark ? hexToLin(31, 35, 43)  : hexToLin(72, 50, 36);
-    const Vec3 leatherCrev  = pal.dark ? hexToLin(19, 21, 27)  : hexToLin(48, 32, 22);
-    const Vec3 leatherBurn  = pal.dark ? hexToLin(34, 38, 47)  : hexToLin(78, 55, 40);
-    const Vec3 keyLight     = pal.dark ? hexToLin(215, 224, 238) : hexToLin(255, 245, 230);
-    const Vec3 ambTint      = pal.dark ? hexToLin(30, 34, 44)  : hexToLin(64, 46, 34);
-    // Deep recessed leather turn-in / inner board shadow (matches renderCurvedEdgeOverlay::hollowCol identically!)
-    const Vec3 wellDark     = pal.dark ? hexToLin(8, 9, 13)    : hexToLin(28, 20, 14);
-    const Vec3 wellInner    = pal.dark ? hexToLin(13, 15, 21)  : hexToLin(38, 28, 20);
+    // Palette (linear space) — deep royal midnight-navy Mushaf leather matching Lucid Quran's signature dark blue
+    const Vec3 leatherBase  = pal.dark ? hexToLin(20, 26, 38)  : hexToLin(24, 34, 52);
+    const Vec3 leatherCrest = pal.dark ? hexToLin(28, 36, 52)  : hexToLin(34, 46, 68);
+    const Vec3 leatherCrev  = pal.dark ? hexToLin(13, 17, 26)  : hexToLin(16, 23, 37);
+    const Vec3 leatherBurn  = pal.dark ? hexToLin(32, 41, 58)  : hexToLin(39, 53, 78);
+    const Vec3 keyLight     = pal.dark ? hexToLin(215, 224, 240) : hexToLin(246, 244, 238);
+    const Vec3 ambTint      = pal.dark ? hexToLin(26, 34, 48)  : hexToLin(34, 45, 66);
+    // Deep recessed navy leather turn-in / inner board shadow (matches renderCurvedEdgeOverlay::hollowCol identically!)
+    const Vec3 wellDark     = pal.dark ? hexToLin(7, 9, 14)    : hexToLin(11, 16, 25);
+    const Vec3 wellInner    = pal.dark ? hexToLin(12, 16, 24)  : hexToLin(17, 24, 38);
 
     // Light vectors (overhead top-left reading lamp)
     constexpr float lxDir = -0.45f, lyDir = -0.60f, lzDir = 0.6614f;
@@ -478,12 +478,12 @@ QImage renderForeEdgeStack(bool isLeft,
     const Vec3 sigGroove = pal.dark ? hexToLin(13, 15, 20)  : (isSepia ? hexToLin(166, 144, 114) : hexToLin(180, 164, 138));
     const Vec3 boardSh   = pal.dark ? hexToLin(9, 10, 14)   : (isSepia ? hexToLin(138, 116, 86)  : hexToLin(152, 134, 108));
 
-    // Outer-corner trapezoidal step-down: top active sheet starts at dipTop(outer) = 5.5px
-    // and slopes cleanly down to 11.5px at the deepest sheet on the cover board!
-    constexpr float kTopStart = 5.5f;
-    constexpr float kTopEnd   = 11.5f;
-    constexpr float kBotStart = 5.0f;
-    constexpr float kBotEnd   = 11.0f;
+    // Graceful outer-corner continuation: top active sheet starts at edgeDipAt(0) = 7.0px
+    // and curves gently to 9.2px across the stack (matching the page's tangent slope — no protruding beak!).
+    constexpr float kTopStart = 7.0f;
+    constexpr float kTopEnd   = 9.2f;
+    constexpr float kBotStart = 6.5f;
+    constexpr float kBotEnd   = 8.7f;
 
     for (int y = 0; y < ph; ++y) {
         const float ly = (float(y) + 0.5f) * invDpr;
@@ -495,9 +495,9 @@ QImage renderForeEdgeStack(bool isLeft,
             const float depth = isLeft ? (wLog - lx) : lx;
             const float t = clampf(depth / std::max(1.0f, wLog), 0.0f, 1.0f);
 
-            // Trapezoidal top & bottom silhouette clipping (smooth 1px AA)
-            const float topCut = lerpf(kTopStart, kTopEnd, std::pow(t, 0.85f));
-            const float botCut = hLog - lerpf(kBotStart, kBotEnd, std::pow(t, 0.85f));
+            // Smooth tangent-matched top & bottom silhouette clipping (smooth 1px AA)
+            const float topCut = lerpf(kTopStart, kTopEnd, std::pow(t, 1.35f));
+            const float botCut = hLog - lerpf(kBotStart, kBotEnd, std::pow(t, 1.35f));
             const float covTop = smoothstepf(topCut - 0.65f, topCut + 0.65f, ly);
             const float covBot = smoothstepf(botCut + 0.65f, botCut - 0.65f, ly);
             const float cov = covTop * covBot;
@@ -577,15 +577,15 @@ QImage renderCurvedEdgeOverlay(bool isTop,
     const float dirY = isTop ? 1.0f : -1.0f; // points INWARD toward page text
 
     const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
-    const Vec3 hollowCol = pal.dark ? hexToLin(8, 9, 13)   : hexToLin(28, 20, 14);
+    const Vec3 hollowCol = pal.dark ? hexToLin(7, 9, 14)   : hexToLin(11, 16, 25);
     const Vec3 openPaper = colorToLin(pal.paper);
     const Vec3 rimLight  = pal.dark ? hexToLin(38, 42, 52) : (isSepia ? hexToLin(234, 222, 200) : hexToLin(244, 237, 224));
     const Vec3 rimDark   = pal.dark ? hexToLin(26, 29, 37) : (isSepia ? hexToLin(206, 190, 164) : hexToLin(218, 206, 186));
     const Vec3 rimCrease = pal.dark ? hexToLin(14, 16, 22) : (isSepia ? hexToLin(168, 150, 122) : hexToLin(182, 168, 146));
 
-    // Refined heritage woven silk headband (burgundy & muted antique ivory-gold in light, slate & bronze in dark)
-    const Vec3 bandGold  = pal.dark ? hexToLin(126, 106, 68) : hexToLin(178, 148, 92);
-    const Vec3 bandSilk  = pal.dark ? hexToLin(34, 46, 64)   : hexToLin(92, 30, 34);
+    // Refined heritage woven silk headband (midnight-navy & muted antique gold matching Lucid Quran)
+    const Vec3 bandGold  = pal.dark ? hexToLin(132, 112, 72) : hexToLin(176, 148, 94);
+    const Vec3 bandSilk  = pal.dark ? hexToLin(24, 38, 60)   : hexToLin(28, 44, 72);
 
     for (int py = 0; py < ph; ++py) {
         const float ly = (float(py) + 0.5f) * invScale;

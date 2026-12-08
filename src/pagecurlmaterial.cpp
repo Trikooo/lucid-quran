@@ -104,10 +104,10 @@ float sdLeaf(vec2 q, float leafX0, float leafW, float leafH, float spineX, bool 
         float u = clamp(1.0 - abs(q.x - spineX) / 86.0, 0.0, 1.0);
         float curve = u * u * (0.35 + 0.65 * u);
         float outerX = (spineX > leafX0 + leafW * 0.5) ? leafX0 : (leafX0 + leafW);
-        float uOut = clamp(1.0 - abs(q.x - outerX) / max(32.0, leafW * 0.24), 0.0, 1.0);
-        float outCurve = uOut * uOut * uOut;
-        dipTop = 9.5 * curve + 5.5 * outCurve;
-        dipBot = 8.5 * curve + 5.0 * outCurve;
+        float uOut = clamp(1.0 - abs(q.x - outerX) / max(44.0, leafW * 0.28), 0.0, 1.0);
+        float outCurve = uOut * uOut * (0.35 + 0.65 * uOut);
+        dipTop = 9.5 * curve + 7.0 * outCurve;
+        dipBot = 8.5 * curve + 6.5 * outCurve;
     }
     float yTop = dipTop;
     float yBot = leafH - dipBot;
@@ -550,10 +550,10 @@ inline float sdLeafSw(const Vec2 &q, float leafX0, float leafW, float leafH, flo
         const float u = clampf(1.0f - std::fabs(q.x - spineX) / 86.0f, 0.0f, 1.0f);
         const float curve = u * u * (0.35f + 0.65f * u);
         const float outerX = (spineX > leafX0 + leafW * 0.5f) ? leafX0 : (leafX0 + leafW);
-        const float uOut = clampf(1.0f - std::fabs(q.x - outerX) / std::max(32.0f, leafW * 0.24f), 0.0f, 1.0f);
-        const float outCurve = uOut * uOut * uOut;
-        dipTop = 9.5f * curve + 5.5f * outCurve;
-        dipBot = 8.5f * curve + 5.0f * outCurve;
+        const float uOut = clampf(1.0f - std::fabs(q.x - outerX) / std::max(44.0f, leafW * 0.28f), 0.0f, 1.0f);
+        const float outCurve = uOut * uOut * (0.35f + 0.65f * uOut);
+        dipTop = 9.5f * curve + 7.0f * outCurve;
+        dipBot = 8.5f * curve + 6.5f * outCurve;
     }
     const float yTop = dipTop;
     const float yBot = leafH - dipBot;
@@ -666,10 +666,11 @@ void renderPageCurlSoftware(QImage &dst,
 
     const int W = dst.width();
     const int H = dst.height();
-    const int minX = std::max(0, int(std::floor(bookInnerRect.left() * dpr)));
-    const int maxX = std::min(W - 1, int(std::ceil(bookInnerRect.right() * dpr)) - 1);
-    const int minY = std::max(0, int(std::floor(bookInnerRect.top() * dpr)));
-    const int maxY = std::min(H - 1, int(std::ceil(bookInnerRect.bottom() * dpr)) - 1);
+    // Allow grabbed/turning pages to extend freely over the stacked fore-edges, leather borders, and desk!
+    const int minX = 0;
+    const int maxX = W - 1;
+    const int minY = 0;
+    const int maxY = H - 1;
     const float invDpr = float(1.0 / dpr);
     const float ox = float(bookInnerRect.left());
     const float oy = float(bookInnerRect.top());

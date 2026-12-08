@@ -2662,8 +2662,14 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         prepared.append(pc);
     }
 
-    const qreal bookW = m.innerRect.width();
-    const qreal bookH = m.innerRect.height();
+    // Full item bounds in local book coordinates so grabbed/turning pages extend FREELY over
+    // the stacked fore-edges, leather cover borders, and desk (never clipped at innerRect!).
+    const qreal extLeft   = -m.innerRect.left();
+    const qreal extTop    = -m.innerRect.top();
+    const qreal extRight  = w - m.innerRect.left();
+    const qreal extBottom = h - m.innerRect.top();
+    const QRectF fullCurlBounds(extLeft, extTop, extRight - extLeft, extBottom - extTop);
+
     auto computeTightPassRect = [&](const CurlUniforms &u, float passMode) -> QRectF {
         const qreal leafX0 = u.uBookLeaf[0];
         const qreal leafW  = u.uBookLeaf[1];
@@ -2675,10 +2681,10 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         const qreal ny     = u.uFold[3];
         const int dir      = (u.uParams[1] >= 0.0f) ? 1 : -1;
 
-        // Only tighten horizontal bounds when the fold normal is predominantly horizontal
-        // (guarantees zero clipping on extreme vertical top-down / bottom-up peels!).
+        // Single-pass and steep diagonal/vertical peels use full item bounds so the lifted
+        // page never gets clipped by the leather border or stacked fore-edges.
         if (passMode == 0.0f || std::abs(nx) < 0.35 || single)
-            return QRectF(0.0, 0.0, bookW, bookH);
+            return fullCurlBounds;
 
         // Compute horizontal span of the fold line across y in [0, leafH].
         const qreal fx0 = mx - (0.0 - my) * (ny / nx);
@@ -2687,13 +2693,12 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         const qreal foldMaxX = qMax(fx0, fx1);
 
         if (passMode < 1.5f) {
-            // Pass 1: un-curled front sheet + under-roll shadow live strictly on the peeling side!
-            const qreal x0 = (dir > 0) ? 0.0 : qMax(0.0, leafX0 - 6.0);
-            const qreal x1 = (dir > 0) ? qMin(bookW, leafW + 6.0) : bookW;
-            return QRectF(x0, 0.0, qMax(0.0, x1 - x0), bookH);
+            // Pass 1: un-curled front sheet + under-roll shadow on the peeling side.
+            const qreal x0 = (dir > 0) ? extLeft : qMax(extLeft, leafX0 - 6.0);
+            const qreal x1 = (dir > 0) ? qMin(extRight, leafW + 6.0) : extRight;
+            return QRectF(x0, extTop, qMax(0.0, x1 - x0), extBottom - extTop);
         } else {
-            // Pass 2: curled back flap + cast shadow live between the fold cylinder and the
-            // reflected outer corners of the turning leaf (plus generous penumbra shadow margin).
+            // Pass 2: curled back flap + cast shadow extending freely over stacks, cover, and desk.
             const qreal outerX = (dir > 0) ? 0.0 : (leafX0 + leafW);
             auto reflectCornerX = [&](qreal cy) -> qreal {
                 const qreal d = (outerX - mx) * nx + (cy - my) * ny;
@@ -2703,9 +2708,9 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
             const qreal rx1 = reflectCornerX(leafH);
             const qreal blurPad = qreal(u.uHiCol[3]) * 0.65;
             const qreal shadowPad = qMax(42.0, R * 3.8) + blurPad;
-            const qreal xMin = qBound(0.0, std::min({foldMinX - R - 10.0, rx0, rx1}) - (dir < 0 ? shadowPad : 12.0 + blurPad), bookW);
-            const qreal xMax = qBound(0.0, std::max({foldMaxX + R + 10.0, rx0, rx1}) + (dir > 0 ? shadowPad : 12.0 + blurPad), bookW);
-            return QRectF(xMin, 0.0, qMax(0.0, xMax - xMin), bookH);
+            const qreal xMin = qBound(extLeft, std::min({foldMinX - R - 10.0, rx0, rx1}) - (dir < 0 ? shadowPad : 12.0 + blurPad), extRight);
+            const qreal xMax = qBound(extLeft, std::max({foldMaxX + R + 10.0, rx0, rx1}) + (dir > 0 ? shadowPad : 12.0 + blurPad), extRight);
+            return QRectF(xMin, extTop, qMax(0.0, xMax - xMin), extBottom - extTop);
         }
     };
 

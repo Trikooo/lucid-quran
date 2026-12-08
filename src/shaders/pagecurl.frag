@@ -28,10 +28,10 @@ float sdLeaf(vec2 q, float leafX0, float leafW, float leafH, float spineX, bool 
         float u = clamp(1.0 - abs(q.x - spineX) / 86.0, 0.0, 1.0);
         float curve = u * u * (0.35 + 0.65 * u);
         float outerX = (spineX > leafX0 + leafW * 0.5) ? leafX0 : (leafX0 + leafW);
-        float uOut = clamp(1.0 - abs(q.x - outerX) / max(32.0, leafW * 0.24), 0.0, 1.0);
-        float outCurve = uOut * uOut * uOut;
-        dipTop = 9.5 * curve + 5.5 * outCurve;
-        dipBot = 8.5 * curve + 5.0 * outCurve;
+        float uOut = clamp(1.0 - abs(q.x - outerX) / max(44.0, leafW * 0.28), 0.0, 1.0);
+        float outCurve = uOut * uOut * (0.35 + 0.65 * uOut);
+        dipTop = 9.5 * curve + 7.0 * outCurve;
+        dipBot = 8.5 * curve + 6.5 * outCurve;
     }
     float yTop = dipTop;
     float yBot = leafH - dipBot;

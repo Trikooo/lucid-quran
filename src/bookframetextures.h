@@ -25,14 +25,14 @@ inline qreal edgeDipAt(qreal x, qreal leafW, bool isTop) {
     const qreal uSpine = qBound(0.0, 1.0 - dxSpine / 86.0, 1.0);
     const qreal spineCurve = uSpine * uSpine * (0.35 + 0.65 * uSpine);
 
-    // Outer fore-edge corner roll-off on both left (x = 0) and right (x = 2 * leafW) outer edges
+    // Graceful outer fore-edge corner roll-off on both left (x = 0) and right (x = 2 * leafW) outer edges
     const qreal dxOuter = (x < spineX) ? qAbs(x) : qAbs(x - leafW * 2.0);
-    const qreal outerSpan = qMax(32.0, leafW * 0.24);
+    const qreal outerSpan = qMax(44.0, leafW * 0.28);
     const qreal uOuter = qBound(0.0, 1.0 - dxOuter / outerSpan, 1.0);
-    const qreal outerCurve = uOuter * uOuter * uOuter;
+    const qreal outerCurve = uOuter * uOuter * (0.35 + 0.65 * uOuter);
 
-    return isTop ? (9.5 * spineCurve + 5.5 * outerCurve)
-                 : (8.5 * spineCurve + 5.0 * outerCurve);
+    return isTop ? (9.5 * spineCurve + 7.0 * outerCurve)
+                 : (8.5 * spineCurve + 6.5 * outerCurve);
 }
 
 // Procedural Retina desk backdrop + Moroccan pebbled leather hardcover board with
