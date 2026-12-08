@@ -920,8 +920,11 @@ QSvgRenderer *cachedSurahBannerSvg(const MushafRenderer::Palette &palette) {
     if (!renderers[mode]) {
         QByteArray themed = baseSvg;
         if (mode == 0) {
-            // Cream: authentic golden-parchment hues directly matching the reference artwork.
-            themed.replace("#926C42", "#8E683E");
+            // Cream: harmonized antique parchment & matte ochre inks (no bleached digital white!).
+            themed.replace("#FCF8F1", "#F5ECE0");
+            themed.replace("#F4E9DA", "#EDE1CE");
+            themed.replace("#DCC8AE", "#D5C0A4");
+            themed.replace("#926C42", "#88643C");
         } else if (mode == 1) {
             // Sepia: slightly deeper antique bronze & warm parchment.
             themed.replace("#DCC8AE", "#CBB390");
@@ -1269,15 +1272,10 @@ struct PaperPlateKey {
     QRgb paperRgb = 0;
     QRgb edgeRgb = 0;
     bool dark = false;
-    int grainPct = 65;
-    int azBucket = 0;
-    int elBucket = 0;
-    int variant = 0;
 
     bool operator==(const PaperPlateKey &o) const {
         return pw == o.pw && ph == o.ph && paperRgb == o.paperRgb
-            && edgeRgb == o.edgeRgb && dark == o.dark && grainPct == o.grainPct
-            && azBucket == o.azBucket && elBucket == o.elBucket && variant == o.variant;
+            && edgeRgb == o.edgeRgb && dark == o.dark;
     }
 };
 
@@ -1287,19 +1285,16 @@ struct PaperPlateEntry {
     uint64_t tick = 0;
 };
 
+// Creates the smooth base cotton-paper gradient + gentle edge vignette (cached).
+// The 3D cotton paper texture is applied in ONE unified pass AFTER all Surah banners,
+// ornaments, rosettes, highlights, and calligraphy are painted so the physical paper grain
+// runs continuously across every single printed element with zero digital-sticker flatness!
 QImage createTexturedPaperImage(int pw,
                                 int ph,
                                 qreal dpr,
                                 const MushafRenderer::Palette &palette,
-                                int pageNum) {
-    const BookLighting::Config lcfg = palette.lightingConfig();
-    const float texGain = std::clamp(lcfg.paperGrain, 0.0f, 1.0f);
-    const int grainPct = int(std::lround(texGain * 100.0f));
-    const int variant = (grainPct > 0) ? ((pageNum >= 0 ? pageNum : 0) & 3) : 0;
-    const int azBucket = int(std::lround(lcfg.azimuthDeg / 4.0f));
-    const int elBucket = int(std::lround(lcfg.elevationDeg / 4.0f));
-    const PaperPlateKey key{pw, ph, palette.paper.rgb(), palette.paperEdge.rgb(),
-                            palette.dark, grainPct, azBucket, elBucket, variant};
+                                int /*pageNum*/) {
+    const PaperPlateKey key{pw, ph, palette.paper.rgb(), palette.paperEdge.rgb(), palette.dark};
 
     static std::mutex s_plateMutex;
     static std::vector<PaperPlateEntry> s_plates;
@@ -1317,7 +1312,6 @@ QImage createTexturedPaperImage(int pw,
         }
     }
 
-    const PaperTile &tile = sharedPaperTile();
     QImage plate(pw, ph, QImage::Format_RGBA8888_Premultiplied);
     plate.setDevicePixelRatio(dpr);
 
@@ -1329,25 +1323,7 @@ QImage createTexturedPaperImage(int pw,
     const float b1 = float(palette.paperEdge.blue());
 
     const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
-    const BookLighting::Vec3 L = BookLighting::lightVector(lcfg);
-    // Calibrated directly to measured macro studio cotton paper, scaled smoothly by the user's
-    // paperTextureIntensity slider (default 0.65 = refined everyday tooth; 1.00 = full macro crispness):
-    const float formAmp   = (palette.dark ? 1.50f : (isSepia ? 3.40f : 2.60f)) * texGain;
-    const float reliefAmp = (palette.dark ? 2.45f : (isSepia ? 6.30f : 5.65f)) * texGain;
-    const float cavityAmp = (palette.dark ? 1.35f : (isSepia ? 3.15f : 2.70f)) * texGain;
-    const float fiberAmp  = (palette.dark ? 1.65f : (isSepia ? 4.20f : 3.30f)) * texGain;
-    const float vigAmp    = palette.dark ? 1.80f : (isSepia ? 3.20f : 2.40f);
-
-    // Subtle warm cellulose color weighting (micro-shadows shift subtly warm-taupe, never sterile grey).
-    const float wR = palette.dark ? 0.96f : 0.92f;
-    const float wG = palette.dark ? 0.98f : 1.00f;
-    const float wB = palette.dark ? 1.08f : 1.15f;
-
-    // Distinct toroidal tile offsets per variant so left/right pages & consecutive flips look unique.
-    static constexpr int kOffX[4] = { 0, 193, 347, 89 };
-    static constexpr int kOffY[4] = { 0, 271, 113, 389 };
-    const int ox = kOffX[variant];
-    const int oy = kOffY[variant];
+    const float vigAmp = palette.dark ? 1.80f : (isSepia ? 3.20f : 2.40f);
 
     const float invH = (ph > 1) ? (1.0f / float(ph - 1)) : 0.0f;
     const float invW = (pw > 1) ? (1.0f / float(pw - 1)) : 0.0f;
@@ -1361,26 +1337,14 @@ QImage createTexturedPaperImage(int pw,
         const float baseG = g0 + (g1 - g0) * ty;
         const float baseB = b0 + (b1 - b0) * ty;
 
-        const int tileRow = ((y + oy) & PaperTile::kMask) * PaperTile::kSize;
         for (int x = 0; x < pw; ++x) {
             const float nx = float(x) * invW * 2.0f - 1.0f;
             const float r2 = std::min(1.6f, nx * nx + ny2);
             const float vig = -r2 * vigAmp;
 
-            const int tidx = tileRow + ((x + ox) & PaperTile::kMask);
-            const float delta = (texGain > 0.004f)
-                ? (tile.formation[tidx] * formAmp
-                   + tile.evalRelief(tidx, L) * reliefAmp
-                   + tile.cavity[tidx] * cavityAmp
-                   + tile.fiber[tidx] * fiberAmp)
-                : 0.0f;
-
-            const int rr = std::clamp(int(std::lround(baseR + vig * 0.88f + delta * wR)), 0, 255);
-            const int gg = std::clamp(int(std::lround(baseG + vig * 0.98f + delta * wG)), 0, 255);
-            const int bb = std::clamp(int(std::lround(baseB + vig * 1.12f + delta * wB)), 0, 255);
-            dst[0] = uchar(rr);
-            dst[1] = uchar(gg);
-            dst[2] = uchar(bb);
+            dst[0] = uchar(std::clamp(int(std::lround(baseR + vig * 0.88f)), 0, 255));
+            dst[1] = uchar(std::clamp(int(std::lround(baseG + vig * 0.98f)), 0, 255));
+            dst[2] = uchar(std::clamp(int(std::lround(baseB + vig * 1.12f)), 0, 255));
             dst[3] = 255;
             dst += 4;
         }
@@ -1414,9 +1378,10 @@ QImage createTexturedPaperImage(int pw,
     return out;
 }
 
-// Physically bakes the exact pixel-locked 3D cotton paper relief, micro-cavities, and cellulose
-// fibers INTO printed calligraphy ink and ornaments so text never looks like crisp digital
-// vectors pasted on top of textured paper — it looks genuinely absorbed into the cotton fibers!
+// Unified physical 3D cotton-paper surface pass applied across 100% of the rendered page
+// (bare paper, Surah banners, cartouches, filigree, rosettes, borders, highlights, AND calligraphy):
+// guarantees the 3D cotton relief, formation clouds, micro-cavities, and cellulose fibers run
+// seamlessly through every printed ink and ornament without any flat digital-sticker look!
 void bakePaperGrainIntoInkOn(QImage &img,
                              const MushafRenderer::Palette &palette,
                              int pageNum) {
@@ -1447,11 +1412,22 @@ void bakePaperGrainIntoInkOn(QImage &img,
     const float papG = float(palette.paper.green());
     const float papB = float(palette.paper.blue());
 
-    // Scaled smoothly by texGain so the paper texture slider controls both paper & ink integration!
-    const float reliefOverInk = (dark ? 5.5f : (isSepia ? 11.5f : 10.5f)) * texGain;
-    const float cavityOverInk = (dark ? 2.5f : (isSepia ? 5.2f  : 4.6f)) * texGain;
-    const float fiberOverInk  = (dark ? 3.2f : (isSepia ? 7.5f  : 6.5f)) * texGain;
-    const float dryTransfer   = (dark ? 0.045f : (isSepia ? 0.075f : 0.068f)) * texGain;
+    // Calibrated cotton-rag paper surface amplitudes applied uniformly across the ENTIRE sheet
+    const float formAmp   = (dark ? 1.50f : (isSepia ? 3.40f : 2.60f)) * texGain;
+    const float reliefAmp = (dark ? 2.45f : (isSepia ? 6.30f : 5.65f)) * texGain;
+    const float cavityAmp = (dark ? 1.35f : (isSepia ? 3.15f : 2.70f)) * texGain;
+    const float fiberAmp  = (dark ? 1.65f : (isSepia ? 4.20f : 3.30f)) * texGain;
+
+    // Extra ink-absorption relief + microscopic paper-peak dry-transfer on darker printed inks
+    const float extraInkRel = (dark ? 3.05f : (isSepia ? 5.20f : 4.85f)) * texGain;
+    const float extraInkCav = (dark ? 1.15f : (isSepia ? 2.05f : 1.90f)) * texGain;
+    const float extraInkFib = (dark ? 1.55f : (isSepia ? 3.30f : 3.20f)) * texGain;
+    const float dryTransfer = (dark ? 0.045f : (isSepia ? 0.075f : 0.068f)) * texGain;
+
+    // Subtle warm cellulose color weighting (micro-shadows shift warm-taupe, never sterile grey)
+    const float wR = dark ? 0.96f : 0.92f;
+    const float wG = dark ? 0.98f : 1.00f;
+    const float wB = dark ? 1.08f : 1.15f;
 
     for (int y = 0; y < ph; ++y) {
         uchar *dst = img.scanLine(y);
@@ -1460,31 +1436,39 @@ void bakePaperGrainIntoInkOn(QImage &img,
             const float r = float(dst[0]);
             const float g = float(dst[1]);
             const float b = float(dst[2]);
-            const float lum = 0.299f * r + 0.587f * g + 0.114f * b;
 
+            const int tidx = tileRow + ((x + ox) & PaperTile::kMask);
+            const float form = tile.formation[tidx];
+            const float rel  = tile.evalRelief(tidx, L);
+            const float cav  = tile.cavity[tidx];
+            const float fib  = tile.fiber[tidx];
+
+            // Base 3D cotton paper tooth across 100% of every pixel (bare paper + Surah banners + rosettes!)
+            float delta = form * formAmp
+                        + rel  * reliefAmp
+                        + cav  * cavityAmp
+                        + fib  * fiberAmp;
+
+            float nr = r;
+            float ng = g;
+            float nb = b;
+
+            // Smoothly add ink-tooth absorption + microscopic cotton-peak dry-transfer on printed ink & filigree
+            const float lum = 0.299f * r + 0.587f * g + 0.114f * b;
             const float inkDiff = dark ? (lum - paperLum) : (paperLum - lum);
             if (inkDiff > 9.0f) {
                 const float inkMask = std::clamp((inkDiff - 9.0f) / 115.0f, 0.0f, 1.0f);
-                const int tidx = tileRow + ((x + ox) & PaperTile::kMask);
-                const float rel = tile.evalRelief(tidx, L);
-                const float cav = tile.cavity[tidx];
-                const float fib = tile.fiber[tidx];
-
-                const float grainDelta = (rel * reliefOverInk
-                                        + cav * cavityOverInk
-                                        + fib * fiberOverInk) * inkMask;
-
+                delta += (rel * extraInkRel + cav * extraInkCav + fib * extraInkFib) * inkMask;
                 const float peakBreak = std::max(0.0f, rel * 0.65f + cav * 0.35f + 0.22f);
                 const float bleed = std::clamp(dryTransfer * inkMask * (0.45f + 0.95f * peakBreak), 0.0f, 0.18f);
-
-                const float nr = r + (papR - r) * bleed + grainDelta * 0.94f;
-                const float ng = g + (papG - g) * bleed + grainDelta * 1.00f;
-                const float nb = b + (papB - b) * bleed + grainDelta * 1.08f;
-
-                dst[0] = uchar(std::clamp(int(std::lround(nr)), 0, 255));
-                dst[1] = uchar(std::clamp(int(std::lround(ng)), 0, 255));
-                dst[2] = uchar(std::clamp(int(std::lround(nb)), 0, 255));
+                nr += (papR - r) * bleed;
+                ng += (papG - g) * bleed;
+                nb += (papB - b) * bleed;
             }
+
+            dst[0] = uchar(std::clamp(int(std::lround(nr + delta * wR)), 0, 255));
+            dst[1] = uchar(std::clamp(int(std::lround(ng + delta * wG)), 0, 255));
+            dst[2] = uchar(std::clamp(int(std::lround(nb + delta * wB)), 0, 255));
             dst += 4;
         }
     }
