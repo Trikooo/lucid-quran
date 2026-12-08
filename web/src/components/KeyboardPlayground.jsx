@@ -9,7 +9,7 @@ const MODES = [
     description:
       'Play any highlighted verse individually, repeat it for Hifz, or switch to continuous playback across pages. Download the full 6,236-ayah recitation offline in Settings.',
     image: '/images/screenshot-audio-night.jpg',
-    imageAlt: 'Night Ink theme playing Sheikh Al-Minshawi Murattal continuous recitation with highlighted verse',
+    imageAlt: 'Mushaf Paper theme playing Sheikh Al-Minshawi Murattal continuous recitation on Surah Yunus 10:10 with highlighted verse',
   },
   {
     id: 'tafsir',
@@ -18,7 +18,7 @@ const MODES = [
     description:
       'Open any of 10 official Tafasir docked opposite the active page so the highlighted verse stays full size beside the commentary. Press Tab to switch editions.',
     image: '/images/screenshot-tafsir.jpg',
-    imageAlt: 'Al-Qurtubi Tafsir panel docked on the left opposite highlighted ayah Al-Anam 6:12 with Tajweed colors',
+    imageAlt: 'Al-Muyassar Tafsir panel docked on the left opposite highlighted ayah Surah Yunus 10:10 with audio player',
   },
   {
     id: 'search',

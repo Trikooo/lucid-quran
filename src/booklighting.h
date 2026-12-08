@@ -55,20 +55,20 @@ struct Config {
     int direction = TopLeft;
     float azimuthDeg = 216.0f;      // [0..360): 0=Right, 90=Bottom, 180=Left, 270=Top
     float elevationDeg = 32.5f;     // [12..85]: 12=dramatic low grazing, 85=overhead
-    float temperatureK = 5800.0f;   // [2500..9000] Kelvin
-    float directIntensity = 0.72f;  // [0.40..1.60] Key light strength
+    float temperatureK = 4900.0f;   // [2500..9000] Kelvin
+    float directIntensity = 1.00f;  // [0.40..1.60] Key light strength
     float ambientFill = 0.54f;      // [0.15..0.85] Room ambient shadow floor
     float shadowSoftness = 1.00f;   // [0.00..1.00] 0=razor crisp, 1=soft diffused
     float shadowWarmth = 1.00f;     // [0.00..1.60] 0=cool neutral grey, 1=natural warm multi-bounce parchment
-    float spineDepth = 0.95f;       // [0.00..1.80] 3D arch curvature & relief scale
+    float spineDepth = 1.50f;       // [0.00..1.80] 3D arch curvature & relief scale
     float creaseDarkness = 0.26f;   // [0.00..1.00] Center stitched gutter V-cavity depth
-    float interPageBounce = 1.00f;  // [0.00..1.60] Warm radiosity bounce into shadowed slope
+    float interPageBounce = 0.95f;  // [0.00..1.60] Warm radiosity bounce into shadowed slope
     bool chiaroscuro = false;       // Dramatic window sunlight shaft toggle
     float beamContrast = 0.70f;     // [0.00..1.00] Shadow-vs-sun contrast of chiaroscuro
     float beamWidth = 0.23f;        // [0.08..0.65] Half-width of sunlit shaft
     float beamSoftness = 0.01f;     // [0.01..0.32] Penumbra edge blur of sunlit shaft
     float beamOffset = 0.00f;       // [-0.55..0.55] Slide sunbeam across the spread
-    float paperGrain = 0.50f;       // [0.00..1.00] 3D paper fiber texture depth
+    float paperGrain = 0.40f;       // [0.00..1.00] 3D paper fiber texture depth
     float paperSheen = 1.00f;       // [0.00..2.00] Subtle matte velvet sheen on arched paper
 
     uint64_t hashKey() const {

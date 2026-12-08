@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowDownRight } from 'lucide-react';
+import { Download } from 'lucide-react';
 import TiltStage from './components/TiltStage.jsx';
 import SpotlightSurface from './components/SpotlightSurface.jsx';
 import KeyboardPlayground from './components/KeyboardPlayground.jsx';
 import PaperPaletteShowcase from './components/PaperPaletteShowcase.jsx';
-import DownloadHub, { detectDefaultPlatform } from './components/DownloadHub.jsx';
+import DownloadHub, { detectDefaultPlatform, getDirectDownload } from './components/DownloadHub.jsx';
 import OsIcon from './components/OsIcon.jsx';
 
 const FEATURES = [
@@ -45,6 +45,7 @@ export default function App() {
   const [scrolled, setScrolled] = useState(false);
   const [platformId, setPlatformId] = useState('linux');
   const osLabel = OS_LABEL[platformId] || 'Desktop';
+  const directDownload = getDirectDownload(platformId);
 
   useEffect(() => {
     setPlatformId(detectDefaultPlatform());
@@ -147,9 +148,10 @@ export default function App() {
               Experience the 604-page Madinah mushaf with 3D page-curl physics, calibrated paper and ink palettes, color-coded Tajweed, tafsir, and recitation.
             </p>
 
-            <div className="mt-8">
+            <div className="mt-8 flex flex-col items-center gap-3">
               <a
-                href="#download"
+                href={directDownload.href}
+                download={directDownload.artifact}
                 className="inline-flex items-center gap-2.5 rounded-xl bg-[#d4a853] px-6 py-3.5 font-semibold text-[#0c0d11] hover:bg-[#e5be70]"
                 style={{
                   fontSize: 'var(--text-sm)',
@@ -158,7 +160,14 @@ export default function App() {
               >
                 <OsIcon id={platformId} className="h-4 w-4 shrink-0" />
                 <span>Download for {osLabel}</span>
-                <ArrowDownRight className="h-4 w-4" aria-hidden="true" />
+                <Download className="h-4 w-4 opacity-80" aria-hidden="true" />
+              </a>
+              <a
+                href="#download"
+                className="text-[#9ea3b0] underline decoration-[#2d3242] underline-offset-4 hover:text-[#f3efe6] hover:decoration-[#d4a853]"
+                style={{ fontSize: 'var(--text-xs, 0.8125rem)', transition: 'color 150ms ease' }}
+              >
+                All platforms &amp; install commands
               </a>
             </div>
           </div>
@@ -166,7 +175,7 @@ export default function App() {
           <div className="mt-14 sm:mt-16">
             <TiltStage
               src="/images/screenshot-page-turn.jpg"
-              alt="Quran desktop app displaying a two-page Madinah mushaf with a 3D curved page flip"
+              alt="Lucid Quran displaying a two-page Madinah mushaf mid-turn with 3D chiaroscuro sunlight and page-curl physics"
             />
           </div>
         </section>

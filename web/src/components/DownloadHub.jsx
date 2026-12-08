@@ -55,6 +55,12 @@ export function detectDefaultPlatform() {
   return 'linux';
 }
 
+export function getDirectDownload(platformId) {
+  if (platformId === 'macos') return OS_DOWNLOADS.macos;
+  if (platformId === 'windows') return OS_DOWNLOADS.windows;
+  return LINUX_FORMATS[0];
+}
+
 export default function DownloadHub() {
   const [selectedOs, setSelectedOs] = useState('linux');
   const [linuxFormat, setLinuxFormat] = useState('flatpak');

@@ -149,9 +149,9 @@ void Backend::loadState() {
     m_tajweedLegendPreferred = object.value("tajweedLegendPreferred").toBool(true);
     m_tajweedLegend = m_tajweed ? object.value("tajweedLegend").toBool(m_tajweedLegendPreferred) : false;
     if (object.contains("paperTextureIntensity")) {
-        m_lighting.paperGrain = float(qBound(0.0, object.value("paperTextureIntensity").toDouble(0.50), 1.0));
+        m_lighting.paperGrain = float(qBound(0.0, object.value("paperTextureIntensity").toDouble(0.40), 1.0));
     } else {
-        m_lighting.paperGrain = object.value("paperTexture").toBool(true) ? 0.50f : 0.0f;
+        m_lighting.paperGrain = object.value("paperTexture").toBool(true) ? 0.40f : 0.0f;
     }
     m_lighting.direction = qBound(-1, object.value("lightDirection").toInt(0), 4);
     if (object.contains("lightAzimuth") || object.contains("lightElevation")) {
@@ -163,14 +163,14 @@ void Backend::loadState() {
     } else if (m_lighting.direction >= 0) {
         BookLighting::presetAngles(m_lighting.direction, m_lighting.azimuthDeg, m_lighting.elevationDeg);
     }
-    m_lighting.temperatureK    = float(qBound(2500.0, object.value("lightTemperature").toDouble(5800.0), 9000.0));
-    m_lighting.directIntensity = float(qBound(0.40, object.value("directIntensity").toDouble(0.72), 1.60));
+    m_lighting.temperatureK    = float(qBound(2500.0, object.value("lightTemperature").toDouble(4900.0), 9000.0));
+    m_lighting.directIntensity = float(qBound(0.40, object.value("directIntensity").toDouble(1.00), 1.60));
     m_lighting.ambientFill     = float(qBound(0.15, object.value("ambientFill").toDouble(0.54), 0.85));
     m_lighting.shadowSoftness  = float(qBound(0.00, object.value("shadowSoftness").toDouble(1.00), 1.00));
     m_lighting.shadowWarmth    = float(qBound(0.00, object.value("shadowWarmth").toDouble(1.00), 1.60));
-    m_lighting.spineDepth      = float(qBound(0.00, object.value("spineDepth").toDouble(0.95), 1.80));
+    m_lighting.spineDepth      = float(qBound(0.00, object.value("spineDepth").toDouble(1.50), 1.80));
     m_lighting.creaseDarkness  = float(qBound(0.00, object.value("creaseDarkness").toDouble(0.26), 1.00));
-    m_lighting.interPageBounce = float(qBound(0.00, object.value("interPageBounce").toDouble(1.00), 1.60));
+    m_lighting.interPageBounce = float(qBound(0.00, object.value("interPageBounce").toDouble(0.95), 1.60));
     m_lighting.chiaroscuro     = object.value("chiaroscuro").toBool(false);
     m_lighting.beamContrast    = float(qBound(0.00, object.value("beamContrast").toDouble(0.70), 1.00));
     m_lighting.beamWidth       = float(qBound(0.08, object.value("beamWidth").toDouble(0.23), 0.65));
@@ -373,7 +373,7 @@ void Backend::toggleTajweedLegend() {
 }
 
 void Backend::setPaperTexture(bool enabled) {
-    setPaperTextureIntensity(enabled ? 0.50 : 0.0);
+    setPaperTextureIntensity(enabled ? 0.40 : 0.0);
 }
 
 void Backend::togglePaperTexture() {

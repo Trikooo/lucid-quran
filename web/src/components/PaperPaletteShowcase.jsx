@@ -9,7 +9,7 @@ const PALETTES = [
     swatch: '#f2ece0',
     swatchRing: '#c9beaa',
     image: '/images/screenshot-theme-paper.jpg',
-    imageAlt: 'Quran desktop app rendered in Mushaf Paper theme showing Surah Al-Maidah',
+    imageAlt: 'Lucid Quran rendered in Mushaf Paper theme showing Surah Yunus',
   },
   {
     id: 'sepia',
@@ -18,7 +18,7 @@ const PALETTES = [
     swatch: '#e4d5b7',
     swatchRing: '#b89f72',
     image: '/images/screenshot-theme-sepia.jpg',
-    imageAlt: 'Quran desktop app rendered in Warm Sepia theme showing Surah Al-Anam',
+    imageAlt: 'Lucid Quran rendered in Warm Sepia theme showing Surah Yunus',
   },
   {
     id: 'night',
@@ -36,7 +36,7 @@ const PALETTES = [
     swatch: 'linear-gradient(135deg, #c0392b 0%, #27ae60 50%, #2980b9 100%)',
     swatchRing: '#d4a853',
     image: '/images/screenshot-tajweed.jpg',
-    imageAlt: 'Quran desktop app showing color-coded Tajweed text with carved bottom legend and Al-Minshawi audio bar',
+    imageAlt: 'Lucid Quran showing color-coded Tajweed text on Surah Yunus with carved bottom margin legend',
   },
 ];
 
