@@ -9,8 +9,8 @@ namespace BookFrameTextures {
 
 // Shared logical geometry constants synchronized between BookCurlItem,
 // BookFrameTextures, and PageCurlMaterial::sdLeaf.
-constexpr qreal kCoverRimX      = 13.0;
-constexpr qreal kCoverRimY      = 11.0;
+constexpr qreal kCoverRimX      = 10.5;
+constexpr qreal kCoverRimY      = 9.0;
 constexpr qreal kMinStackW      = 6.0;
 constexpr qreal kStackRangeW    = 18.0; // leftStackW + rightStackW == 30.0 invariant
 constexpr qreal kMaxStackW      = kMinStackW + kStackRangeW; // 24.0

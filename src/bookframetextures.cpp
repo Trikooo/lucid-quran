@@ -244,17 +244,16 @@ QImage renderCoverBackdrop(int logicalW,
     const int skipY0 = qBound(0, int((oy + skipMarginY) * dpr), ph);
     const int skipY1 = qBound(0, int((oy + oh - skipMarginY) * dpr), ph);
 
-    // Palette (linear space) — rich supple Moroccan goatskin leather
-    const Vec3 leatherBase  = pal.dark ? hexToLin(32, 35, 43)  : hexToLin(74, 44, 28);
-    const Vec3 leatherCrest = pal.dark ? hexToLin(46, 51, 62)  : hexToLin(98, 60, 38);
-    const Vec3 leatherCrev  = pal.dark ? hexToLin(18, 20, 25)  : hexToLin(42, 24, 15);
-    const Vec3 leatherBurn  = pal.dark ? hexToLin(52, 58, 70)  : hexToLin(112, 69, 44);
-    const Vec3 goldFoil     = pal.dark ? hexToLin(132, 110, 68) : hexToLin(186, 150, 84);
-    const Vec3 keyLight     = pal.dark ? hexToLin(220, 228, 242) : hexToLin(255, 244, 228);
-    const Vec3 ambTint      = pal.dark ? hexToLin(28, 32, 42)  : hexToLin(58, 40, 28);
+    // Palette (linear space) — calm, understated matte-satin bookbinding leather (never distracting)
+    const Vec3 leatherBase  = pal.dark ? hexToLin(25, 28, 34)  : hexToLin(62, 42, 30);
+    const Vec3 leatherCrest = pal.dark ? hexToLin(31, 35, 43)  : hexToLin(72, 50, 36);
+    const Vec3 leatherCrev  = pal.dark ? hexToLin(19, 21, 27)  : hexToLin(48, 32, 22);
+    const Vec3 leatherBurn  = pal.dark ? hexToLin(34, 38, 47)  : hexToLin(78, 55, 40);
+    const Vec3 keyLight     = pal.dark ? hexToLin(215, 224, 238) : hexToLin(255, 245, 230);
+    const Vec3 ambTint      = pal.dark ? hexToLin(30, 34, 44)  : hexToLin(64, 46, 34);
     // Deep recessed leather turn-in / inner board shadow (matches renderCurvedEdgeOverlay::hollowCol identically!)
-    const Vec3 wellDark     = pal.dark ? hexToLin(7, 8, 12)    : hexToLin(26, 18, 11);
-    const Vec3 wellInner    = pal.dark ? hexToLin(13, 15, 21)  : hexToLin(38, 26, 17);
+    const Vec3 wellDark     = pal.dark ? hexToLin(8, 9, 13)    : hexToLin(28, 20, 14);
+    const Vec3 wellInner    = pal.dark ? hexToLin(13, 15, 21)  : hexToLin(38, 28, 20);
 
     // Light vectors (overhead top-left reading lamp)
     constexpr float lxDir = -0.45f, lyDir = -0.60f, lzDir = 0.6614f;
@@ -262,15 +261,12 @@ QImage renderCoverBackdrop(int logicalW,
     const float hxDir = lxDir / hLen, hyDir = lyDir / hLen, hzDir = (lzDir + 1.0f) / hLen;
 
     // Pass 1: compute scalar height field & metadata ONLY on visible border pixels
-    const float cellSize = 2.65f; // fine Moroccan goatskin pebble (~5.3 physical px at 2x Retina)
-    const float bevelW = 4.8f;
-    const float filletInset = 6.6f;
-    const float filletHalfW = 0.65f;
+    const float cellSize = 2.8f; // fine, quiet leather grain
+    const float bevelW = 4.2f;
 
     // Sparse border evaluation: store height in a flat buffer (fast L1/L2 friendly)
     std::vector<float> H(size_t(pw) * size_t(ph), 0.0f);
     std::vector<float> E(size_t(pw) * size_t(ph), 1.0f);
-    std::vector<float> F(size_t(pw) * size_t(ph), 0.0f);
     std::vector<float> C(size_t(pw) * size_t(ph), 0.0f);
 
     for (int y = 0; y < ph; ++y) {
@@ -303,32 +299,26 @@ QImage renderCoverBackdrop(int logicalW,
             const float burn = smoothstepf(26.0f, 4.0f, dCorner)
                              * (0.65f + 0.35f * valueNoise2D(lx * 0.08f, ly * 0.08f, 0x711u));
 
-            // Muted antique gold hairline fillet inset along the board
-            const float fillet = smoothstepf(filletHalfW, 0.0f, std::abs(dOut - filletInset))
-                               * smoothstepf(0.0f, 1.5f, sdWell);
+            // Subtle blind-debossed inner step (no harsh gold foil)
+            const float wellLip = (sdWell >= 0.0f) ? (1.0f - smoothstepf(0.0f, 2.2f, sdWell)) : 1.0f;
 
-            // Inner pastedown lip step down into the recessed page well
-            const float wellLip = (sdWell >= 0.0f) ? (1.0f - smoothstepf(0.0f, 2.4f, sdWell)) : 1.0f;
-
-            const float grainAmp = (1.0f - 0.32f * burn) * (1.0f - 0.78f * fillet);
-            const float hVal = g.height * 0.54f * grainAmp
-                             + 2.2f * bev
-                             - 0.35f * fillet
-                             - 1.05f * wellLip;
+            const float grainAmp = 1.0f - 0.35f * burn;
+            const float hVal = g.height * 0.20f * grainAmp
+                             + 1.6f * bev
+                             - 0.85f * wellLip;
 
             const size_t idx = size_t(y) * size_t(pw) + size_t(x);
             H[idx] = hVal;
             E[idx] = g.edge;
-            F[idx] = fillet;
             C[idx] = burn;
         }
     }
 
-    // Pass 2: normal-map dielectric leather shading + desk drop shadows
+    // Pass 2: calm matte-satin leather shading + desk drop shadows
     const float leftDeskW = ox;
     const float rightDeskX = ox + ow;
     const float rightDeskW = std::max(0.0f, float(logicalW) - rightDeskX);
-    const float bumpStrength = 1.15f;
+    const float bumpStrength = 0.42f;
     const uint32_t interiorPacked = packPremulRGBA(wellDark.r, wellDark.g, wellDark.b, 1.0f, 0.0f);
 
     for (int y = 0; y < ph; ++y) {
@@ -398,30 +388,20 @@ QImage renderCoverBackdrop(int logicalW,
             const float nx = nx0 * invN, ny = ny0 * invN, nz = invN;
 
             const float edge = E[idx];
-            const float fillet = F[idx];
             const float burn = C[idx];
-            const float crest = smoothstepf(0.12f, 0.55f, edge);
+            const float crest = smoothstepf(0.10f, 0.60f, edge);
 
-            Vec3 albedo = mix3(leatherCrev, mix3(leatherBase, leatherCrest, crest), smoothstepf(0.0f, 0.24f, edge));
-            albedo = mix3(albedo, leatherBurn, 0.32f * burn);
+            Vec3 albedo = mix3(leatherCrev, mix3(leatherBase, leatherCrest, crest), smoothstepf(0.0f, 0.25f, edge));
+            albedo = mix3(albedo, leatherBurn, 0.20f * burn);
 
-            // Antique stamped gold leaf fillet with gentle organic patina (continuous fine tooled line)
-            float f0r = 0.04f, f0g = 0.04f, f0b = 0.04f;
-            float rough = clampf(lerpf(0.72f, 0.42f, crest) - 0.12f * burn, 0.24f, 0.80f);
-            if (fillet > 0.02f) {
-                const float wear = 0.65f + 0.35f * smoothstepf(0.18f, 0.55f, valueNoise2D(lx * 0.45f, ly * 0.45f, 0xF011u));
-                const float foilMask = fillet * wear * (pal.dark ? 0.68f : 0.78f);
-                albedo = mix3(albedo, goldFoil, foilMask);
-                f0r = lerpf(f0r, goldFoil.r, foilMask);
-                f0g = lerpf(f0g, goldFoil.g, foilMask);
-                f0b = lerpf(f0b, goldFoil.b, foilMask);
-                rough = lerpf(rough, 0.28f, foilMask);
-            }
+            // Soft matte-satin dielectric leather (quiet, low-glare so it never distracts from reading)
+            const float f0r = 0.032f, f0g = 0.032f, f0b = 0.032f;
+            const float rough = clampf(lerpf(0.84f, 0.62f, crest) - 0.08f * burn, 0.48f, 0.88f);
 
-            // Supple crevice AO + inner well contact trench AO
-            float ao = lerpf(0.68f, 1.0f, smoothstepf(0.0f, 0.22f, edge));
+            // Gentle crevice AO + inner well contact trench AO
+            float ao = lerpf(0.88f, 1.0f, smoothstepf(0.0f, 0.24f, edge));
             if (sdWell < 3.0f) {
-                ao *= lerpf(0.58f, 1.0f, smoothstepf(0.0f, 3.0f, std::max(0.0f, sdWell)));
+                ao *= lerpf(0.62f, 1.0f, smoothstepf(0.0f, 3.0f, std::max(0.0f, sdWell)));
             }
 
             const float ndotl = std::max(0.0f, nx * lxDir + ny * lyDir + nz * lzDir);
@@ -479,7 +459,7 @@ QImage renderForeEdgeStack(bool isLeft,
     const float baseLeafLog = 1.35f; // ~2.7 physical px at 2x DPR (crisp, zero Moire!)
     std::vector<float> edgePos;
     edgePos.reserve(32);
-    edgePos.push_back(0.0f);
+    edgePos.push_back(-0.45f);
     int k = 0;
     const uint32_t sideSeed = isLeft ? 0x1337u : 0x7331u;
     while (edgePos.back() < wLog + 3.0f) {
@@ -491,12 +471,12 @@ QImage renderForeEdgeStack(bool isLeft,
         ++k;
     }
 
-    const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
-    const Vec3 topRim    = pal.dark ? hexToLin(52, 56, 66)  : (isSepia ? hexToLin(244, 234, 214) : hexToLin(250, 245, 232));
-    const Vec3 midFace   = pal.dark ? hexToLin(34, 38, 46)  : (isSepia ? hexToLin(224, 208, 178) : hexToLin(232, 222, 202));
-    const Vec3 crevice   = pal.dark ? hexToLin(18, 20, 26)  : (isSepia ? hexToLin(178, 156, 122) : hexToLin(192, 176, 148));
-    const Vec3 sigGroove = pal.dark ? hexToLin(12, 14, 18)  : (isSepia ? hexToLin(154, 132, 98)  : hexToLin(172, 154, 126));
-    const Vec3 boardSh   = pal.dark ? hexToLin(9, 10, 14)   : (isSepia ? hexToLin(132, 110, 80)  : hexToLin(146, 128, 102));
+            const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
+    const Vec3 openPaper = colorToLin(pal.paper);
+    const Vec3 midFace   = pal.dark ? hexToLin(34, 38, 46)  : (isSepia ? hexToLin(228, 214, 188) : hexToLin(237, 228, 210));
+    const Vec3 crevice   = pal.dark ? hexToLin(18, 20, 26)  : (isSepia ? hexToLin(188, 168, 138) : hexToLin(200, 186, 162));
+    const Vec3 sigGroove = pal.dark ? hexToLin(13, 15, 20)  : (isSepia ? hexToLin(166, 144, 114) : hexToLin(180, 164, 138));
+    const Vec3 boardSh   = pal.dark ? hexToLin(9, 10, 14)   : (isSepia ? hexToLin(138, 116, 86)  : hexToLin(152, 134, 108));
 
     // Outer-corner trapezoidal step-down: top active sheet starts at dipTop(outer) = 5.5px
     // and slopes cleanly down to 11.5px at the deepest sheet on the cover board!
@@ -549,27 +529,24 @@ QImage renderForeEdgeStack(bool isLeft,
 
             Vec3 col = mix3(atSigBoundary ? sigGroove : crevice, midFace, sheetFace);
 
-            // Highlight top active sheet lip so the open page clearly floats above the stack
-            const float rimLift = std::exp(-t / 0.08f);
-            col = mix3(col, topRim, rimLift * (0.45f + 0.35f * sheetFace));
+            // Seamless join with the active open page at depth=0: Sheet #1 belongs to the exact
+            // same paper block (100% openPaper at depth=0, flowing naturally into the first sheet edge).
+            const float pageBlend = std::exp(-depth / 1.4f);
+            col = mix3(col, openPaper, pageBlend);
 
             // Curved ambient occlusion from top sheet down into recessed hardcover board shadow
-            const float aoDepth = 1.0f - 0.32f * std::pow(t, 1.45f)
+            const float aoDepth = 1.0f - 0.30f * std::pow(t, 1.35f)
                                 - 0.26f * std::exp(-std::pow((1.0f - t) / 0.17f, 2.0f));
 
             // Anisotropic vertical deckle paper-fiber grain + subtle micro-pulp speckle
-            const float deckle = (valueNoise2D(depth * 0.9f, ly * 0.20f, sideSeed ^ 0x333u) - 0.5f) * 0.05f;
-            const float pulp = (hashFloat(x, y, sideSeed ^ 0x777u) - 0.5f) * 0.03f;
+            const float deckle = (valueNoise2D(depth * 0.9f, ly * 0.20f, sideSeed ^ 0x333u) - 0.5f) * 0.045f;
+            const float pulp = (hashFloat(x, y, sideSeed ^ 0x777u) - 0.5f) * 0.025f;
 
-            // Head & tail board-square overhang shadow + delicate top/bottom cut-edge rim light
+            // Head & tail board-square overhang shadow
             const float endDist = std::min(ly - topCut, botCut - ly);
-            const float endAO = 1.0f - 0.18f * std::exp(-std::max(0.0f, endDist) / 10.0f);
-            const float edgeBevelHi = std::exp(-std::max(0.0f, endDist) / 1.3f) * (pal.dark ? 0.10f : 0.16f) * (1.0f - 0.5f * t);
+            const float endAO = 1.0f - 0.15f * std::exp(-std::max(0.0f, endDist) / 9.0f);
 
-            // Tight micro-shadow immediately outside the active top page (grounds the open leaf!)
-            const float innerCreaseAO = 1.0f - (pal.dark ? 0.34f : 0.18f) * std::exp(-depth / 2.2f);
-
-            const float mod = clampf(sheetVar * sigArch * sigTone * aoDepth * endAO * innerCreaseAO + deckle + pulp + edgeBevelHi, 0.15f, 1.25f);
+            const float mod = clampf(sheetVar * sigArch * sigTone * aoDepth * endAO + deckle + pulp, 0.18f, 1.18f);
             col = { col.r * mod, col.g * mod, col.b * mod };
 
             // Deepest 14% blends smoothly toward warm board-contact shadow
@@ -600,11 +577,11 @@ QImage renderCurvedEdgeOverlay(bool isTop,
     const float dirY = isTop ? 1.0f : -1.0f; // points INWARD toward page text
 
     const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
-    const Vec3 hollowCol = pal.dark ? hexToLin(7, 8, 12)   : hexToLin(26, 18, 11);
-    const Vec3 rimLight  = pal.dark ? hexToLin(46, 50, 60) : (isSepia ? hexToLin(234, 222, 198) : hexToLin(242, 234, 218));
-    const Vec3 rimDark   = pal.dark ? hexToLin(20, 23, 30) : (isSepia ? hexToLin(176, 156, 126) : hexToLin(190, 174, 148));
-    const Vec3 rimCrease = pal.dark ? hexToLin(11, 13, 18) : (isSepia ? hexToLin(126, 106, 78)  : hexToLin(142, 126, 102));
-    const Vec3 lipHi     = pal.dark ? hexToLin(74, 80, 96) : hexToLin(255, 251, 240);
+    const Vec3 hollowCol = pal.dark ? hexToLin(8, 9, 13)   : hexToLin(28, 20, 14);
+    const Vec3 openPaper = colorToLin(pal.paper);
+    const Vec3 rimLight  = pal.dark ? hexToLin(38, 42, 52) : (isSepia ? hexToLin(234, 222, 200) : hexToLin(244, 237, 224));
+    const Vec3 rimDark   = pal.dark ? hexToLin(26, 29, 37) : (isSepia ? hexToLin(206, 190, 164) : hexToLin(218, 206, 186));
+    const Vec3 rimCrease = pal.dark ? hexToLin(14, 16, 22) : (isSepia ? hexToLin(168, 150, 122) : hexToLin(182, 168, 146));
 
     // Refined heritage woven silk headband (burgundy & muted antique ivory-gold in light, slate & bronze in dark)
     const Vec3 bandGold  = pal.dark ? hexToLin(126, 106, 68) : hexToLin(178, 148, 92);
@@ -633,19 +610,18 @@ QImage renderCurvedEdgeOverlay(bool isTop,
             const float uSpine = clampf(1.0f - dxSpine / 86.0f, 0.0f, 1.0f);
             const float spineEnv = uSpine * uSpine * (0.35f + 0.65f * uSpine);
 
-            // Visible layered head/tail page-block thickness (4.2px across arch, 3.0px at spine,
-            // tapering cleanly to 1.2px at the outer fore-edge corner so it meets the stack seamlessly!)
+            // Delicate head/tail page-block thickness (2.2px max across arch, tapering smoothly
+            // all the way to 0.0px at the outer fore-edge corner so zero overhanging lip or seam!)
             const float dxOuter = (lx < spineX) ? lx : (float(innerW) - lx);
-            const float outerTaper = smoothstepf(0.0f, 26.0f, dxOuter);
-            const float rimThick = lerpf(1.15f, lerpf(4.2f, 3.0f, spineEnv), outerTaper);
+            const float outerTaper = smoothstepf(0.0f, 38.0f, dxOuter);
+            const float rimThick = lerpf(0.0f, lerpf(2.2f, 2.5f, spineEnv), outerTaper);
 
             Vec3 col = hollowCol;
             float alpha = 0.0f;
 
             // Layer A: Recessed dark spine hollow + outer corner cover peek (outside page-block rim)
-            // Stay strictly inside innerRect at outer corners (hollowReach=0 when spineEnv=0) so we
-            // NEVER overlap or darken the leather rim / gold fillet!
-            const float hollowReach = 2.6f * spineEnv;
+            // Extend 1.6px past dip so the rectangular base page corner NEVER bleeds a 1px hairline!
+            const float hollowReach = 1.6f + 2.2f * spineEnv;
             const float covOuter = smoothstepf(-0.45f, 0.55f, outD);
             const float covTopBound = smoothstepf(dip + hollowReach + 0.6f, dip + hollowReach - 0.5f, outD);
             if (dip > 0.20f) {
@@ -678,28 +654,20 @@ QImage renderCurvedEdgeOverlay(bool isTop,
                 }
             }
 
-            // Layer C: Curved layered head/tail page-block thickness (outD in [0, rimThick])
-            if (outD > -0.6f && outD < rimThick + 0.7f) {
-                const float rCov = smoothstepf(-0.55f, 0.45f, outD)
-                                 * smoothstepf(rimThick + 0.55f, rimThick - 0.55f, outD);
+            // Layer C: Whisper-soft curved head/tail page-block thickness (outD in [0, rimThick])
+            // Starts smoothly from openPaper at outD=0 so there is ZERO thick seam on the first page!
+            if (rimThick > 0.25f && outD > -0.5f && outD < rimThick + 0.6f) {
+                const float rCov = smoothstepf(-0.45f, 0.45f, outD)
+                                 * smoothstepf(rimThick + 0.45f, rimThick - 0.45f, outD);
                 if (rCov > 0.001f) {
                     const float rt = clampf(outD / std::max(0.5f, rimThick), 0.0f, 1.0f);
-                    // Subtle layered horizontal paper strata along the head/tail block
-                    const float stripe = 0.5f + 0.5f * std::sin(rt * 3.5f * 2.0f * kPi + (valueNoise1D(lx * 0.03f, 0x42u) - 0.5f) * 1.4f);
-                    Vec3 rCol = mix3(rimDark, rimLight, 0.35f + 0.65f * stripe);
-                    // Depth darkening toward the cover board + spine V-crevice AO
-                    rCol = mix3(rCol, rimCrease, clampf(rt * 0.65f + spineEnv * 0.38f, 0.0f, 0.85f));
+                    const float stripe = 0.5f + 0.5f * std::sin(rt * 2.2f * 2.0f * kPi);
+                    Vec3 rCol = mix3(rimDark, rimLight, 0.45f + 0.55f * stripe);
+                    rCol = mix3(openPaper, rCol, smoothstepf(0.0f, 0.35f, rt));
+                    rCol = mix3(rCol, rimCrease, clampf(rt * 0.48f + spineEnv * 0.28f, 0.0f, 0.72f));
                     col = mix3(col, rCol, rCov);
                     alpha = std::max(alpha, rCov);
                 }
-            }
-
-            // Layer D: Crisp 0.9px warm specular lip highlight right along the curved page edge
-            const float lipBand = smoothstepf(1.05f, 0.0f, std::abs(outD));
-            if (lipBand > 0.01f) {
-                const float lipA = lipBand * (pal.dark ? 0.22f : 0.36f) * (1.0f - 0.45f * spineEnv);
-                col = mix3(col, lipHi, lipA);
-                alpha = std::max(alpha, lipA);
             }
 
             if (alpha <= 0.002f) {
