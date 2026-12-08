@@ -232,7 +232,7 @@ QImage renderCoverBackdrop(int logicalW,
 
     // Safe interior skip box (strictly hidden behind open pages)
     const float skipMarginX = float(coverRimX) + float(kMaxStackW) + 8.0f;
-    const float skipMarginY = float(coverRimY) + 14.0f;
+    const float skipMarginY = float(coverRimY) + 22.0f;
     const int skipX0 = qBound(0, int((ox + skipMarginX) * dpr), pw);
     const int skipX1 = qBound(0, int((ox + ow - skipMarginX) * dpr), pw);
     const int skipY0 = qBound(0, int((oy + skipMarginY) * dpr), ph);
@@ -464,14 +464,14 @@ QImage renderForeEdgeStack(bool isLeft,
     const Vec3 sigGroove = pal.dark ? hexToLin(14, 16, 22)  : (isSepia ? hexToLin(170, 150, 122) : hexToLin(184, 170, 146));
     const Vec3 boardSh   = pal.dark ? hexToLin(10, 12, 18)  : (isSepia ? hexToLin(142, 124, 98)  : hexToLin(156, 142, 120));
 
-    // Exact perspective taper matching the measured S-arch outer corner height:
-    // - Starts DEAD FLUSH at edgeDipAt(0) = 4.56px top / 4.08px bottom (depth = 0)
-    // - Top fans down smoothly to 11.8px at the deepest sheet resting on the cover board.
-    // - Bottom fans up smoothly to 8.2px (natural top-down reading perspective).
-    constexpr float kTopStart = 4.56f;
-    constexpr float kTopEnd   = 11.8f;
-    constexpr float kBotStart = 4.08f;
-    constexpr float kBotEnd   = 8.2f;
+    // Exact perspective taper matching the sketch-fitted S-wave outer corner height:
+    // - Starts DEAD FLUSH at edgeDipAt(0) = 11.5 * 0.74 = 8.51px top / 10.5 * 0.74 = 7.77px bottom
+    // - Top fans down smoothly to 14.5px at the deepest sheet resting on the cover board.
+    // - Bottom fans up smoothly to 11.5px (natural top-down reading perspective).
+    constexpr float kTopStart = 8.51f;
+    constexpr float kTopEnd   = 14.5f;
+    constexpr float kBotStart = 7.77f;
+    constexpr float kBotEnd   = 11.5f;
 
     for (int y = 0; y < ph; ++y) {
         const float ly = (float(y) + 0.5f) * invDpr;
@@ -563,13 +563,15 @@ QImage renderCurvedEdgeOverlay(bool isTop,
     const float edgeY = isTop ? float(kEdgeCoverPad) : float(kEdgeOverlayH - kEdgeCoverPad);
     const float dirY = isTop ? 1.0f : -1.0f; // points INWARD toward page text
 
-    // Matching shaded royal navy leather behind the curved spine arch + recessed dark hollow at center
-    const Vec3 boardNavy  = pal.dark ? hexToLin(18, 24, 35) : hexToLin(22, 32, 49);
-    const Vec3 boardCrest = pal.dark ? hexToLin(24, 32, 46) : hexToLin(30, 42, 63);
-    const Vec3 hollowCol  = pal.dark ? hexToLin(7, 9, 14)   : hexToLin(10, 15, 24);
-    const Vec3 edgeShCol  = pal.dark ? hexToLin(4, 5, 8)    : hexToLin(8, 12, 19);
+    // Because baseLeftNode & baseRightNode themselves have exact curved edgeDipAt() geometry,
+    // the REAL normal-mapped royal navy leather shows through 100% unmodified behind the entire
+    // curved page silhouette! This overlay strictly renders:
+    //   1) Soft natural cast shadow hugging the curved page edge onto the real leather board,
+    //   2) Deep recessed center spine hollow + tone-on-tone woven navy cloth headband (|dxSpine| < 36px).
+    const Vec3 hollowCol  = pal.dark ? hexToLin(6, 8, 13)   : hexToLin(9, 13, 22);
+    const Vec3 edgeShCol  = pal.dark ? hexToLin(4, 5, 8)    : hexToLin(7, 10, 17);
 
-    // Understated tone-on-tone woven navy cloth headband matching reference top_spine.png!
+    // Understated tone-on-tone woven navy cloth headband matching reference top_spine.png
     const Vec3 bandDark   = pal.dark ? hexToLin(13, 18, 28) : hexToLin(16, 24, 39);
     const Vec3 bandWeave  = pal.dark ? hexToLin(28, 38, 56) : hexToLin(36, 50, 74);
 
@@ -585,48 +587,42 @@ QImage renderCurvedEdgeOverlay(bool isTop,
             // Signed distance OUTWARD from the curved page edge (>0 = outside page, <0 = inside page)
             const float outD = (yCurve - ly) * dirY;
 
-            // Strictly transparent inside the open page — ZERO thick seam on the first page!
-            if (outD < -0.55f) {
+            // Strictly transparent inside the open page — ZERO seam on the first page!
+            if (outD < -0.50f) {
                 row[px] = 0u;
                 continue;
             }
 
             const float dxSpine = std::abs(lx - spineX);
-            const float uSpine = clampf(1.0f - dxSpine / 96.0f, 0.0f, 1.0f);
-            const float spineEnv = uSpine * uSpine * (0.35f + 0.65f * uSpine);
-
             Vec3 col = edgeShCol;
             float alpha = 0.0f;
 
-            // Layer 1: Tight 2.2px natural contact shadow directly outside the crisp top/bottom page edge
-            // falling onto the royal navy leather cover board (matches reference top_left & bot_left!).
-            if (outD >= -0.45f && outD < 3.0f) {
+            // Layer 1: Tight soft cast shadow immediately outside the curved page edge onto the real navy leather
+            if (outD >= -0.45f && outD < 4.5f) {
                 const float shA = smoothstepf(-0.45f, 0.35f, outD)
-                                * std::exp(-std::max(0.0f, outD) / 1.25f)
-                                * (pal.dark ? 0.52f : (isTop ? 0.36f : 0.46f));
+                                * std::exp(-std::max(0.0f, outD) / 1.55f)
+                                * (pal.dark ? 0.54f : (isTop ? 0.38f : 0.48f));
                 if (shA > 0.002f) {
                     col = edgeShCol;
                     alpha = shA;
                 }
             }
 
-            // Layer 2: Continuous shaded royal navy leather behind the entire curved page arch
-            // (covering the rectangular base-page edge cleanly) + recessed dark hollow & headband at spine!
-            if (dip > 0.05f) {
-                const float hollowReach = 1.4f + 1.8f * spineEnv;
-                const float covOuter = smoothstepf(-0.45f, 0.45f, outD);
-                const float covTopBound = smoothstepf(dip + hollowReach + 0.55f, dip + hollowReach - 0.55f, outD);
-                const float hollowMask = covOuter * covTopBound * smoothstepf(0.02f, 0.45f, dip);
-                if (hollowMask > 0.001f) {
-                    const LeatherSample lg = sampleBookLeatherGrain(lx, ly, 1.65f);
-                    Vec3 lCol = mix3(boardNavy, boardCrest, lg.dome * 0.65f);
-                    const float spineHollowT = smoothstepf(0.08f, 0.62f, spineEnv);
-                    Vec3 hCol = mix3(lCol, hollowCol, spineHollowT);
+            // Layer 2: Recessed dark center spine hollow + woven navy cloth headband strictly near center spine
+            // (smoothly feathered to 0 outside |dxSpine| > 36px so ZERO seam on the real leather board!)
+            if (dxSpine < 36.0f && outD > -0.4f) {
+                const float spineXEnv = smoothstepf(36.0f, 16.0f, dxSpine);
+                const float hollowReach = dip + 1.8f;
+                const float covOuter = smoothstepf(-0.40f, 0.45f, outD);
+                const float covTopBound = smoothstepf(hollowReach + 0.6f, hollowReach - 0.6f, outD);
+                const float hMask = covOuter * covTopBound * spineXEnv * 0.88f;
+                if (hMask > 0.002f) {
+                    Vec3 hCol = hollowCol;
 
-                    // Subtle woven dark-navy cloth headband tucked neatly inside the center hollow
-                    if (dxSpine < 22.0f && outD > 0.4f && outD < 4.2f) {
+                    // Subtle woven dark-navy cloth headband tucked inside the spine hollow (|dxSpine| < 22px)
+                    if (dxSpine < 22.0f && outD > 0.4f && outD < 4.4f) {
                         const float bandXMask = smoothstepf(22.0f, 15.0f, dxSpine);
-                        const float bandY = (outD - 0.6f) / 3.2f;
+                        const float bandY = (outD - 0.6f) / 3.4f;
                         const float bandYMask = smoothstepf(-0.12f, 0.20f, bandY) * smoothstepf(1.05f, 0.72f, bandY);
                         const float bm = bandXMask * bandYMask;
                         if (bm > 0.01f) {
@@ -634,16 +630,12 @@ QImage renderCurvedEdgeOverlay(bool isTop,
                             const float cyl = 0.52f + 0.48f * std::sin(clampf(bandY, 0.0f, 1.0f) * kPi);
                             Vec3 bCol = mix3(bandDark, bandWeave, weave);
                             bCol = { bCol.r * cyl, bCol.g * cyl, bCol.b * cyl };
-                            hCol = mix3(hCol, bCol, bm * 0.90f);
+                            hCol = mix3(hCol, bCol, bm * 0.92f);
                         }
                     }
 
-                    // Soft edge shadow right where the curved page lip drops into the spine hollow
-                    const float lipShadow = 0.72f + 0.28f * smoothstepf(0.0f, 2.2f, outD);
-                    hCol = { hCol.r * lipShadow, hCol.g * lipShadow, hCol.b * lipShadow };
-
-                    col = mix3(col, hCol, hollowMask);
-                    alpha = std::max(alpha, hollowMask);
+                    col = mix3(col, hCol, hMask);
+                    alpha = std::max(alpha, hMask);
                 }
             }
 

@@ -97,6 +97,38 @@ void buildFlatRectVerts(QVector<QSGGeometry::TexturedPoint2D> &dst, const QRectF
     dst.append(v00); dst.append(v11); dst.append(v01);
 }
 
+// Builds a sub-pixel smooth 48-column curved-edge mesh for a static resting page leaf whose
+// top & bottom silhouettes match BookFrameTextures::edgeDipAt() identically (zero UV distortion!).
+// Lets the REAL normal-mapped navy leather board show through seamlessly behind the curved edges!
+void buildCurvedLeafVerts(QVector<QSGGeometry::TexturedPoint2D> &dst,
+                          const QRectF &r,
+                          bool isLeftLeaf) {
+    constexpr int kCols = 48;
+    dst.clear();
+    dst.reserve(kCols * 6);
+    const qreal lw = qMax(1.0, r.width());
+    const qreal lh = qMax(1.0, r.height());
+    auto vertexAt = [&](int i, bool isBottom) {
+        const qreal u = qreal(i) / kCols;
+        const qreal bookX = isLeftLeaf ? (u * lw) : (lw + u * lw);
+        const qreal dip = BookFrameTextures::edgeDipAt(bookX, lw, !isBottom);
+        const qreal x = r.left() + u * lw;
+        const qreal y = isBottom ? (r.bottom() - dip) : (r.top() + dip);
+        const qreal v = isBottom ? (1.0 - dip / lh) : (dip / lh);
+        QSGGeometry::TexturedPoint2D pt;
+        pt.set(float(x), float(y), float(u), float(v));
+        return pt;
+    };
+    for (int i = 0; i < kCols; ++i) {
+        const auto tl = vertexAt(i, false);
+        const auto tr = vertexAt(i + 1, false);
+        const auto bl = vertexAt(i, true);
+        const auto br = vertexAt(i + 1, true);
+        dst.append(tl); dst.append(tr); dst.append(br);
+        dst.append(tl); dst.append(br); dst.append(bl);
+    }
+}
+
 // Builds a single 2-triangle quad covering localSubRect inside bookRect with texCoords = local book coordinates.
 // Tight horizontal bounds slash GPU fragment overdraw by ~65-75% during multi-sheet wind gusts!
 void updateCurlQuadNode(QSGGeometryNode *node,
@@ -2467,7 +2499,7 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
     }
 
     // -------------------- 2. BASE STATIC PAGES UNDERNEATH --------------------
-    auto setBasePage = [&](QSGGeometryNode *gpuNode, int pageNum, const QString &spine, const QRectF &destRect) {
+    auto setBasePage = [&](QSGGeometryNode *gpuNode, int pageNum, const QString &spine, const QRectF &destRect, bool isLeftLeaf) {
         const CachedPage *cp = findCached(pageNum, spine);
         if (!cp) {
             if (!softwareMode)
@@ -2476,7 +2508,29 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         }
         if (softwareMode) {
             QPainter sp(&swFrame);
-            sp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            sp.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform, true);
+            if (!single) {
+                constexpr int kCols = 48;
+                const qreal lw = qMax(1.0, destRect.width());
+                QPainterPath clipPath;
+                for (int i = 0; i <= kCols; ++i) {
+                    const qreal u = qreal(i) / kCols;
+                    const qreal bookX = isLeftLeaf ? (u * lw) : (lw + u * lw);
+                    const qreal x = destRect.left() + u * lw;
+                    const qreal y = destRect.top() + BookFrameTextures::edgeDipAt(bookX, lw, true);
+                    if (i == 0) clipPath.moveTo(x, y);
+                    else clipPath.lineTo(x, y);
+                }
+                for (int i = kCols; i >= 0; --i) {
+                    const qreal u = qreal(i) / kCols;
+                    const qreal bookX = isLeftLeaf ? (u * lw) : (lw + u * lw);
+                    const qreal x = destRect.left() + u * lw;
+                    const qreal y = destRect.bottom() - BookFrameTextures::edgeDipAt(bookX, lw, false);
+                    clipPath.lineTo(x, y);
+                }
+                clipPath.closeSubpath();
+                sp.setClipPath(clipPath);
+            }
             sp.drawImage(destRect, cp->image);
         } else {
             bool didUpload = false;
@@ -2485,36 +2539,39 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
                 ++uploadsThisFrame;
                 gpuNode->markDirty(QSGNode::DirtyMaterial);
             }
-            buildFlatRectVerts(root->flatVerts, destRect);
+            if (single)
+                buildFlatRectVerts(root->flatVerts, destRect);
+            else
+                buildCurvedLeafVerts(root->flatVerts, destRect, isLeftLeaf);
             updateTexturedNode(gpuNode, root->flatVerts, tex, fallbackTex);
         }
     };
 
     if (m_curls.isEmpty()) {
         if (single) {
-            setBasePage(root->baseLeftNode, m_displayPage, QString(), m.innerRect);
+            setBasePage(root->baseLeftNode, m_displayPage, QString(), m.innerRect, true);
             if (!softwareMode) updateTexturedNode(root->baseRightNode, {}, nullptr, fallbackTex);
         } else {
             const int s = m_backend->spreadStartFor(m_displayPage);
             const int leftP = (s + 1 <= m_backend->totalPages()) ? s + 1 : 0;
             setBasePage(root->baseLeftNode, leftP, QStringLiteral("right"),
-                        QRectF(m.innerRect.left(), m.innerRect.top(), m.leafW, m.leafH));
+                        QRectF(m.innerRect.left(), m.innerRect.top(), m.leafW, m.leafH), true);
             setBasePage(root->baseRightNode, s, QStringLiteral("left"),
-                        QRectF(m.innerRect.left() + m.leafW, m.innerRect.top(), m.leafW, m.leafH));
+                        QRectF(m.innerRect.left() + m.leafW, m.innerRect.top(), m.leafW, m.leafH), false);
         }
     } else {
         const ActiveCurl &bottom = m_curls.first();
         const ActiveCurl &top = m_curls.last();
         if (single) {
-            setBasePage(root->baseLeftNode, (top.dir > 0) ? top.underPage : bottom.underPage, QString(), m.innerRect);
+            setBasePage(root->baseLeftNode, (top.dir > 0) ? top.underPage : bottom.underPage, QString(), m.innerRect, true);
             if (!softwareMode) updateTexturedNode(root->baseRightNode, {}, nullptr, fallbackTex);
         } else {
             const int baseLeftPage = (top.dir > 0) ? top.underPage : bottom.oppositePage;
             const int baseRightPage = (top.dir > 0) ? bottom.oppositePage : top.underPage;
             setBasePage(root->baseLeftNode, baseLeftPage, QStringLiteral("right"),
-                        QRectF(m.innerRect.left(), m.innerRect.top(), m.leafW, m.leafH));
+                        QRectF(m.innerRect.left(), m.innerRect.top(), m.leafW, m.leafH), true);
             setBasePage(root->baseRightNode, baseRightPage, QStringLiteral("left"),
-                        QRectF(m.innerRect.left() + m.leafW, m.innerRect.top(), m.leafW, m.leafH));
+                        QRectF(m.innerRect.left() + m.leafW, m.innerRect.top(), m.leafW, m.leafH), false);
         }
     }
 

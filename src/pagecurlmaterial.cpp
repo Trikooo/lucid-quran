@@ -101,19 +101,20 @@ float sdLeaf(vec2 q, float leafX0, float leafW, float leafH, float spineX, bool 
     float dipTop = 0.0;
     float dipBot = 0.0;
     if (twoPage) {
-        float t = clamp(1.0 - abs(q.x - spineX) / max(1.0, leafW), 0.0, 1.0);
+        float s = clamp(abs(q.x - spineX) / max(1.0, leafW), 0.0, 1.0);
         float norm = 0.0;
-        if (t < 0.70) {
-            float u = (0.70 - t) / 0.70;
-            float s = u * u * (3.0 - 2.0 * u);
-            float u4 = u * u * u * u;
-            norm = 0.56 * s - 0.08 * u4;
+        if (s < 0.25) {
+            float v = (0.25 - s) / 0.25;
+            norm = pow(v, 2.35);
+        } else if (s < 0.85) {
+            float u = (s - 0.25) / 0.60;
+            norm = 0.83 * (u * u * (3.0 - 2.0 * u));
         } else {
-            float v = (t - 0.70) / 0.30;
-            norm = v * v * (0.35 + 0.65 * v);
+            float w = (s - 0.85) / 0.15;
+            norm = 0.83 - 0.09 * (w * w);
         }
-        dipTop = 9.5 * norm;
-        dipBot = 8.5 * norm;
+        dipTop = 11.5 * norm;
+        dipBot = 10.5 * norm;
     }
     float yTop = dipTop;
     float yBot = leafH - dipBot;
@@ -553,19 +554,20 @@ inline float sdLeafSw(const Vec2 &q, float leafX0, float leafW, float leafH, flo
     float dipTop = 0.0f;
     float dipBot = 0.0f;
     if (twoPage) {
-        const float t = clampf(1.0f - std::fabs(q.x - spineX) / std::max(1.0f, leafW), 0.0f, 1.0f);
+        const float s = clampf(std::fabs(q.x - spineX) / std::max(1.0f, leafW), 0.0f, 1.0f);
         float norm = 0.0f;
-        if (t < 0.70f) {
-            const float u = (0.70f - t) / 0.70f;
-            const float s = u * u * (3.0f - 2.0f * u);
-            const float u4 = u * u * u * u;
-            norm = 0.56f * s - 0.08f * u4;
+        if (s < 0.25f) {
+            const float v = (0.25f - s) / 0.25f;
+            norm = std::pow(v, 2.35f);
+        } else if (s < 0.85f) {
+            const float u = (s - 0.25f) / 0.60f;
+            norm = 0.83f * (u * u * (3.0f - 2.0f * u));
         } else {
-            const float v = (t - 0.70f) / 0.30f;
-            norm = v * v * (0.35f + 0.65f * v);
+            const float w = (s - 0.85f) / 0.15f;
+            norm = 0.83f - 0.09f * (w * w);
         }
-        dipTop = 9.5f * norm;
-        dipBot = 8.5f * norm;
+        dipTop = 11.5f * norm;
+        dipBot = 10.5f * norm;
     }
     const float yTop = dipTop;
     const float yBot = leafH - dipBot;

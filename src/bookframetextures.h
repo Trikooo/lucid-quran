@@ -2,6 +2,7 @@
 
 #include <QImage>
 #include <QRectF>
+#include <cmath>
 
 #include "mushafrenderer.h"
 
@@ -10,37 +11,36 @@ namespace BookFrameTextures {
 // Shared logical geometry constants synchronized between BookCurlItem,
 // BookFrameTextures, and PageCurlMaterial::sdLeaf.
 constexpr qreal kCoverRimX      = 10.0;
-constexpr qreal kCoverRimY      = 8.5;
+constexpr qreal kCoverRimY      = 9.0;
 constexpr qreal kMinStackW      = 7.0;
 constexpr qreal kStackRangeW    = 17.0; // leftStackW + rightStackW == 31.0 invariant
 constexpr qreal kMaxStackW      = kMinStackW + kStackRangeW; // 24.0
-constexpr qreal kEdgeOverlayH   = 26.0; // full-width head/tail curved edge overlay height
+constexpr qreal kEdgeOverlayH   = 28.0; // full-width head/tail curved edge overlay height
 constexpr qreal kEdgeCoverPad   = 6.0;  // extends 6 logical px above/below innerRect into coverRimY
 
 // Exact top/bottom page-edge dip (logical px) at horizontal coordinate x inside innerRect [0, innerW],
 // synchronized identically with PageCurlMaterial::sdLeaf().
-// Fitted directly to the measured 2336x1752 open-book photograph and S-wave page profile:
-//   - t = 0.00 (outer corner): gently straightens/levels at ~4.56px (top) / ~4.08px (bot)
-//   - t = 0.15..0.65: smooth S-curve rising across the page
-//   - t = 0.70 (broad arch crest): 0.0px (highest point of the open leaf, closer to spine)
-//   - t = 0.70..1.00: smooth elastic roll dipping 9.5px (top) / 8.5px (bot) into the bound spine
+// Fitted directly to the user's S-wave book sketch (s = 0 at center spine, s = 1 at outer corner):
+//   - s = 0.00..0.25: rises quickly out of the spine crease (v^2.35) to a full arch crest at s = 0.25 (0.0px)
+//   - s = 0.25..0.85: descends smoothly across the leaf (0.83 * smoothstep) into a shallow trough at s = 0.85
+//   - s = 0.85..1.00: gently lifts/straightens toward the outer corner (0.83 -> 0.74)
 inline qreal edgeDipAt(qreal x, qreal leafW, bool isTop) {
     const qreal lw = qMax(1.0, leafW);
     const qreal spineX = lw;
-    const qreal distFromSpine = qAbs(x - spineX);
-    const qreal t = qBound(0.0, 1.0 - distFromSpine / lw, 1.0); // 0 = outer corner, 1 = spine
+    const qreal s = qBound(0.0, qAbs(x - spineX) / lw, 1.0); // 0 = spine, 1 = outer corner
 
     qreal norm = 0.0;
-    if (t < 0.70) {
-        const qreal u = (0.70 - t) / 0.70;
-        const qreal s = u * u * (3.0 - 2.0 * u); // smooth S-curve that straightens cleanly at outer edge
-        const qreal u4 = u * u * u * u;
-        norm = 0.56 * s - 0.08 * u4; // gentle outer settle + crisp straightened corner
+    if (s < 0.25) {
+        const qreal v = (0.25 - s) / 0.25;
+        norm = std::pow(v, 2.35);
+    } else if (s < 0.85) {
+        const qreal u = (s - 0.25) / 0.60;
+        norm = 0.83 * (u * u * (3.0 - 2.0 * u));
     } else {
-        const qreal v = (t - 0.70) / 0.30;
-        norm = v * v * (0.35 + 0.65 * v);
+        const qreal w = (s - 0.85) / 0.15;
+        norm = 0.83 - 0.09 * (w * w);
     }
-    return (isTop ? 9.5 : 8.5) * norm;
+    return (isTop ? 11.5 : 10.5) * norm;
 }
 
 // Procedural Retina desk backdrop + Moroccan pebbled leather hardcover board with
