@@ -232,6 +232,7 @@ void KeyRouter::initDefaultBindings() {
         { "toggleStatus",        "Show reading status",                 "VIEW & TOOLS",  Qt::Key_I,        Qt::NoModifier,    Qt::Key_I,        Qt::NoModifier },
         { "toggleFullscreen",    "Toggle fullscreen",                   "VIEW & TOOLS",  Qt::Key_F,        Qt::NoModifier,    Qt::Key_F,        Qt::NoModifier },
         { "togglePerfHud",       "Toggle performance HUD",              "VIEW & TOOLS",  Qt::Key_F3,       Qt::NoModifier,    Qt::Key_F3,       Qt::NoModifier },
+        { "toggleLightingStudio","Open Lighting Studio",                "VIEW & TOOLS",  Qt::Key_F4,       Qt::NoModifier,    Qt::Key_F4,       Qt::NoModifier },
         { "openHelp",            "Show keyboard shortcuts",             "VIEW & TOOLS",  Qt::Key_Question, Qt::NoModifier,    Qt::Key_Question, Qt::NoModifier },
     };
 }
@@ -479,6 +480,7 @@ bool KeyRouter::triggerAction(const QString &id) {
     if (id == QLatin1String("toggleStatus"))        { emit toggleStatus(); return true; }
     if (id == QLatin1String("toggleFullscreen"))    { emit toggleFullscreen(); return true; }
     if (id == QLatin1String("togglePerfHud"))       { emit togglePerfHud(); return true; }
+    if (id == QLatin1String("toggleLightingStudio")){ emit toggleLightingStudio(); return true; }
     if (id == QLatin1String("openHelp"))            { emit openHelp(); return true; }
     return false;
 }
@@ -577,6 +579,10 @@ bool KeyRouter::eventFilter(QObject *watched, QEvent *event) {
     }
     if (rawKey == Qt::Key_F3) {
         emit togglePerfHud();
+        return true;
+    }
+    if (rawKey == Qt::Key_F4) {
+        emit toggleLightingStudio();
         return true;
     }
 

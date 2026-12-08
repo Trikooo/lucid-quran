@@ -81,6 +81,7 @@ signals:
     void toggleStatus();
     void toggleFullscreen();
     void togglePerfHud();
+    void toggleLightingStudio();
     void jumpBack();
     void jumpForward();
     void escapePressed();

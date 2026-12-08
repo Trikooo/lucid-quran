@@ -24,6 +24,7 @@ Item {
     signal togglePerfHudRequested()
     signal toggleFullscreenRequested()
     signal openShortcutsRequested()
+    signal openLightingStudioRequested()
 
     Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
@@ -788,6 +789,82 @@ Item {
                             subtitle: qsTr("Dramatic diagonal window light beam across the open book")
                             checked: backend.chiaroscuro
                             onToggled: backend.toggleChiaroscuro()
+                        }
+
+                        CardDivider {}
+
+                        // Open floating 360° Lighting Studio tuner
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 50
+                            color: "transparent"
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 3
+                                radius: 7
+                                color: studioRowH.hovered ? theme.surfaceRaised : "transparent"
+                            }
+
+                            HoverHandler { id: studioRowH }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 14
+                                spacing: 10
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+
+                                    RowLayout {
+                                        spacing: 8
+                                        Text {
+                                            text: qsTr("Lighting Studio")
+                                            color: theme.uiText
+                                            font.pixelSize: 13
+                                            font.bold: true
+                                        }
+                                        Kbd { keys: ["F4"]; compact: true }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: qsTr("360° light dome, temperature, shadow softness, beam & flip tuner")
+                                        color: theme.uiMuted
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.preferredWidth: openStuLbl.implicitWidth + 18
+                                    Layout.preferredHeight: 28
+                                    radius: 7
+                                    color: studioRowH.hovered ? theme.accent : theme.surface
+                                    border.color: studioRowH.hovered ? theme.accent : theme.surfaceBorder
+                                    border.width: 1
+
+                                    Text {
+                                        id: openStuLbl
+                                        anchors.centerIn: parent
+                                        text: qsTr("Open Studio")
+                                        color: studioRowH.hovered ? theme.accentForeground : theme.uiText
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    root.close()
+                                    root.openLightingStudioRequested()
+                                }
+                            }
                         }
                     }
 

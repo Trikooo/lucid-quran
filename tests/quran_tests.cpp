@@ -470,6 +470,8 @@ void QuranTests::tajweedLegendPersistence()
         b.setPaperTexture(false);
         b.setLightDirection(4);
         b.setChiaroscuro(false);
+        b.setLightTemperature(3200.0);
+        b.setShadowSoftness(0.15);
     }
 
     // Reopen persisted state: Tajweed ON, legend OFF (remembered), paperTexture OFF, TopRight, chiaroscuro OFF.
@@ -481,11 +483,15 @@ void QuranTests::tajweedLegendPersistence()
         QVERIFY(b.paperTextureIntensity() < 0.01);
         QCOMPARE(b.lightDirection(), 4);
         QVERIFY(!b.chiaroscuro());
+        QVERIFY(qAbs(b.lightTemperature() - 3200.0) < 1.0);
+        QVERIFY(qAbs(b.shadowSoftness() - 0.15) < 0.01);
 
-        // Set fractional paper grain intensity and verify persistence.
+        // Set fractional paper grain intensity + custom 360° dome angles and verify persistence.
         b.setPaperTextureIntensity(0.45);
         QVERIFY(b.paperTexture());
         QVERIFY(qAbs(b.paperTextureIntensity() - 0.45) < 0.01);
+        b.setLightAngles(145.0, 22.0);
+        QCOMPARE(b.lightDirection(), -1);
         b.toggleChiaroscuro();
         QVERIFY(b.chiaroscuro());
 
@@ -501,7 +507,13 @@ void QuranTests::tajweedLegendPersistence()
     {
         Backend b(":/data/mushaf.json", state.path());
         QVERIFY(qAbs(b.paperTextureIntensity() - 0.45) < 0.01);
+        QVERIFY(qAbs(b.lightAzimuth() - 145.0) < 0.5);
+        QVERIFY(qAbs(b.lightElevation() - 22.0) < 0.5);
         QVERIFY(b.chiaroscuro());
+        b.resetLightingDefaults();
+        QCOMPARE(b.lightDirection(), 0);
+        QVERIFY(qAbs(b.lightTemperature() - 5200.0) < 1.0);
+        QVERIFY(qAbs(b.paperTextureIntensity() - 0.65) < 0.01);
     }
 }
 

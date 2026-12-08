@@ -37,6 +37,7 @@ QShaderDescription::UniformBlock makeUniformBlockDesc() {
     addMember("uShadowCol", QShaderDescription::Vec4, 112, 16);
     addMember("uHiCol", QShaderDescription::Vec4, 128, 16);
     addMember("uLight", QShaderDescription::Vec4, 144, 16);
+    addMember("uLightParams", QShaderDescription::Vec4, 160, 16);
     return block;
 }
 
@@ -53,6 +54,7 @@ struct buf {
     vec4 uShadowCol;
     vec4 uHiCol;
     vec4 uLight;
+    vec4 uLightParams;
 };
 uniform buf ubuf;
 
@@ -75,6 +77,7 @@ struct buf {
     vec4 uShadowCol;
     vec4 uHiCol;
     vec4 uLight;
+    vec4 uLightParams;
 };
 uniform buf ubuf;
 
@@ -93,6 +96,7 @@ struct buf {
     vec4 uShadowCol;
     vec4 uHiCol;
     vec4 uLight;
+    vec4 uLightParams;
 };
 uniform buf ubuf;
 uniform sampler2D uFrontTex;
@@ -194,24 +198,36 @@ void main() {
 
     vec3 rawL = ubuf.uLight.xyz;
     if (dot(rawL, rawL) < 0.01)
-        rawL = vec3(-0.56, -0.44, 0.70);
-    vec2 lightDir = normalize(vec2(dot(rawL.xy, N), max(0.28, rawL.z)));
+        rawL = normalize(vec3(-0.68, -0.50, 0.54));
+    float shSoft     = clamp(ubuf.uLight.w, 0.0, 1.0);
+    float dirInt     = (ubuf.uLightParams.x > 0.01) ? clamp(ubuf.uLightParams.x, 0.35, 1.80) : 1.0;
+    float ambFill    = (ubuf.uLightParams.y > 0.01) ? clamp(ubuf.uLightParams.y, 0.12, 0.88) : 0.54;
+    float sheenScale = (ubuf.uLightParams.x > 0.01) ? clamp(ubuf.uLightParams.z, 0.0, 2.5) : 1.0;
+
+    float lN = dot(rawL.xy, N);
+    float lZ = max(0.18, rawL.z);
+    vec2 lightDir = normalize(vec2(lN, lZ));
     vec2 halfVec  = normalize(lightDir + vec2(0.0, 1.0));
+    float shStrength = clamp((1.0 - ambFill) * 1.35 * clamp(dirInt, 0.55, 1.40), 0.18, 0.95);
+    float softMul    = mix(0.24, 2.05, shSoft);
 
     vec4 outCol = vec4(0.0);
 
     // Layer 1: Under-roll two-lobe Gaussian soft cast shadow (behind rolling cylinder).
-    if (drawFronts && d < -R * 0.4) {
+    if (drawFronts && d < -R * 0.35) {
         float distOut = max(0.0, -d - R);
         vec2 qSil = P - N * (d + R * HALF_PI);
         float sdSil = sdLeaf(qSil, leafX0, leafW, leafH, spineX, twoPage);
-        float blurEdge = max(8.0, R * 0.48) + blurPx * 0.25;
+        float blurEdge = max(4.0, R * 0.42 * softMul) + blurPx * 0.25;
         float alongMask = smoothstep(blurEdge, -blurEdge * 0.25, sdSil);
 
-        float umbra    = exp(-distOut / max(2.5, R * 0.22 + blurPx * 0.14)) * 0.62;
-        float penumbra = exp(-distOut / max(8.0, R * 1.15 + blurPx * 0.35)) * 0.38;
-        float rollStr  = (isDark > 0.5 ? 0.66 : 0.36) * smoothstep(0.0, 0.16, bell);
-        float rollShA  = clamp((umbra + penumbra) * alongMask * rollStr, 0.0, 0.85);
+        float projRatio = clamp(lN / max(0.26, lZ), -1.5, 2.6);
+        float reachScale = mix(0.24, 1.0 + max(0.0, projRatio) * 1.18, smoothstep(-0.45, 0.35, projRatio));
+        float umbra    = exp(-distOut / max(1.8, R * 0.24 * reachScale * softMul + blurPx * 0.14)) * 0.65;
+        float penumbra = exp(-distOut / max(4.5, R * 1.15 * reachScale * softMul + blurPx * 0.35)) * 0.35;
+        float sideGain = mix(0.24, 1.38, smoothstep(-0.65, 0.55, lN));
+        float rollStr  = (isDark > 0.5 ? 0.72 : 0.46) * shStrength * sideGain * smoothstep(0.0, 0.16, bell);
+        float rollShA  = clamp((umbra + penumbra) * alongMask * rollStr, 0.0, 0.88);
         outCol = vec4(shCol * rollShA, rollShA);
     }
 
@@ -219,19 +235,27 @@ void main() {
     if (drawFronts && d >= -R - 1.0 - blurPx * 0.25) {
         vec2 qFront;
         float frontAO = 0.0;
+        float frontCatch = 0.0;
         float cylCov = 1.0;
         float frontMotion = 0.0;
 
         if (d >= 0.0) {
             qFront = P;
-            frontAO = exp(-d / max(4.0, R * 0.45)) * 0.06 * bell;
+            float flapBlock = mix(0.42, 1.25, smoothstep(0.55, -0.55, lN));
+            frontAO = exp(-d / max(4.0, R * 0.48 * softMul)) * 0.12 * shStrength * flapBlock * bell;
         } else {
             float uCyl = clamp(-d / R, 0.0, 1.0);
             float alpha = asin(uCyl);
             qFront = P - N * (d + R * alpha);
             float cylSoft = 0.75 + blurPx * 0.14;
             cylCov = smoothstep(R + cylSoft, R - cylSoft, -d);
-            frontAO = (0.06 + 0.26 * pow(uCyl, 1.25)) * bell;
+            float nZf = sqrt(max(0.0, 1.0 - uCyl * uCyl));
+            float ndotlF = max(0.0, uCyl * lightDir.x + nZf * lightDir.y);
+            float relF = clamp(ndotlF / max(0.20, lightDir.y), 0.0, 1.30);
+            float dirDarkF = clamp((1.0 - relF) * shStrength * (isDark > 0.5 ? 0.62 : 0.48), 0.0, 0.62);
+            float cavityF = (0.05 + 0.16 * pow(uCyl, 1.35)) * shStrength;
+            frontAO = clamp((dirDarkF + cavityF) * bell, 0.0, 0.68);
+            frontCatch = clamp((relF - 1.0) * 0.35 * dirInt * bell, 0.0, 0.18);
             frontMotion = uCyl * 0.55;
         }
 
@@ -250,6 +274,8 @@ void main() {
                 fTex = TEX_SAMPLE(uFrontTex, uvFront).rgb;
             }
             vec3 fLit = mix(fTex, shCol, frontAO);
+            if (frontCatch > 0.001)
+                fLit = mix(fLit, hiCol, frontCatch);
             outCol = overPremul(vec4(fLit * covF, covF), outCol);
         }
     }
@@ -314,37 +340,49 @@ void main() {
                 float shadeAmt;
                 float hiAmt;
                 float sssAmt = 0.0;
+                float flatRef = max(0.20, lightDir.y);
                 if (d >= 0.0) {
-                    float diffDark = (1.0 - lightDir.y) * (isDark > 0.5 ? 0.25 : 0.13) * valleyDecay;
-                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.21 : 0.13);
-                    shadeAmt = clamp((diffDark + valleyAO) * bell, 0.0, 0.52);
-                    hiAmt = 0.78 * (isDark > 0.5 ? 0.14 : 0.34) * valleyDecay * bell;
-                    sssAmt = valleyDecay * (isDark > 0.5 ? 0.045 : 0.095) * bell;
+                    float flapSlopeN = 0.30 * valleyDecay;
+                    float flapSlopeZ = sqrt(max(0.0, 1.0 - flapSlopeN * flapSlopeN));
+                    float ndotlFlap = max(0.0, flapSlopeN * lightDir.x + flapSlopeZ * lightDir.y);
+                    float ndothFlap = max(0.0, flapSlopeN * halfVec.x + flapSlopeZ * halfVec.y);
+                    float relFlap = clamp(ndotlFlap / flatRef, 0.0, 1.30);
+                    float diffDark = clamp((1.0 - relFlap) * shStrength * (isDark > 0.5 ? 0.56 : 0.44), 0.0, 0.54);
+                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.14 : 0.08) * shStrength;
+                    shadeAmt = clamp((diffDark + valleyAO) * bell, 0.0, 0.58);
+                    float flapCatch = clamp((relFlap - 1.0) * 0.48 * dirInt, 0.0, 0.24);
+                    float flapSpec = pow(ndothFlap, 7.0) * 0.22 * sheenScale * dirInt * valleyDecay;
+                    hiAmt = (flapCatch + flapSpec) * (isDark > 0.5 ? 0.48 : 1.0) * bell;
+                    sssAmt = valleyDecay * (0.4 + 0.6 * max(0.0, -lightDir.x)) * (isDark > 0.5 ? 0.045 : 0.095) * bell;
                 } else {
                     float ndotl   = max(0.0, nN * lightDir.x + nZ * lightDir.y);
                     float ndoth   = max(0.0, nN * halfVec.x + nZ * halfVec.y);
+                    float relLit  = clamp(ndotl / flatRef, 0.0, 1.38);
                     float specTight = pow(ndoth, 18.0);
                     float specBroad = pow(ndoth, 5.5) * 0.42;
-                    float fresnel   = pow(1.0 - nZ, 2.5) * smoothstep(0.0, 0.28, nZ);
+                    float fresnel   = pow(1.0 - nZ, 2.5) * smoothstep(0.0, 0.28, nZ) * (0.35 + 0.65 * clamp(relLit, 0.0, 1.0));
 
-                    float lipDark  = (1.0 - smoothstep(0.0, 0.34, nZ)) * (isDark > 0.5 ? 0.36 : 0.23);
-                    float diffDark = (1.0 - ndotl) * (isDark > 0.5 ? 0.25 : 0.13);
-                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.21 : 0.13);
-                    shadeAmt = clamp((lipDark + diffDark + valleyAO) * bell, 0.0, 0.54);
-                    hiAmt = ((specTight + specBroad) * (isDark > 0.5 ? 0.14 : 0.34)
-                           + fresnel * (isDark > 0.5 ? 0.08 : 0.17)) * bell;
-                    sssAmt = pow(nZ, 1.35) * smoothstep(0.05, 0.55, bell) * (isDark > 0.5 ? 0.055 : 0.115);
+                    float lipDark  = (1.0 - smoothstep(0.0, 0.30, nZ)) * (isDark > 0.5 ? 0.30 : 0.18) * shStrength;
+                    float diffDark = clamp((1.0 - relLit) * shStrength * (isDark > 0.5 ? 0.68 : 0.56), 0.0, 0.64);
+                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.14 : 0.08) * shStrength;
+                    shadeAmt = clamp((lipDark + diffDark + valleyAO) * bell, 0.0, 0.68);
+                    float catchLit = clamp((relLit - 1.0) * 0.52 * dirInt, 0.0, 0.26);
+                    hiAmt = (((specTight + specBroad) * (isDark > 0.5 ? 0.18 : 0.38) * sheenScale * dirInt)
+                           + catchLit * (isDark > 0.5 ? 0.55 : 1.0)
+                           + fresnel * (isDark > 0.5 ? 0.08 : 0.17) * sheenScale) * bell;
+                    sssAmt = pow(nZ, 1.35) * smoothstep(0.05, 0.55, bell) * (0.45 + 0.55 * clamp(relLit, 0.0, 1.0)) * (isDark > 0.5 ? 0.055 : 0.115);
                 }
 
-                vec3 sssTint = (isDark > 0.5) ? vec3(0.30, 0.33, 0.42) : vec3(1.00, 0.965, 0.875);
+                vec3 sssTint = (isDark > 0.5) ? vec3(0.30, 0.33, 0.42) : mix(vec3(1.00, 0.965, 0.875), hiCol, 0.35);
                 vec3 litCol = mix(paperCol, shCol, shadeAmt);
-                litCol = mix(litCol, sssTint, clamp(sssAmt, 0.0, 0.16));
-                litCol = mix(litCol, hiCol, clamp(hiAmt, 0.0, 0.44));
+                litCol = mix(litCol, sssTint, clamp(sssAmt, 0.0, 0.18));
+                litCol = mix(litCol, hiCol, clamp(hiAmt, 0.0, 0.52));
 
                 float rimDamp = 1.0 / (1.0 + localBlurPx * 0.09);
+                float rimDir = mix(0.35, 1.35, smoothstep(-0.6, 0.6, -lightDir.x));
                 float rimCatch = smoothstep(1.55 + edgeBlur * 0.25, 0.0, abs(sdB))
-                               * (isDark > 0.5 ? 0.16 : 0.32) * bell * rimDamp;
-                litCol = mix(litCol, hiCol, rimCatch);
+                               * (isDark > 0.5 ? 0.16 : 0.32) * rimDir * sheenScale * bell * rimDamp;
+                litCol = mix(litCol, hiCol, clamp(rimCatch, 0.0, 0.45));
                 backCol = vec4(litCol * covB, covB);
             }
         }
@@ -361,7 +399,7 @@ void main() {
             }
             float zNorm = clamp(zEst / max(1.0, 2.0 * R), 0.0, 1.0);
 
-            vec2 shOffset = (N * 0.14 - rawL.xy * 0.34) * zEst * (0.45 + 0.55 * bell);
+            vec2 shOffset = -(rawL.xy / max(0.30, rawL.z)) * zEst * 0.88 * (0.45 + 0.55 * bell);
             vec2 pSh = P - shOffset;
             float dSh = dot(pSh - M, N);
 
@@ -377,11 +415,11 @@ void main() {
                 sdSh = sdLeaf(qSh, leafX0, leafW, leafH, spineX, twoPage) + beyondRoll;
             }
 
-            float blurFlap = mix(6.0, max(22.0, R * 0.85), pow(zNorm, 0.72)) + blurPx * 0.32;
-            float shT = clamp((sdSh + blurFlap * 0.30) / max(1.0, blurFlap * 1.65), 0.0, 1.0);
+            float blurFlap = mix(3.2, max(24.0, R * 0.95), pow(zNorm, 0.72)) * softMul + blurPx * 0.32;
+            float shT = clamp((sdSh + blurFlap * 0.28) / max(1.0, blurFlap * 1.55), 0.0, 1.0);
             float shCurve = 1.0 - shT * shT * (3.0 - 2.0 * shT);
-            float flapStr = (isDark > 0.5 ? 0.44 : 0.24) * smoothstep(0.0, 0.15, bell);
-            float flapShA = shCurve * shCurve * (0.28 + 0.72 * zNorm) * flapStr;
+            float flapStr = (isDark > 0.5 ? 0.58 : 0.42) * shStrength * smoothstep(0.0, 0.14, bell);
+            float flapShA = shCurve * shCurve * (0.30 + 0.70 * zNorm) * flapStr;
             if (flapShA > 0.002) {
                 outCol = overPremul(vec4(shCol * flapShA, flapShA), outCol);
             }
@@ -701,16 +739,24 @@ void renderPageCurlSoftware(QImage &dst,
     float rawLy = u.uLight[1];
     float rawLz = u.uLight[2];
     if (rawLx * rawLx + rawLy * rawLy + rawLz * rawLz < 0.01f) {
-        rawLx = -0.56f;
-        rawLy = -0.44f;
-        rawLz = 0.70f;
+        const float invL = 1.0f / std::sqrt(0.68f * 0.68f + 0.50f * 0.50f + 0.54f * 0.54f);
+        rawLx = -0.68f * invL;
+        rawLy = -0.50f * invL;
+        rawLz =  0.54f * invL;
     }
+    const float shSoft     = clampf(u.uLight[3], 0.0f, 1.0f);
+    const float dirInt     = (u.uLightParams[0] > 0.01f) ? clampf(u.uLightParams[0], 0.35f, 1.80f) : 1.0f;
+    const float ambFill    = (u.uLightParams[1] > 0.01f) ? clampf(u.uLightParams[1], 0.12f, 0.88f) : 0.54f;
+    const float sheenScale = (u.uLightParams[0] > 0.01f) ? clampf(u.uLightParams[2], 0.0f, 2.5f) : 1.0f;
+
     const float lN = rawLx * N.x + rawLy * N.y;
-    const float lZ = std::max(0.28f, rawLz);
+    const float lZ = std::max(0.18f, rawLz);
     const float lLen = std::hypot(lN, lZ);
     const Vec2 lightDir{lN / lLen, lZ / lLen};
     const float hLen = std::hypot(lightDir.x, lightDir.y + 1.0f);
     const Vec2 halfVec{lightDir.x / hLen, (lightDir.y + 1.0f) / hLen};
+    const float shStrength = clampf((1.0f - ambFill) * 1.35f * clampf(dirInt, 0.55f, 1.40f), 0.18f, 0.95f);
+    const float softMul = 0.24f + (2.05f - 0.24f) * shSoft;
 
     const int W = dst.width();
     const int H = dst.height();
@@ -723,10 +769,16 @@ void renderPageCurlSoftware(QImage &dst,
     const float ox = float(bookInnerRect.left());
     const float oy = float(bookInnerRect.top());
 
-    const float rollStr = (isDark > 0.5f ? 0.66f : 0.36f) * smoothstepf(0.0f, 0.16f, bell);
-    const float flapStr = (isDark > 0.5f ? 0.44f : 0.24f) * smoothstepf(0.0f, 0.15f, bell);
+    const float projRatio = clampf(lN / std::max(0.26f, lZ), -1.5f, 2.6f);
+    const float reachScale = 0.24f + (1.0f + std::max(0.0f, projRatio) * 1.18f - 0.24f) * smoothstepf(-0.45f, 0.35f, projRatio);
+    const float sideGain = 0.24f + (1.38f - 0.24f) * smoothstepf(-0.65f, 0.55f, lN);
+    const float rollStr = (isDark > 0.5f ? 0.72f : 0.46f) * shStrength * sideGain * smoothstepf(0.0f, 0.16f, bell);
+    const float flapStr = (isDark > 0.5f ? 0.58f : 0.42f) * shStrength * smoothstepf(0.0f, 0.14f, bell);
+    const float flapBlock = 0.42f + (1.25f - 0.42f) * smoothstepf(0.55f, -0.55f, lN);
     const float bleedAmt = (isDark > 0.5f ? 0.028f : 0.062f) * bell;
-    const Vec3 sssTint = (isDark > 0.5f) ? Vec3{0.30f, 0.33f, 0.42f} : Vec3{1.00f, 0.965f, 0.875f};
+    const Vec3 sssTint = (isDark > 0.5f) ? Vec3{0.30f, 0.33f, 0.42f} : mix3(Vec3{1.00f, 0.965f, 0.875f}, hiCol, 0.35f);
+    const float flatRef = std::max(0.20f, lightDir.y);
+    const float rimDir = 0.35f + (1.35f - 0.35f) * smoothstepf(-0.6f, 0.6f, -lightDir.x);
 
     for (int py = minY; py <= maxY; ++py) {
         auto *row = reinterpret_cast<QRgb *>(dst.scanLine(py));
@@ -739,16 +791,16 @@ void renderPageCurlSoftware(QImage &dst,
 
             Vec4 outCol{0.0f, 0.0f, 0.0f, 0.0f};
 
-            // Layer 1: Under-roll shadow
-            if (drawFronts && d < -R * 0.4f) {
+            // Layer 1: Under-roll shadow (physically elongated away from L!)
+            if (drawFronts && d < -R * 0.35f) {
                 const float distOut = std::max(0.0f, -d - R);
                 const Vec2 qSil = P - N * (d + R * kHalfPi);
                 const float sdSil = sdLeafSw(qSil, leafX0, leafW, leafH, spineX, twoPage);
-                const float blurEdge = std::max(8.0f, R * 0.48f) + blurPx * 0.25f;
+                const float blurEdge = std::max(4.0f, R * 0.42f * softMul) + blurPx * 0.25f;
                 const float alongMask = smoothstepf(blurEdge, -blurEdge * 0.25f, sdSil);
-                const float umbra = std::exp(-distOut / std::max(2.5f, R * 0.22f + blurPx * 0.14f)) * 0.62f;
-                const float penumbra = std::exp(-distOut / std::max(8.0f, R * 1.15f + blurPx * 0.35f)) * 0.38f;
-                const float rollShA = clampf((umbra + penumbra) * alongMask * rollStr, 0.0f, 0.85f);
+                const float umbra = std::exp(-distOut / std::max(1.8f, R * 0.24f * reachScale * softMul + blurPx * 0.14f)) * 0.65f;
+                const float penumbra = std::exp(-distOut / std::max(4.5f, R * 1.15f * reachScale * softMul + blurPx * 0.35f)) * 0.35f;
+                const float rollShA = clampf((umbra + penumbra) * alongMask * rollStr, 0.0f, 0.88f);
                 outCol = {shCol.r * rollShA, shCol.g * rollShA, shCol.b * rollShA, rollShA};
             }
 
@@ -756,18 +808,25 @@ void renderPageCurlSoftware(QImage &dst,
             if (drawFronts && d >= -R - 1.0f - blurPx * 0.25f) {
                 Vec2 qFront;
                 float frontAO = 0.0f;
+                float frontCatch = 0.0f;
                 float cylCov = 1.0f;
                 float frontMotion = 0.0f;
                 if (d >= 0.0f) {
                     qFront = P;
-                    frontAO = std::exp(-d / std::max(4.0f, R * 0.45f)) * 0.06f * bell;
+                    frontAO = std::exp(-d / std::max(4.0f, R * 0.48f * softMul)) * 0.12f * shStrength * flapBlock * bell;
                 } else {
                     const float uCyl = clampf(-d / R, 0.0f, 1.0f);
                     const float alpha = std::asin(uCyl);
                     qFront = P - N * (d + R * alpha);
                     const float cylSoft = 0.75f + blurPx * 0.14f;
                     cylCov = smoothstepf(R + cylSoft, R - cylSoft, -d);
-                    frontAO = (0.06f + 0.26f * std::pow(uCyl, 1.25f)) * bell;
+                    const float nZf = std::sqrt(std::max(0.0f, 1.0f - uCyl * uCyl));
+                    const float ndotlF = std::max(0.0f, uCyl * lightDir.x + nZf * lightDir.y);
+                    const float relF = clampf(ndotlF / flatRef, 0.0f, 1.30f);
+                    const float dirDarkF = clampf((1.0f - relF) * shStrength * (isDark > 0.5f ? 0.62f : 0.48f), 0.0f, 0.62f);
+                    const float cavityF = (0.05f + 0.16f * std::pow(uCyl, 1.35f)) * shStrength;
+                    frontAO = clampf((dirDarkF + cavityF) * bell, 0.0f, 0.68f);
+                    frontCatch = clampf((relF - 1.0f) * 0.35f * dirInt * bell, 0.0f, 0.18f);
                     frontMotion = uCyl * 0.55f;
                 }
                 const float sdF = sdLeafSw(qFront, leafX0, leafW, leafH, spineX, twoPage);
@@ -786,12 +845,14 @@ void renderPageCurlSoftware(QImage &dst,
                     } else {
                         fTex = sampleBilinear(frontImg, uFr, vFr);
                     }
-                    const Vec3 fLit = mix3(fTex, shCol, frontAO);
+                    Vec3 fLit = mix3(fTex, shCol, frontAO);
+                    if (frontCatch > 0.001f)
+                        fLit = mix3(fLit, hiCol, frontCatch);
                     outCol = overPremulSw({fLit.r * covF, fLit.g * covF, fLit.b * covF, covF}, outCol);
                 }
             }
 
-            // Layer 3: Analytic SDF flap cast shadow
+            // Layer 3: True 3D directional SDF flap cast shadow
             if (drawBacks) {
                 float zEst;
                 if (d <= 0.0f) {
@@ -801,9 +862,8 @@ void renderPageCurlSoftware(QImage &dst,
                     zEst = 2.0f * R * std::exp(-d / std::max(1.0f, leafW * 0.34f));
                 }
                 const float zNorm = clampf(zEst / std::max(1.0f, 2.0f * R), 0.0f, 1.0f);
-                const float shScale = zEst * (0.45f + 0.55f * bell);
-                const Vec2 pSh{P.x - (N.x * 0.14f - rawLx * 0.34f) * shScale,
-                               P.y - (N.y * 0.14f - rawLy * 0.34f) * shScale};
+                const float shScale = zEst * 0.88f * (0.45f + 0.55f * bell) / std::max(0.30f, rawLz);
+                const Vec2 pSh{P.x + rawLx * shScale, P.y + rawLy * shScale};
                 const float dSh = (pSh.x - M.x) * N.x + (pSh.y - M.y) * N.y;
 
                 float sdSh;
@@ -816,10 +876,10 @@ void renderPageCurlSoftware(QImage &dst,
                     sdSh = sdLeafSw(qSh, leafX0, leafW, leafH, spineX, twoPage) + std::max(0.0f, -dSh - R);
                 }
 
-                const float blurFlap = 6.0f + (std::max(22.0f, R * 0.85f) - 6.0f) * std::pow(zNorm, 0.72f) + blurPx * 0.32f;
-                const float shT = clampf((sdSh + blurFlap * 0.30f) / std::max(1.0f, blurFlap * 1.65f), 0.0f, 1.0f);
+                const float blurFlap = (3.2f + (std::max(24.0f, R * 0.95f) - 3.2f) * std::pow(zNorm, 0.72f)) * softMul + blurPx * 0.32f;
+                const float shT = clampf((sdSh + blurFlap * 0.28f) / std::max(1.0f, blurFlap * 1.55f), 0.0f, 1.0f);
                 const float shCurve = 1.0f - shT * shT * (3.0f - 2.0f * shT);
-                const float flapShA = shCurve * shCurve * (0.28f + 0.72f * zNorm) * flapStr;
+                const float flapShA = shCurve * shCurve * (0.30f + 0.70f * zNorm) * flapStr;
                 if (flapShA > 0.002f)
                     outCol = overPremulSw({shCol.r * flapShA, shCol.g * flapShA, shCol.b * flapShA, flapShA}, outCol);
             }
@@ -876,35 +936,45 @@ void renderPageCurlSoftware(QImage &dst,
                     float hiAmt = 0.0f;
                     float sssAmt = 0.0f;
                     if (d >= 0.0f) {
-                        const float diffDark = (1.0f - lightDir.y) * (isDark > 0.5f ? 0.25f : 0.13f) * valleyDecay;
-                        const float valleyAO = valleyDecay * (isDark > 0.5f ? 0.21f : 0.13f);
-                        shadeAmt = clampf((diffDark + valleyAO) * bell, 0.0f, 0.52f);
-                        hiAmt = 0.78f * (isDark > 0.5f ? 0.14f : 0.34f) * valleyDecay * bell;
-                        sssAmt = valleyDecay * (isDark > 0.5f ? 0.045f : 0.095f) * bell;
+                        const float flapSlopeN = 0.30f * valleyDecay;
+                        const float flapSlopeZ = std::sqrt(std::max(0.0f, 1.0f - flapSlopeN * flapSlopeN));
+                        const float ndotlFlap = std::max(0.0f, flapSlopeN * lightDir.x + flapSlopeZ * lightDir.y);
+                        const float ndothFlap = std::max(0.0f, flapSlopeN * halfVec.x + flapSlopeZ * halfVec.y);
+                        const float relFlap = clampf(ndotlFlap / flatRef, 0.0f, 1.30f);
+                        const float diffDark = clampf((1.0f - relFlap) * shStrength * (isDark > 0.5f ? 0.56f : 0.44f), 0.0f, 0.54f);
+                        const float valleyAO = valleyDecay * (isDark > 0.5f ? 0.14f : 0.08f) * shStrength;
+                        shadeAmt = clampf((diffDark + valleyAO) * bell, 0.0f, 0.58f);
+                        const float flapCatch = clampf((relFlap - 1.0f) * 0.48f * dirInt, 0.0f, 0.24f);
+                        const float flapSpec = std::pow(ndothFlap, 7.0f) * 0.22f * sheenScale * dirInt * valleyDecay;
+                        hiAmt = (flapCatch + flapSpec) * (isDark > 0.5f ? 0.48f : 1.0f) * bell;
+                        sssAmt = valleyDecay * (0.4f + 0.6f * std::max(0.0f, -lightDir.x)) * (isDark > 0.5f ? 0.045f : 0.095f) * bell;
                     } else {
                         const float ndotl = std::max(0.0f, nN * lightDir.x + nZ * lightDir.y);
                         const float ndoth = std::max(0.0f, nN * halfVec.x + nZ * halfVec.y);
+                        const float relLit = clampf(ndotl / flatRef, 0.0f, 1.38f);
                         const float specTight = std::pow(ndoth, 18.0f);
                         const float specBroad = std::pow(ndoth, 5.5f) * 0.42f;
-                        const float fresnel = std::pow(1.0f - nZ, 2.5f) * smoothstepf(0.0f, 0.28f, nZ);
+                        const float fresnel = std::pow(1.0f - nZ, 2.5f) * smoothstepf(0.0f, 0.28f, nZ) * (0.35f + 0.65f * clampf(relLit, 0.0f, 1.0f));
 
-                        const float lipDark = (1.0f - smoothstepf(0.0f, 0.34f, nZ)) * (isDark > 0.5f ? 0.36f : 0.23f);
-                        const float diffDark = (1.0f - ndotl) * (isDark > 0.5f ? 0.25f : 0.13f);
-                        const float valleyAO = valleyDecay * (isDark > 0.5f ? 0.21f : 0.13f);
-                        shadeAmt = clampf((lipDark + diffDark + valleyAO) * bell, 0.0f, 0.54f);
-                        hiAmt = ((specTight + specBroad) * (isDark > 0.5f ? 0.14f : 0.34f)
-                               + fresnel * (isDark > 0.5f ? 0.08f : 0.17f)) * bell;
-                        sssAmt = std::pow(nZ, 1.35f) * smoothstepf(0.05f, 0.55f, bell) * (isDark > 0.5f ? 0.055f : 0.115f);
+                        const float lipDark = (1.0f - smoothstepf(0.0f, 0.30f, nZ)) * (isDark > 0.5f ? 0.30f : 0.18f) * shStrength;
+                        const float diffDark = clampf((1.0f - relLit) * shStrength * (isDark > 0.5f ? 0.68f : 0.56f), 0.0f, 0.64f);
+                        const float valleyAO = valleyDecay * (isDark > 0.5f ? 0.14f : 0.08f) * shStrength;
+                        shadeAmt = clampf((lipDark + diffDark + valleyAO) * bell, 0.0f, 0.68f);
+                        const float catchLit = clampf((relLit - 1.0f) * 0.52f * dirInt, 0.0f, 0.26f);
+                        hiAmt = (((specTight + specBroad) * (isDark > 0.5f ? 0.18f : 0.38f) * sheenScale * dirInt)
+                               + catchLit * (isDark > 0.5f ? 0.55f : 1.0f)
+                               + fresnel * (isDark > 0.5f ? 0.08f : 0.17f) * sheenScale) * bell;
+                        sssAmt = std::pow(nZ, 1.35f) * smoothstepf(0.05f, 0.55f, bell) * (0.45f + 0.55f * clampf(relLit, 0.0f, 1.0f)) * (isDark > 0.5f ? 0.055f : 0.115f);
                     }
 
                     Vec3 litCol = mix3(paperCol, shCol, shadeAmt);
-                    litCol = mix3(litCol, sssTint, clampf(sssAmt, 0.0f, 0.16f));
-                    litCol = mix3(litCol, hiCol, clampf(hiAmt, 0.0f, 0.44f));
+                    litCol = mix3(litCol, sssTint, clampf(sssAmt, 0.0f, 0.18f));
+                    litCol = mix3(litCol, hiCol, clampf(hiAmt, 0.0f, 0.52f));
 
                     const float rimDamp = 1.0f / (1.0f + localBlurPx * 0.09f);
                     const float rimCatch = smoothstepf(1.55f + edgeBlur * 0.25f, 0.0f, std::fabs(sdB))
-                                         * (isDark > 0.5f ? 0.16f : 0.32f) * bell * rimDamp;
-                    litCol = mix3(litCol, hiCol, rimCatch);
+                                         * (isDark > 0.5f ? 0.16f : 0.32f) * rimDir * sheenScale * bell * rimDamp;
+                    litCol = mix3(litCol, hiCol, clampf(rimCatch, 0.0f, 0.45f));
 
                     outCol = overPremulSw({litCol.r * covB, litCol.g * covB, litCol.b * covB, covB}, outCol);
                 }

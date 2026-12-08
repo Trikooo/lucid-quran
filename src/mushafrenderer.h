@@ -50,12 +50,13 @@ public:
         bool tajweed = false;
         bool tajweedLegend = false;
         bool paperTexture = true;
-        float paperTextureIntensity = 0.65f;
-        int lightDirection = BookLighting::TopLeft;
-        bool chiaroscuro = true;
+        BookLighting::Config lighting;
 
         BookLighting::Config lightingConfig() const {
-            return { lightDirection, chiaroscuro, paperTexture ? paperTextureIntensity : 0.0f };
+            BookLighting::Config c = lighting;
+            if (!paperTexture)
+                c.paperGrain = 0.0f;
+            return c;
         }
     };
 

@@ -303,8 +303,7 @@ public:
                           ^ (quint64(pal.paper.rgb()) << 12)
                           ^ (quint64(pal.dark ? 1 : 0) << 11)
                           ^ (quint64(single ? 1 : 0) << 10)
-                          ^ (quint64(pal.lightDirection & 7) << 7)
-                          ^ (quint64(pal.chiaroscuro ? 1 : 0) << 6)
+                          ^ pal.lightingConfig().hashKey()
                           ^ quint64(qRound(dpr * 100.0));
         if (key == coverCacheKey && !coverImg.isNull() && (!win || coverTex))
             return;
@@ -324,8 +323,7 @@ public:
         const quint64 key = (quint64(qRound(leafH)) << 32)
                           ^ (quint64(pal.paper.rgb()) << 12)
                           ^ (quint64(pal.dark ? 1 : 0) << 11)
-                          ^ (quint64(pal.lightDirection & 7) << 7)
-                          ^ (quint64(pal.chiaroscuro ? 1 : 0) << 6)
+                          ^ pal.lightingConfig().hashKey()
                           ^ quint64(qRound(dpr * 100.0));
         if (key == stackCacheKey && !leftStackImg.isNull() && !rightStackImg.isNull()
             && (!win || (leftStackTex && rightStackTex)))
@@ -749,8 +747,8 @@ void BookCurlItem::setBackendObject(QObject *obj) {
         connect(m_backend, &Backend::viewModeChanged, this, &BookCurlItem::onBackendStateChanged);
         connect(m_backend, &Backend::tajweedChanged, this, &BookCurlItem::onBackendStateChanged);
         connect(m_backend, &Backend::tajweedLegendChanged, this, &BookCurlItem::onBackendStateChanged);
-        connect(m_backend, &Backend::paperTextureChanged, this, &BookCurlItem::onBackendStateChanged);
-        connect(m_backend, &Backend::lightingChanged, this, &BookCurlItem::onBackendStateChanged);
+        connect(m_backend, &Backend::paperTextureChanged, this, &BookCurlItem::onLightingChanged);
+        connect(m_backend, &Backend::lightingChanged, this, &BookCurlItem::onLightingChanged);
         connect(m_backend, &Backend::selectionChanged, this, &BookCurlItem::onSelectionChanged);
         connect(m_backend, &Backend::bookmarksChanged, this, &BookCurlItem::onBackendStateChanged);
     }
@@ -853,9 +851,8 @@ MushafRenderer::Palette BookCurlItem::currentPalette() const {
     pal.tajweed = m_backend && m_backend->tajweed();
     pal.tajweedLegend = m_backend && m_backend->tajweedLegend();
     pal.paperTexture = !m_backend || m_backend->paperTexture();
-    pal.paperTextureIntensity = m_backend ? float(m_backend->paperTextureIntensity()) : 0.65f;
-    pal.lightDirection = m_backend ? m_backend->lightDirection() : BookLighting::TopLeft;
-    pal.chiaroscuro = !m_backend || m_backend->chiaroscuro();
+    if (m_backend)
+        pal.lighting = m_backend->lightingConfig();
     return pal;
 }
 
@@ -1411,6 +1408,86 @@ void BookCurlItem::onSelectionChanged() {
     update();
 }
 
+void BookCurlItem::onLightingChanged() {
+    if (!m_backend || width() <= 20 || height() <= 20)
+        return;
+    syncCacheDimensions();
+
+    // Cancel stale async prewarm renders targeting the old lighting config.
+    m_cacheGen.fetch_add(1);
+    m_renderPool.clear();
+    m_inFlightKeys.clear();
+    m_prefetchUploadKeys.clear();
+
+    // Determine currently visible pages (including any mid-flight curl sheets!) so we can
+    // re-composite them instantaneously from cached ink layers (~3-4ms, zero FreeType reshaping!)
+    // while evicting non-visible stale pages to be re-warmed lazily after dragging settles.
+    QSet<int> visibleKeys;
+    const bool single = m_backend->singlePage();
+    auto addVis = [&](int p, const QString &sp) {
+        if (p >= 1 && p <= m_backend->totalPages())
+            visibleKeys.insert(cacheKey(p, sp));
+    };
+    if (m_curls.isEmpty()) {
+        if (single) {
+            addVis(m_displayPage, QString());
+        } else {
+            const int s = m_backend->spreadStartFor(m_displayPage);
+            addVis(s, QStringLiteral("left"));
+            addVis(s + 1, QStringLiteral("right"));
+        }
+    } else {
+        const ActiveCurl &bottom = m_curls.first();
+        const ActiveCurl &top = m_curls.last();
+        if (single) {
+            addVis((top.dir > 0) ? top.underPage : bottom.underPage, QString());
+        } else {
+            addVis((top.dir > 0) ? top.underPage : bottom.oppositePage, QStringLiteral("right"));
+            addVis((top.dir > 0) ? bottom.oppositePage : top.underPage, QStringLiteral("left"));
+        }
+        for (const ActiveCurl &c : m_curls) {
+            const QString fSp = c.single ? QString() : (c.dir > 0 ? QStringLiteral("right") : QStringLiteral("left"));
+            const QString bSp = c.single ? QString() : (c.dir > 0 ? QStringLiteral("left") : QStringLiteral("right"));
+            addVis(c.frontPage, fSp);
+            addVis(c.backPage, bSp);
+        }
+    }
+
+    for (auto it = m_cache.begin(); it != m_cache.end(); ) {
+        if (!visibleKeys.contains(it.key()))
+            it = m_cache.erase(it);
+        else
+            ++it;
+    }
+
+    const MushafRenderer::Palette pal = currentPalette();
+    const QString selKey = m_backend->selectedKey();
+    const QStringList bmKeys = m_backend->bookmarkKeys();
+
+    for (const int key : visibleKeys) {
+        const int pageNum = key / 4;
+        const int tag = key % 4;
+        const QString sp = (tag == 1) ? QStringLiteral("left")
+                         : (tag == 2) ? QStringLiteral("right") : QString();
+        CachedPage &cp = m_cache[key];
+        if (!cp.layers.valid || cp.layers.inkLayer.isNull()) {
+            const QVariantMap data = m_backend->pageData(pageNum);
+            cp.layers = MushafRenderer::renderPageLayers(
+                data, m_cachedLeafSize, m_cachedDpr, m_fontFamily, sp, pal, bmKeys);
+            cp.hitBoxes = cp.layers.hitBoxes;
+            cp.hitBoxesReady = true;
+        }
+        cp.image = MushafRenderer::compositePage(cp.layers, m_cachedLeafSize, m_cachedDpr, pal, selKey);
+        cp.renderedSelectedKey = selKey;
+        cp.revision = ++m_revisionCounter;
+        cp.lastUsed = ++m_cacheTick;
+    }
+
+    m_frameDirty = true;
+    m_prewarmTimer.start(140);
+    update();
+}
+
 void BookCurlItem::onBackendStateChanged() {
     const bool wasFlipping = flipping();
     if (!m_curls.isEmpty() || !m_pendingLaunches.isEmpty()) {
@@ -1915,6 +1992,15 @@ void BookCurlItem::previewCurl(qreal progress, qreal grabYRatio) {
     update();
 }
 
+void BookCurlItem::clearPreviewCurl() {
+    if (!m_previewFrozen && m_curls.isEmpty())
+        return;
+    m_previewFrozen = false;
+    m_curls.clear();
+    emit flippingChanged();
+    update();
+}
+
 void BookCurlItem::finalizeCurl(const ActiveCurl &c) {
     if (!m_backend)
         return;
@@ -2413,12 +2499,15 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         return (it != m_cache.constEnd()) ? &it.value() : nullptr;
     };
 
+    const BookLighting::Config lcfg = pal.lightingConfig();
+    const BookLighting::Vec3 curlL = BookLighting::lightVector(lcfg);
+    const BookLighting::ColorMul kt = BookLighting::temperatureTint(lcfg.temperatureK);
     const int shR = pal.dark ? 3 : 42;
     const int shG = pal.dark ? 5 : 28;
     const int shB = pal.dark ? 10 : 14;
-    const int hiR = pal.dark ? 185 : 255;
-    const int hiG = pal.dark ? 198 : 251;
-    const int hiB = pal.dark ? 224 : 241;
+    const int hiR = qBound(0, qRound((pal.dark ? 185.0 : 255.0) * double(kt.r)), 255);
+    const int hiG = qBound(0, qRound((pal.dark ? 198.0 : 251.0) * double(kt.g)), 255);
+    const int hiB = qBound(0, qRound((pal.dark ? 224.0 : 241.0) * double(kt.b)), 255);
 
     // -------------------- 1. PHOTOREALISTIC LEATHER COVER, STEPPED STACKS & CURVED EDGES --------------------
     if (softwareMode || m_frameDirty || root->frameNode->geometry()->vertexCount() == 0) {
@@ -2690,11 +2779,14 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         pc.u.uHiCol[1] = float(hiG) / 255.0f;
         pc.u.uHiCol[2] = float(hiB) / 255.0f;
         pc.u.uHiCol[3] = float(blurPx);
-        const BookLighting::Vec3 curlL = BookLighting::lightVector(pal.lightDirection);
         pc.u.uLight[0] = curlL.x;
         pc.u.uLight[1] = curlL.y;
         pc.u.uLight[2] = curlL.z;
-        pc.u.uLight[3] = pal.chiaroscuro ? 1.0f : 0.0f;
+        pc.u.uLight[3] = lcfg.shadowSoftness;
+        pc.u.uLightParams[0] = lcfg.directIntensity;
+        pc.u.uLightParams[1] = lcfg.ambientFill;
+        pc.u.uLightParams[2] = lcfg.paperSheen;
+        pc.u.uLightParams[3] = 0.0f;
         pc.frontCP = frontCP;
         pc.backCP = backCP;
         if (!softwareMode) {
@@ -2754,9 +2846,10 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
             const qreal rx0 = reflectCornerX(0.0);
             const qreal rx1 = reflectCornerX(leafH);
             const qreal blurPad = qreal(u.uHiCol[3]) * 0.65;
-            const qreal shadowPad = qMax(42.0, R * 3.8) + blurPad;
-            const qreal xMin = qBound(extLeft, std::min({foldMinX - R - 10.0, rx0, rx1}) - (dir < 0 ? shadowPad : 12.0 + blurPad), extRight);
-            const qreal xMax = qBound(extLeft, std::max({foldMaxX + R + 10.0, rx0, rx1}) + (dir > 0 ? shadowPad : 12.0 + blurPad), extRight);
+            const qreal lightProj = std::abs(qreal(u.uLight[0]) / qMax(0.28, qreal(u.uLight[2]))) * R * 2.4;
+            const qreal shadowPad = qMax(48.0, R * 3.8 + lightProj) + blurPad;
+            const qreal xMin = qBound(extLeft, std::min({foldMinX - R - 10.0, rx0, rx1}) - shadowPad, extRight);
+            const qreal xMax = qBound(extLeft, std::max({foldMaxX + R + 10.0, rx0, rx1}) + shadowPad, extRight);
             return QRectF(xMin, extTop, qMax(0.0, xMax - xMin), extBottom - extTop);
         }
     };

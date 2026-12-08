@@ -1270,13 +1270,14 @@ struct PaperPlateKey {
     QRgb edgeRgb = 0;
     bool dark = false;
     int grainPct = 65;
-    int lightDir = 0;
+    int azBucket = 0;
+    int elBucket = 0;
     int variant = 0;
 
     bool operator==(const PaperPlateKey &o) const {
         return pw == o.pw && ph == o.ph && paperRgb == o.paperRgb
             && edgeRgb == o.edgeRgb && dark == o.dark && grainPct == o.grainPct
-            && lightDir == o.lightDir && variant == o.variant;
+            && azBucket == o.azBucket && elBucket == o.elBucket && variant == o.variant;
     }
 };
 
@@ -1291,11 +1292,14 @@ QImage createTexturedPaperImage(int pw,
                                 qreal dpr,
                                 const MushafRenderer::Palette &palette,
                                 int pageNum) {
-    const float texGain = palette.paperTexture ? std::clamp(palette.paperTextureIntensity, 0.0f, 1.0f) : 0.0f;
+    const BookLighting::Config lcfg = palette.lightingConfig();
+    const float texGain = std::clamp(lcfg.paperGrain, 0.0f, 1.0f);
     const int grainPct = int(std::lround(texGain * 100.0f));
     const int variant = (grainPct > 0) ? ((pageNum >= 0 ? pageNum : 0) & 3) : 0;
+    const int azBucket = int(std::lround(lcfg.azimuthDeg / 4.0f));
+    const int elBucket = int(std::lround(lcfg.elevationDeg / 4.0f));
     const PaperPlateKey key{pw, ph, palette.paper.rgb(), palette.paperEdge.rgb(),
-                            palette.dark, grainPct, palette.lightDirection, variant};
+                            palette.dark, grainPct, azBucket, elBucket, variant};
 
     static std::mutex s_plateMutex;
     static std::vector<PaperPlateEntry> s_plates;
@@ -1325,7 +1329,7 @@ QImage createTexturedPaperImage(int pw,
     const float b1 = float(palette.paperEdge.blue());
 
     const bool isSepia = !palette.dark && palette.paper.lightness() < 235;
-    const BookLighting::Vec3 L = BookLighting::lightVector(palette.lightDirection);
+    const BookLighting::Vec3 L = BookLighting::lightVector(lcfg);
     // Calibrated directly to measured macro studio cotton paper, scaled smoothly by the user's
     // paperTextureIntensity slider (default 0.65 = refined everyday tooth; 1.00 = full macro crispness):
     const float formAmp   = (palette.dark ? 1.50f : (isSepia ? 3.40f : 2.60f)) * texGain;
@@ -1416,7 +1420,8 @@ QImage createTexturedPaperImage(int pw,
 void bakePaperGrainIntoInkOn(QImage &img,
                              const MushafRenderer::Palette &palette,
                              int pageNum) {
-    const float texGain = palette.paperTexture ? std::clamp(palette.paperTextureIntensity, 0.0f, 1.0f) : 0.0f;
+    const BookLighting::Config lcfg = palette.lightingConfig();
+    const float texGain = std::clamp(lcfg.paperGrain, 0.0f, 1.0f);
     if (texGain <= 0.004f || img.isNull() || img.format() != QImage::Format_RGBA8888_Premultiplied)
         return;
 
@@ -1426,7 +1431,7 @@ void bakePaperGrainIntoInkOn(QImage &img,
         return;
 
     const PaperTile &tile = sharedPaperTile();
-    const BookLighting::Vec3 L = BookLighting::lightVector(palette.lightDirection);
+    const BookLighting::Vec3 L = BookLighting::lightVector(lcfg);
     const int variant = (pageNum >= 0 ? pageNum : 0) & 3;
     static constexpr int kOffX[4] = { 0, 193, 347, 89 };
     static constexpr int kOffY[4] = { 0, 271, 113, 389 };
@@ -1514,21 +1519,26 @@ void paintSpineGutterOn(QImage &img,
     const float asym = (pageProg - 0.5f) * 2.0f;
 
     if (!isSpread) {
-        // Single-page mode: gentle directional room fall-off + optional chiaroscuro shaft (no fake spine!)
-        const BookLighting::Vec3 L = BookLighting::lightVector(cfg.direction);
+        // Single-page mode: directional room fall-off + Kelvin temp + optional chiaroscuro shaft
+        const BookLighting::Vec3 L = BookLighting::lightVector(cfg);
+        const BookLighting::ColorMul kt = BookLighting::temperatureTint(cfg.temperatureK);
+        const float kr = BookLighting::lerpf(1.0f, kt.r, dark ? 0.45f : 0.78f);
+        const float kg = BookLighting::lerpf(1.0f, kt.g, dark ? 0.45f : 0.78f);
+        const float kb = BookLighting::lerpf(1.0f, kt.b, dark ? 0.45f : 0.78f);
+        const float gain = BookLighting::clampf(cfg.ambientFill + (1.0f - cfg.ambientFill) * cfg.directIntensity, 0.55f, 1.25f);
         for (int y = 0; y < ph; ++y) {
             uchar *row = img.scanLine(y);
             const float v = float(y) * invH;
             const float bookV = 0.04f + 0.92f * v;
             for (int x = 0; x < pw; ++x) {
                 const float t = (float(x) + 0.5f) * invW;
-                const float grad = 1.0f + ((t - 0.5f) * 2.0f * L.x * 0.055f) + ((v - 0.45f) * L.y * 0.045f);
+                const float grad = gain * (1.0f + ((t - 0.5f) * 2.0f * L.x * 0.055f) + ((v - 0.45f) * L.y * 0.045f));
                 const BookLighting::ColorMul ch = BookLighting::evalChiaroscuroColorMul(
                     0.16f + 0.68f * t, bookV, cfg, dark, isSepia);
                 uchar *px = row + x * 4;
-                px[0] = uchar(std::clamp(int(std::lround(float(px[0]) * grad * ch.r)), 0, 255));
-                px[1] = uchar(std::clamp(int(std::lround(float(px[1]) * grad * ch.g)), 0, 255));
-                px[2] = uchar(std::clamp(int(std::lround(float(px[2]) * grad * ch.b)), 0, 255));
+                px[0] = uchar(std::clamp(int(std::lround(float(px[0]) * grad * kr * ch.r)), 0, 255));
+                px[1] = uchar(std::clamp(int(std::lround(float(px[1]) * grad * kg * ch.g)), 0, 255));
+                px[2] = uchar(std::clamp(int(std::lround(float(px[2]) * grad * kb * ch.b)), 0, 255));
             }
         }
         return;
@@ -1558,7 +1568,7 @@ void paintSpineGutterOn(QImage &img,
         colEndWeight[size_t(x)] = std::exp(-std::fabs(u) / 0.14f);
     }
 
-    const BookLighting::Vec3 L = BookLighting::lightVector(cfg.direction);
+    const BookLighting::Vec3 L = BookLighting::lightVector(cfg);
     for (int y = 0; y < ph; ++y) {
         uchar *row = img.scanLine(y);
         const float v = float(y) * invH;

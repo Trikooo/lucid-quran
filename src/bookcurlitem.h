@@ -66,6 +66,7 @@ public:
     Q_INVOKABLE void stepFrame();
     Q_INVOKABLE void setKeyRepeatHeld(bool held);
     Q_INVOKABLE void previewCurl(qreal progress, qreal grabYRatio = 0.78);
+    Q_INVOKABLE void clearPreviewCurl();
     Q_INVOKABLE void previewWind();
 
 signals:
@@ -91,6 +92,7 @@ protected:
 private slots:
     void onTurned(int fromPage, int toPage, int direction);
     void onSelectionChanged();
+    void onLightingChanged();
     void onBackendStateChanged();
     void onThemeChanged();
     void prewarmAdjacent();

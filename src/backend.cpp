@@ -149,12 +149,33 @@ void Backend::loadState() {
     m_tajweedLegendPreferred = object.value("tajweedLegendPreferred").toBool(true);
     m_tajweedLegend = m_tajweed ? object.value("tajweedLegend").toBool(m_tajweedLegendPreferred) : false;
     if (object.contains("paperTextureIntensity")) {
-        m_paperTextureIntensity = qBound(0.0, object.value("paperTextureIntensity").toDouble(0.65), 1.0);
+        m_lighting.paperGrain = float(qBound(0.0, object.value("paperTextureIntensity").toDouble(0.65), 1.0));
     } else {
-        m_paperTextureIntensity = object.value("paperTexture").toBool(true) ? 0.65 : 0.0;
+        m_lighting.paperGrain = object.value("paperTexture").toBool(true) ? 0.65f : 0.0f;
     }
-    m_lightDirection = qBound(0, object.value("lightDirection").toInt(0), 4);
-    m_chiaroscuro = object.value("chiaroscuro").toBool(true);
+    m_lighting.direction = qBound(-1, object.value("lightDirection").toInt(0), 4);
+    if (object.contains("lightAzimuth") || object.contains("lightElevation")) {
+        float az = float(object.value("lightAzimuth").toDouble(216.0));
+        az = std::fmod(az, 360.0f);
+        if (az < 0.0f) az += 360.0f;
+        m_lighting.azimuthDeg = az;
+        m_lighting.elevationDeg = float(qBound(12.0, object.value("lightElevation").toDouble(32.5), 85.0));
+    } else if (m_lighting.direction >= 0) {
+        BookLighting::presetAngles(m_lighting.direction, m_lighting.azimuthDeg, m_lighting.elevationDeg);
+    }
+    m_lighting.temperatureK    = float(qBound(2500.0, object.value("lightTemperature").toDouble(5200.0), 9000.0));
+    m_lighting.directIntensity = float(qBound(0.40, object.value("directIntensity").toDouble(1.00), 1.60));
+    m_lighting.ambientFill     = float(qBound(0.15, object.value("ambientFill").toDouble(0.54), 0.85));
+    m_lighting.shadowSoftness  = float(qBound(0.00, object.value("shadowSoftness").toDouble(0.45), 1.00));
+    m_lighting.spineDepth      = float(qBound(0.00, object.value("spineDepth").toDouble(1.00), 1.80));
+    m_lighting.creaseDarkness  = float(qBound(0.00, object.value("creaseDarkness").toDouble(0.34), 1.00));
+    m_lighting.interPageBounce = float(qBound(0.00, object.value("interPageBounce").toDouble(1.00), 1.60));
+    m_lighting.chiaroscuro     = object.value("chiaroscuro").toBool(true);
+    m_lighting.beamContrast    = float(qBound(0.00, object.value("beamContrast").toDouble(0.52), 1.00));
+    m_lighting.beamWidth       = float(qBound(0.08, object.value("beamWidth").toDouble(0.255), 0.65));
+    m_lighting.beamSoftness    = float(qBound(0.01, object.value("beamSoftness").toDouble(0.095), 0.32));
+    m_lighting.beamOffset      = float(qBound(-0.55, object.value("beamOffset").toDouble(0.00), 0.55));
+    m_lighting.paperSheen      = float(qBound(0.00, object.value("paperSheen").toDouble(1.00), 2.00));
     m_savedPaperMode = qBound(0, object.value("paperMode").toInt(0), 2);
     const QString savedTafsir = object.value("tafsirSlug").toString();
     if (!savedTafsir.isEmpty())
@@ -200,9 +221,23 @@ void Backend::saveNow() {
     object.insert("tajweedLegend", m_tajweedLegend);
     object.insert("tajweedLegendPreferred", m_tajweedLegendPreferred);
     object.insert("paperTexture", paperTexture());
-    object.insert("paperTextureIntensity", m_paperTextureIntensity);
-    object.insert("lightDirection", m_lightDirection);
-    object.insert("chiaroscuro", m_chiaroscuro);
+    object.insert("paperTextureIntensity", double(m_lighting.paperGrain));
+    object.insert("lightDirection", m_lighting.direction);
+    object.insert("lightAzimuth", double(m_lighting.azimuthDeg));
+    object.insert("lightElevation", double(m_lighting.elevationDeg));
+    object.insert("lightTemperature", double(m_lighting.temperatureK));
+    object.insert("directIntensity", double(m_lighting.directIntensity));
+    object.insert("ambientFill", double(m_lighting.ambientFill));
+    object.insert("shadowSoftness", double(m_lighting.shadowSoftness));
+    object.insert("spineDepth", double(m_lighting.spineDepth));
+    object.insert("creaseDarkness", double(m_lighting.creaseDarkness));
+    object.insert("interPageBounce", double(m_lighting.interPageBounce));
+    object.insert("chiaroscuro", m_lighting.chiaroscuro);
+    object.insert("beamContrast", double(m_lighting.beamContrast));
+    object.insert("beamWidth", double(m_lighting.beamWidth));
+    object.insert("beamSoftness", double(m_lighting.beamSoftness));
+    object.insert("beamOffset", double(m_lighting.beamOffset));
+    object.insert("paperSheen", double(m_lighting.paperSheen));
     object.insert("paperMode", m_savedPaperMode);
     object.insert("tafsirSlug", m_savedTafsirSlug);
     object.insert("tafsirFontSize", m_savedTafsirFontSize);
@@ -344,33 +379,212 @@ void Backend::togglePaperTexture() {
 }
 
 void Backend::setPaperTextureIntensity(double intensity) {
-    const double clamped = qBound(0.0, intensity, 1.0);
-    if (std::fabs(clamped - m_paperTextureIntensity) < 0.004)
+    const float clamped = float(qBound(0.0, intensity, 1.0));
+    if (std::fabs(clamped - m_lighting.paperGrain) < 0.004f)
         return;
-    m_paperTextureIntensity = clamped;
+    m_lighting.paperGrain = clamped;
     emit paperTextureChanged();
     scheduleSave();
 }
 
 void Backend::setLightDirection(int direction) {
     const int clamped = qBound(0, direction, 4);
-    if (clamped == m_lightDirection)
+    float az = 0.0f, el = 0.0f;
+    BookLighting::presetAngles(clamped, az, el);
+    if (clamped == m_lighting.direction
+        && std::fabs(m_lighting.azimuthDeg - az) < 0.2f
+        && std::fabs(m_lighting.elevationDeg - el) < 0.2f)
         return;
-    m_lightDirection = clamped;
+    m_lighting.direction = clamped;
+    m_lighting.azimuthDeg = az;
+    m_lighting.elevationDeg = el;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setLightAzimuth(double deg) {
+    setLightAngles(deg, double(m_lighting.elevationDeg));
+}
+
+void Backend::setLightElevation(double deg) {
+    setLightAngles(double(m_lighting.azimuthDeg), deg);
+}
+
+void Backend::setLightAngles(double azimuthDeg, double elevationDeg) {
+    float az = float(std::fmod(azimuthDeg, 360.0));
+    if (az < 0.0f) az += 360.0f;
+    const float el = float(qBound(12.0, elevationDeg, 85.0));
+    if (std::fabs(az - m_lighting.azimuthDeg) < 0.15f && std::fabs(el - m_lighting.elevationDeg) < 0.15f)
+        return;
+    m_lighting.azimuthDeg = az;
+    m_lighting.elevationDeg = el;
+    // Match closest cardinal preset if within 4 deg, else mark custom (-1)
+    int matched = -1;
+    for (int d = 0; d <= 4; ++d) {
+        float paz = 0.0f, pel = 0.0f;
+        BookLighting::presetAngles(d, paz, pel);
+        float daz = std::fabs(az - paz);
+        if (daz > 180.0f) daz = 360.0f - daz;
+        if (daz < 4.0f && std::fabs(el - pel) < 4.0f) {
+            matched = d;
+            break;
+        }
+    }
+    m_lighting.direction = matched;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setLightTemperature(double kelvin) {
+    const float clamped = float(qBound(2500.0, kelvin, 9000.0));
+    if (std::fabs(clamped - m_lighting.temperatureK) < 5.0f)
+        return;
+    m_lighting.temperatureK = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setDirectIntensity(double v) {
+    const float clamped = float(qBound(0.40, v, 1.60));
+    if (std::fabs(clamped - m_lighting.directIntensity) < 0.004f)
+        return;
+    m_lighting.directIntensity = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setAmbientFill(double v) {
+    const float clamped = float(qBound(0.15, v, 0.85));
+    if (std::fabs(clamped - m_lighting.ambientFill) < 0.004f)
+        return;
+    m_lighting.ambientFill = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setShadowSoftness(double v) {
+    const float clamped = float(qBound(0.0, v, 1.0));
+    if (std::fabs(clamped - m_lighting.shadowSoftness) < 0.004f)
+        return;
+    m_lighting.shadowSoftness = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setSpineDepth(double v) {
+    const float clamped = float(qBound(0.0, v, 1.80));
+    if (std::fabs(clamped - m_lighting.spineDepth) < 0.004f)
+        return;
+    m_lighting.spineDepth = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setCreaseDarkness(double v) {
+    const float clamped = float(qBound(0.0, v, 1.0));
+    if (std::fabs(clamped - m_lighting.creaseDarkness) < 0.004f)
+        return;
+    m_lighting.creaseDarkness = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setInterPageBounce(double v) {
+    const float clamped = float(qBound(0.0, v, 1.60));
+    if (std::fabs(clamped - m_lighting.interPageBounce) < 0.004f)
+        return;
+    m_lighting.interPageBounce = clamped;
     emit lightingChanged();
     scheduleSave();
 }
 
 void Backend::setChiaroscuro(bool enabled) {
-    if (enabled == m_chiaroscuro)
+    if (enabled == m_lighting.chiaroscuro)
         return;
-    m_chiaroscuro = enabled;
+    m_lighting.chiaroscuro = enabled;
     emit lightingChanged();
     scheduleSave();
 }
 
 void Backend::toggleChiaroscuro() {
-    setChiaroscuro(!m_chiaroscuro);
+    setChiaroscuro(!m_lighting.chiaroscuro);
+}
+
+void Backend::setBeamContrast(double v) {
+    const float clamped = float(qBound(0.0, v, 1.0));
+    if (std::fabs(clamped - m_lighting.beamContrast) < 0.004f)
+        return;
+    m_lighting.beamContrast = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setBeamWidth(double v) {
+    const float clamped = float(qBound(0.08, v, 0.65));
+    if (std::fabs(clamped - m_lighting.beamWidth) < 0.003f)
+        return;
+    m_lighting.beamWidth = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setBeamSoftness(double v) {
+    const float clamped = float(qBound(0.01, v, 0.32));
+    if (std::fabs(clamped - m_lighting.beamSoftness) < 0.002f)
+        return;
+    m_lighting.beamSoftness = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setBeamOffset(double v) {
+    const float clamped = float(qBound(-0.55, v, 0.55));
+    if (std::fabs(clamped - m_lighting.beamOffset) < 0.004f)
+        return;
+    m_lighting.beamOffset = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setPaperSheen(double v) {
+    const float clamped = float(qBound(0.0, v, 2.0));
+    if (std::fabs(clamped - m_lighting.paperSheen) < 0.005f)
+        return;
+    m_lighting.paperSheen = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::resetLightingDefaults() {
+    m_lighting = BookLighting::Config{};
+    emit paperTextureChanged();
+    emit lightingChanged();
+    scheduleSave();
+}
+
+bool Backend::copyLightingPresetJson() const {
+    QJsonObject obj;
+    obj.insert("lightAzimuth", std::round(double(m_lighting.azimuthDeg) * 10.0) / 10.0);
+    obj.insert("lightElevation", std::round(double(m_lighting.elevationDeg) * 10.0) / 10.0);
+    obj.insert("lightTemperature", int(std::lround(m_lighting.temperatureK)));
+    obj.insert("directIntensity", std::round(double(m_lighting.directIntensity) * 100.0) / 100.0);
+    obj.insert("ambientFill", std::round(double(m_lighting.ambientFill) * 100.0) / 100.0);
+    obj.insert("shadowSoftness", std::round(double(m_lighting.shadowSoftness) * 100.0) / 100.0);
+    obj.insert("spineDepth", std::round(double(m_lighting.spineDepth) * 100.0) / 100.0);
+    obj.insert("creaseDarkness", std::round(double(m_lighting.creaseDarkness) * 100.0) / 100.0);
+    obj.insert("interPageBounce", std::round(double(m_lighting.interPageBounce) * 100.0) / 100.0);
+    obj.insert("chiaroscuro", m_lighting.chiaroscuro);
+    obj.insert("beamContrast", std::round(double(m_lighting.beamContrast) * 100.0) / 100.0);
+    obj.insert("beamWidth", std::round(double(m_lighting.beamWidth) * 1000.0) / 1000.0);
+    obj.insert("beamSoftness", std::round(double(m_lighting.beamSoftness) * 1000.0) / 1000.0);
+    obj.insert("beamOffset", std::round(double(m_lighting.beamOffset) * 100.0) / 100.0);
+    obj.insert("paperTextureIntensity", std::round(double(m_lighting.paperGrain) * 100.0) / 100.0);
+    obj.insert("paperSheen", std::round(double(m_lighting.paperSheen) * 100.0) / 100.0);
+    if (QClipboard *cb = QGuiApplication::clipboard()) {
+        cb->setText(QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Indented)));
+        return true;
+    }
+    return false;
 }
 
 int Backend::spreadStartFor(int page) const {

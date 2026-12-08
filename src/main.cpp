@@ -82,6 +82,8 @@ int main(int argc, char *argv[]) {
     QCommandLineOption lightOption("light", "Light direction 0..4 (0=TopLeft,1=Left,2=Top,3=Right,4=TopRight).", "dir");
     QCommandLineOption noChiaroscuroOption("no-chiaroscuro", "Disable chiaroscuro sunlight shaft.");
     QCommandLineOption grainOption("grain", "Paper grain intensity 0..100.", "pct");
+    QCommandLineOption tempOption("temp", "Light temperature in Kelvin (2500..9000).", "kelvin");
+    QCommandLineOption softnessOption("softness", "Shadow softness 0..1.", "val");
     overlayOption.setFlags(QCommandLineOption::HiddenFromHelp);
     selectOption.setFlags(QCommandLineOption::HiddenFromHelp);
     queryOption.setFlags(QCommandLineOption::HiddenFromHelp);
@@ -92,6 +94,8 @@ int main(int argc, char *argv[]) {
     lightOption.setFlags(QCommandLineOption::HiddenFromHelp);
     noChiaroscuroOption.setFlags(QCommandLineOption::HiddenFromHelp);
     grainOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    tempOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    softnessOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(pageOption);
     parser.addOption(singleOption);
     parser.addOption(fullscreenOption);
@@ -109,6 +113,8 @@ int main(int argc, char *argv[]) {
     parser.addOption(lightOption);
     parser.addOption(noChiaroscuroOption);
     parser.addOption(grainOption);
+    parser.addOption(tempOption);
+    parser.addOption(softnessOption);
     parser.process(app);
 
     const QString screenshot = parser.value(screenshotOption);
@@ -184,6 +190,18 @@ int main(int argc, char *argv[]) {
         if (ok)
             backend.setPaperTextureIntensity(pct / 100.0);
     }
+    if (parser.isSet(tempOption)) {
+        bool ok = false;
+        const double k = parser.value(tempOption).toDouble(&ok);
+        if (ok)
+            backend.setLightTemperature(k);
+    }
+    if (parser.isSet(softnessOption)) {
+        bool ok = false;
+        const double s = parser.value(softnessOption).toDouble(&ok);
+        if (ok)
+            backend.setShadowSoftness(s);
+    }
 
     KeyRouter keyRouter;
     keyRouter.loadCustomBindings(backend.savedShortcuts());
@@ -238,6 +256,8 @@ int main(int argc, char *argv[]) {
                 QMetaObject::invokeMethod(root, "openHelp");
             else if (overlay == "settings")
                 QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 0));
+            else if (overlay == "studio")
+                QMetaObject::invokeMethod(root, "openLightingStudio");
             else if (overlay == "settings-reading")
                 QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 1));
             else if (overlay == "settings-offline")

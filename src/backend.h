@@ -8,6 +8,7 @@
 #include <QVariantMap>
 #include <QVector>
 
+#include "booklighting.h"
 #include "search_engine.h"
 
 // Owns the 604-page Madinah mushaf data, reading state, jump history,
@@ -30,7 +31,21 @@ class Backend : public QObject {
     Q_PROPERTY(bool paperTexture READ paperTexture WRITE setPaperTexture NOTIFY paperTextureChanged)
     Q_PROPERTY(double paperTextureIntensity READ paperTextureIntensity WRITE setPaperTextureIntensity NOTIFY paperTextureChanged)
     Q_PROPERTY(int lightDirection READ lightDirection WRITE setLightDirection NOTIFY lightingChanged)
+    Q_PROPERTY(double lightAzimuth READ lightAzimuth WRITE setLightAzimuth NOTIFY lightingChanged)
+    Q_PROPERTY(double lightElevation READ lightElevation WRITE setLightElevation NOTIFY lightingChanged)
+    Q_PROPERTY(double lightTemperature READ lightTemperature WRITE setLightTemperature NOTIFY lightingChanged)
+    Q_PROPERTY(double directIntensity READ directIntensity WRITE setDirectIntensity NOTIFY lightingChanged)
+    Q_PROPERTY(double ambientFill READ ambientFill WRITE setAmbientFill NOTIFY lightingChanged)
+    Q_PROPERTY(double shadowSoftness READ shadowSoftness WRITE setShadowSoftness NOTIFY lightingChanged)
+    Q_PROPERTY(double spineDepth READ spineDepth WRITE setSpineDepth NOTIFY lightingChanged)
+    Q_PROPERTY(double creaseDarkness READ creaseDarkness WRITE setCreaseDarkness NOTIFY lightingChanged)
+    Q_PROPERTY(double interPageBounce READ interPageBounce WRITE setInterPageBounce NOTIFY lightingChanged)
     Q_PROPERTY(bool chiaroscuro READ chiaroscuro WRITE setChiaroscuro NOTIFY lightingChanged)
+    Q_PROPERTY(double beamContrast READ beamContrast WRITE setBeamContrast NOTIFY lightingChanged)
+    Q_PROPERTY(double beamWidth READ beamWidth WRITE setBeamWidth NOTIFY lightingChanged)
+    Q_PROPERTY(double beamSoftness READ beamSoftness WRITE setBeamSoftness NOTIFY lightingChanged)
+    Q_PROPERTY(double beamOffset READ beamOffset WRITE setBeamOffset NOTIFY lightingChanged)
+    Q_PROPERTY(double paperSheen READ paperSheen WRITE setPaperSheen NOTIFY lightingChanged)
     Q_PROPERTY(int savedPaperMode READ savedPaperMode CONSTANT)
     Q_PROPERTY(QString selectedKey READ selectedKey NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selectedVerse READ selectedVerse NOTIFY selectionChanged)
@@ -66,16 +81,48 @@ public:
     bool tajweedLegend() const { return m_tajweedLegend; }
     void setTajweedLegend(bool enabled);
     Q_INVOKABLE void toggleTajweedLegend();
-    bool paperTexture() const { return m_paperTextureIntensity > 0.005; }
+    bool paperTexture() const { return m_lighting.paperGrain > 0.005f; }
     void setPaperTexture(bool enabled);
     Q_INVOKABLE void togglePaperTexture();
-    double paperTextureIntensity() const { return m_paperTextureIntensity; }
+    double paperTextureIntensity() const { return double(m_lighting.paperGrain); }
     void setPaperTextureIntensity(double intensity);
-    int lightDirection() const { return m_lightDirection; }
+    int lightDirection() const { return m_lighting.direction; }
     void setLightDirection(int direction);
-    bool chiaroscuro() const { return m_chiaroscuro; }
+    double lightAzimuth() const { return double(m_lighting.azimuthDeg); }
+    void setLightAzimuth(double deg);
+    double lightElevation() const { return double(m_lighting.elevationDeg); }
+    void setLightElevation(double deg);
+    Q_INVOKABLE void setLightAngles(double azimuthDeg, double elevationDeg);
+    double lightTemperature() const { return double(m_lighting.temperatureK); }
+    void setLightTemperature(double kelvin);
+    double directIntensity() const { return double(m_lighting.directIntensity); }
+    void setDirectIntensity(double v);
+    double ambientFill() const { return double(m_lighting.ambientFill); }
+    void setAmbientFill(double v);
+    double shadowSoftness() const { return double(m_lighting.shadowSoftness); }
+    void setShadowSoftness(double v);
+    double spineDepth() const { return double(m_lighting.spineDepth); }
+    void setSpineDepth(double v);
+    double creaseDarkness() const { return double(m_lighting.creaseDarkness); }
+    void setCreaseDarkness(double v);
+    double interPageBounce() const { return double(m_lighting.interPageBounce); }
+    void setInterPageBounce(double v);
+    bool chiaroscuro() const { return m_lighting.chiaroscuro; }
     void setChiaroscuro(bool enabled);
     Q_INVOKABLE void toggleChiaroscuro();
+    double beamContrast() const { return double(m_lighting.beamContrast); }
+    void setBeamContrast(double v);
+    double beamWidth() const { return double(m_lighting.beamWidth); }
+    void setBeamWidth(double v);
+    double beamSoftness() const { return double(m_lighting.beamSoftness); }
+    void setBeamSoftness(double v);
+    double beamOffset() const { return double(m_lighting.beamOffset); }
+    void setBeamOffset(double v);
+    double paperSheen() const { return double(m_lighting.paperSheen); }
+    void setPaperSheen(double v);
+    Q_INVOKABLE void resetLightingDefaults();
+    Q_INVOKABLE bool copyLightingPresetJson() const;
+    const BookLighting::Config &lightingConfig() const { return m_lighting; }
     int savedPaperMode() const { return m_savedPaperMode; }
     Q_INVOKABLE void savePaperMode(int mode);
     QString stateDirectory() const { return m_stateDirectory; }
@@ -233,9 +280,7 @@ private:
     bool m_tajweed = false;
     bool m_tajweedLegend = false;
     bool m_tajweedLegendPreferred = true;
-    double m_paperTextureIntensity = 0.65;
-    int m_lightDirection = 0;
-    bool m_chiaroscuro = true;
+    BookLighting::Config m_lighting;
     int m_savedPaperMode = 0;
     QString m_savedTafsirSlug = QStringLiteral("ar-tafsir-muyassar");
     int m_savedTafsirFontSize = 18;

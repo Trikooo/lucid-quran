@@ -123,6 +123,19 @@ ApplicationWindow {
         showPerfHud = true
     }
 
+    function openLightingStudio() {
+        closeAllOverlays()
+        clearPendingMotion()
+        lightingStudio.show()
+    }
+
+    function toggleLightingStudio() {
+        clearPendingMotion()
+        if (fullModalOpen)
+            closeAllOverlays()
+        lightingStudio.toggle()
+    }
+
     function toggleQuickHud() {
         clearPendingMotion()
         if (fullModalOpen)
@@ -189,6 +202,8 @@ ApplicationWindow {
         clearPendingMotion()
         if (overlayOpen)
             closeAllOverlays()
+        else if (lightingStudio.open)
+            lightingStudio.close()
         else if (quickHudVisible)
             quickHudVisible = false
         else if (statusVisible)
@@ -301,6 +316,7 @@ ApplicationWindow {
         function onToggleStatus()        { win.clearPendingMotion(); win.statusVisible = !win.statusVisible; if (win.statusVisible) statusAutoHide.restart() }
         function onToggleFullscreen()    { win.toggleFullscreen() }
         function onTogglePerfHud()       { win.showPerfHud = !win.showPerfHud }
+        function onToggleLightingStudio(){ win.toggleLightingStudio() }
         function onJumpBack()            { win.clearPendingMotion(); if (backend.jumpBack()) win.showToast(qsTr("Page %1").arg(backend.page)) }
         function onJumpForward()         { win.clearPendingMotion(); if (backend.jumpForward()) win.showToast(qsTr("Page %1").arg(backend.page)) }
         function onEscapePressed()       { win.handleEscape() }
@@ -800,6 +816,19 @@ ApplicationWindow {
             onTogglePerfHudRequested: win.showPerfHud = !win.showPerfHud
             onToggleFullscreenRequested: win.toggleFullscreen()
             onOpenShortcutsRequested: win.openHelp()
+            onOpenLightingStudioRequested: win.openLightingStudio()
+        }
+
+        LightingStudio {
+            id: lightingStudio
+            anchors.fill: parent
+            onToastRequested: (msg) => win.showToast(msg)
+            onFreezeFlipRequested: (frozen, progress) => {
+                if (frozen)
+                    mushafBook.previewCurl(progress, 0.72)
+                else
+                    mushafBook.clearPreviewCurl()
+            }
         }
 
         // Fatal data error modal.

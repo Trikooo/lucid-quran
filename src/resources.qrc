@@ -9,6 +9,7 @@
         <file>BookmarksSheet.qml</file>
         <file>ShortcutsModal.qml</file>
         <file>SettingsModal.qml</file>
+        <file>LightingStudio.qml</file>
         <file>QuickHud.qml</file>
         <file>TafsirPanel.qml</file>
         <file>AudioMiniPlayer.qml</file>

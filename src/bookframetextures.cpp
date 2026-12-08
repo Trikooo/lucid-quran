@@ -242,18 +242,26 @@ QImage renderCoverBackdrop(int logicalW,
     const Vec3 leatherBase  = pal.dark ? hexToLin(20, 26, 38)  : hexToLin(24, 35, 54);
     const Vec3 leatherCrest = pal.dark ? hexToLin(28, 36, 52)  : hexToLin(34, 48, 72);
     const Vec3 leatherCrev  = pal.dark ? hexToLin(14, 18, 28)  : hexToLin(17, 25, 40);
-    const Vec3 keyLight     = pal.dark ? hexToLin(215, 224, 240) : hexToLin(248, 245, 238);
+    const Vec3 keyLightBase = pal.dark ? hexToLin(215, 224, 240) : hexToLin(248, 245, 238);
     const Vec3 ambTint      = pal.dark ? hexToLin(26, 34, 48)  : hexToLin(36, 48, 70);
 
-    // Unified 3D directional light vector from BookLighting (follows Settings -> Lighting!)
+    // Unified 3D directional light vector + Kelvin tint from BookLighting
     const BookLighting::Config lcfg = pal.lightingConfig();
-    const BookLighting::Vec3 L = BookLighting::lightVector(lcfg.direction);
+    const BookLighting::Vec3 L = BookLighting::lightVector(lcfg);
+    const BookLighting::ColorMul kt = BookLighting::temperatureTint(lcfg.temperatureK);
+    const Vec3 keyLight = {
+        keyLightBase.r * kt.r * clampf(lcfg.directIntensity, 0.5f, 1.5f),
+        keyLightBase.g * kt.g * clampf(lcfg.directIntensity, 0.5f, 1.5f),
+        keyLightBase.b * kt.b * clampf(lcfg.directIntensity, 0.5f, 1.5f)
+    };
     const float lxDir = L.x, lyDir = L.y, lzDir = L.z;
     const float hLen = std::sqrt(lxDir * lxDir + lyDir * lyDir + (lzDir + 1.0f) * (lzDir + 1.0f));
     const float hxDir = lxDir / hLen, hyDir = lyDir / hLen, hzDir = (lzDir + 1.0f) / hLen;
-    // Directional desk cast shadow offset opposite to L (like reference book's deep side shadow!)
-    const float shOffX = -lxDir * 14.0f;
-    const float shOffY = -lyDir * 14.0f;
+    // Directional desk cast shadow offset scales physically with light elevation (-L.xy / L.z)
+    const float projScale = clampf(9.5f / std::max(0.28f, lzDir), 5.0f, 28.0f);
+    const float shOffX = -lxDir * projScale;
+    const float shOffY = -lyDir * projScale;
+    const float deskPenumbra = lerpf(2.8f, 24.0f, clampf(lcfg.shadowSoftness, 0.0f, 1.0f));
 
     // Spine joint half-width (where rigid boards end and flexible spine bridges between them)
     constexpr float kSpineJointX = 24.0f;
@@ -378,9 +386,9 @@ QImage renderCoverBackdrop(int logicalW,
                 const float dDesk = std::max(0.0f, sdOut);
                 // Directional cast shadow shifted opposite to light vector L (crisp umbra + soft penumbra)
                 const float sdCast = boardSdfAt(lx - shOffX, ly - shOffY);
-                const float castUmbra = smoothstepf(14.0f, -2.0f, sdCast) * (pal.dark ? 0.65f : 0.42f);
-                const float umbra = std::exp(-dDesk / 4.2f) * (pal.dark ? 0.55f : 0.30f);
-                const float penum = std::exp(-dDesk / 22.0f) * (pal.dark ? 0.30f : 0.14f);
+                const float castUmbra = smoothstepf(deskPenumbra, -2.0f, sdCast) * (pal.dark ? 0.65f : 0.44f);
+                const float umbra = std::exp(-dDesk / std::max(2.0f, deskPenumbra * 0.35f)) * (pal.dark ? 0.55f : 0.30f);
+                const float penum = std::exp(-dDesk / std::max(8.0f, deskPenumbra * 1.45f)) * (pal.dark ? 0.30f : 0.14f);
                 deskCol = mix3(deskCol, shLin, clampf(std::max(castUmbra, umbra + penum), 0.0f, 0.90f));
             }
 
@@ -496,13 +504,18 @@ QImage renderForeEdgeStack(bool isLeft,
     // The stack facing the light (e.g. left stack when L.x < 0) catches warm direct raking light,
     // while the far stack sits in deeper sculptural shadow — matching ref_book.jpeg!
     const BookLighting::Config lcfg = pal.lightingConfig();
-    const BookLighting::Vec3 L = BookLighting::lightVector(lcfg.direction);
+    const BookLighting::Vec3 L = BookLighting::lightVector(lcfg);
+    const BookLighting::ColorMul kt = BookLighting::temperatureTint(lcfg.temperatureK);
+    const float ktLinR = lerpf(1.0f, kt.r * kt.r, pal.dark ? 0.45f : 0.72f);
+    const float ktLinG = lerpf(1.0f, kt.g * kt.g, pal.dark ? 0.45f : 0.72f);
+    const float ktLinB = lerpf(1.0f, kt.b * kt.b, pal.dark ? 0.45f : 0.72f);
     // Outward normal of the stepped fore-edge slope: left stack tilts left (-0.52, 0, 0.85), right tilts right (+0.52, 0, 0.85)
     const float stackNx = isLeft ? -0.52f : 0.52f;
     const float stackNz = 0.854f;
     const float stackNdotL = std::max(0.0f, stackNx * L.x + stackNz * L.z);
     const float flatNdotL = std::max(0.18f, L.z);
-    const float dirStackMul = clampf(0.46f + 0.54f * (stackNdotL / flatNdotL), 0.52f, 1.24f);
+    const float ambW = clampf(lcfg.ambientFill, 0.15f, 0.85f);
+    const float dirStackMul = clampf(ambW + (1.0f - ambW) * lcfg.directIntensity * (stackNdotL / flatNdotL), 0.36f, 1.26f);
     const float stackBookU = isLeft ? 0.025f : 0.975f;
 
     for (int y = 0; y < ph; ++y) {
@@ -580,7 +593,9 @@ QImage renderForeEdgeStack(bool isLeft,
             // Apply physical directional stack illumination + unified chiaroscuro shaft!
             // Linear space: dirStackMul^2 roughly matches sRGB visual contrast cleanly.
             const float dirLin = dirStackMul * dirStackMul;
-            col = { col.r * dirLin * chLinR, col.g * dirLin * chLinG, col.b * dirLin * chLinB };
+            col = { col.r * dirLin * ktLinR * chLinR,
+                    col.g * dirLin * ktLinG * chLinG,
+                    col.b * dirLin * ktLinB * chLinB };
 
             const float dither = (hashFloat(x, y, 0xAA1u) - 0.5f) / 255.0f;
             row[x] = packPremulRGBA(col.r, col.g, col.b, cov, dither);

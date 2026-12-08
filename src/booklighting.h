@@ -3,28 +3,17 @@
 #include <QtGlobal>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace BookLighting {
 
-// 5 physical light directions exposed in Settings -> Appearance -> Lighting.
+// 5 quick cardinal light presets (also map cleanly onto the 360-degree Light Dome).
 enum Direction {
     TopLeft  = 0, // Iconic studio window angle matching the reference book
     Left     = 1, // Dramatic low side-raking light from the left
     Top      = 2, // Balanced overhead skylight
     Right    = 3, // Dramatic low side-raking light from the right
     TopRight = 4  // Mirror studio window angle from the upper right
-};
-
-struct Config {
-    int direction = TopLeft;
-    bool chiaroscuro = true;
-    float paperGrain = 0.65f; // [0..1], default slightly lower than 1.0 for refined everyday reading
-
-    bool operator==(const Config &o) const {
-        return direction == o.direction
-            && chiaroscuro == o.chiaroscuro
-            && std::fabs(paperGrain - o.paperGrain) < 0.004f;
-    }
 };
 
 struct Vec3 {
@@ -44,72 +33,167 @@ inline float lerpf(float a, float b, float t) {
 }
 
 inline float smoothstepf(float e0, float e1, float x) {
-    const float t = clampf((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    const float denom = e1 - e0;
+    if (std::fabs(denom) < 1e-6f)
+        return (x >= e1) ? 1.0f : 0.0f;
+    const float t = clampf((x - e0) / denom, 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
 }
 
+inline void presetAngles(int direction, float &azimuthDeg, float &elevationDeg) {
+    switch (direction) {
+    case Left:     azimuthDeg = 186.0f; elevationDeg = 30.0f; break;
+    case Top:      azimuthDeg = 270.0f; elevationDeg = 55.0f; break;
+    case Right:    azimuthDeg = 354.0f; elevationDeg = 30.0f; break;
+    case TopRight: azimuthDeg = 324.0f; elevationDeg = 32.5f; break;
+    case TopLeft:
+    default:       azimuthDeg = 216.0f; elevationDeg = 32.5f; break;
+    }
+}
+
+struct Config {
+    int direction = TopLeft;
+    float azimuthDeg = 216.0f;      // [0..360): 0=Right, 90=Bottom, 180=Left, 270=Top
+    float elevationDeg = 32.5f;     // [12..85]: 12=dramatic low grazing, 85=overhead
+    float temperatureK = 5200.0f;   // [2500..9000] Kelvin (5200K = neutral studio daylight)
+    float directIntensity = 1.00f;  // [0.40..1.60] Key light strength
+    float ambientFill = 0.54f;      // [0.15..0.85] Room ambient shadow floor
+    float shadowSoftness = 0.45f;   // [0.00..1.00] 0=razor crisp, 1=soft diffused
+    float spineDepth = 1.00f;       // [0.00..1.80] 3D arch curvature & relief scale
+    float creaseDarkness = 0.34f;   // [0.00..1.00] Center stitched gutter V-cavity depth
+    float interPageBounce = 1.00f;  // [0.00..1.60] Warm radiosity bounce into shadowed slope
+    bool chiaroscuro = true;        // Dramatic window sunlight shaft toggle
+    float beamContrast = 0.52f;     // [0.00..1.00] Shadow-vs-sun contrast of chiaroscuro
+    float beamWidth = 0.255f;       // [0.08..0.65] Half-width of sunlit shaft
+    float beamSoftness = 0.095f;    // [0.01..0.32] Penumbra edge blur of sunlit shaft
+    float beamOffset = 0.00f;       // [-0.55..0.55] Slide sunbeam across the spread
+    float paperGrain = 0.65f;       // [0.00..1.00] 3D paper fiber texture depth
+    float paperSheen = 1.00f;       // [0.00..2.00] Specular highlight sheen on arched paper
+
+    uint64_t hashKey() const {
+        uint64_t h = 14695981039346656037ULL;
+        auto mix = [&](int32_t v) {
+            h ^= static_cast<uint64_t>(static_cast<uint32_t>(v));
+            h *= 1099511628211ULL;
+        };
+        mix(int32_t(std::lround(azimuthDeg * 10.0f)));
+        mix(int32_t(std::lround(elevationDeg * 10.0f)));
+        mix(int32_t(std::lround(temperatureK)));
+        mix(int32_t(std::lround(directIntensity * 200.0f)));
+        mix(int32_t(std::lround(ambientFill * 200.0f)));
+        mix(int32_t(std::lround(shadowSoftness * 200.0f)));
+        mix(int32_t(std::lround(spineDepth * 200.0f)));
+        mix(int32_t(std::lround(creaseDarkness * 200.0f)));
+        mix(int32_t(std::lround(interPageBounce * 200.0f)));
+        mix(chiaroscuro ? 1 : 0);
+        mix(int32_t(std::lround(beamContrast * 200.0f)));
+        mix(int32_t(std::lround(beamWidth * 400.0f)));
+        mix(int32_t(std::lround(beamSoftness * 400.0f)));
+        mix(int32_t(std::lround(beamOffset * 200.0f)));
+        mix(int32_t(std::lround(paperGrain * 200.0f)));
+        mix(int32_t(std::lround(paperSheen * 200.0f)));
+        return h;
+    }
+
+    bool operator==(const Config &o) const {
+        return hashKey() == o.hashKey();
+    }
+};
+
 // Unified 3D unit directional light vector L (points FROM surface TOWARD the light source)
 // in book screen coordinates: +X right, +Y down, +Z out of screen toward reader.
+inline Vec3 lightVector(const Config &cfg) {
+    constexpr float kDegToRad = 0.017453292519943295f;
+    const float az = cfg.azimuthDeg * kDegToRad;
+    const float el = clampf(cfg.elevationDeg, 8.0f, 88.0f) * kDegToRad;
+    const float cosEl = std::cos(el);
+    return { cosEl * std::cos(az), cosEl * std::sin(az), std::sin(el) };
+}
+
 inline Vec3 lightVector(int direction) {
-    Vec3 v;
-    switch (direction) {
-    case Left:     v = { -0.86f, -0.10f, 0.50f }; break;
-    case Top:      v = {  0.00f, -0.58f, 0.815f }; break;
-    case Right:    v = {  0.86f, -0.10f, 0.50f }; break;
-    case TopRight: v = {  0.68f, -0.50f, 0.536f }; break;
-    case TopLeft:
-    default:       v = { -0.68f, -0.50f, 0.536f }; break;
+    Config c;
+    presetAngles(direction, c.azimuthDeg, c.elevationDeg);
+    return lightVector(c);
+}
+
+// Physically inspired Kelvin color temperature multiplier normalized at 5200K = (1, 1, 1),
+// luminance-preserving so shifting warmth never darkens or blows out the page!
+inline ColorMul temperatureTint(float kelvin) {
+    auto rawBlackbody = [](float k) -> ColorMul {
+        const float temp = clampf(k, 1800.0f, 12000.0f) / 100.0f;
+        float r, g, b;
+        if (temp <= 66.0f) {
+            r = 255.0f;
+            g = 99.4708025861f * std::log(std::max(1.0f, temp)) - 161.1195681661f;
+            b = (temp <= 19.0f) ? 0.0f : (138.5177312231f * std::log(temp - 10.0f) - 305.0447927307f);
+        } else {
+            r = 329.698727446f * std::pow(temp - 60.0f, -0.1332047592f);
+            g = 288.1221695283f * std::pow(temp - 60.0f, -0.0755148492f);
+            b = 255.0f;
+        }
+        return { clampf(r / 255.0f, 0.1f, 1.0f),
+                 clampf(g / 255.0f, 0.1f, 1.0f),
+                 clampf(b / 255.0f, 0.1f, 1.0f) };
+    };
+    const ColorMul cur = rawBlackbody(kelvin);
+    const ColorMul ref = rawBlackbody(5200.0f);
+    // Relative tint vs neutral 5200K, softened slightly (62% chroma) so paper stays natural & readable
+    float rr = lerpf(1.0f, cur.r / ref.r, 0.62f);
+    float gg = lerpf(1.0f, cur.g / ref.g, 0.62f);
+    float bb = lerpf(1.0f, cur.b / ref.b, 0.62f);
+    const float luma = 0.2126f * rr + 0.7152f * gg + 0.0722f * bb;
+    if (luma > 1e-4f) {
+        rr /= luma;
+        gg /= luma;
+        bb /= luma;
     }
-    const float inv = 1.0f / std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    return { v.x * inv, v.y * inv, v.z * inv };
+    return { clampf(rr, 0.78f, 1.24f), clampf(gg, 0.86f, 1.12f), clampf(bb, 0.68f, 1.28f) };
 }
 
 // Physical 3D open-book page arch height z(u) in logical-height units,
 // where u in [-1, 1] spans the full open spread (u = 0 at sewn spine, -1 left outer edge, +1 right outer edge).
-// Authentic elastic cantilever arch: steep rise out of the bound spine, broad crest near |u|=0.26,
-// then gentle settle toward the outer fore-edge stack!
-inline float pageArchHeight(float u, float stackAsym = 0.0f) {
+inline float pageArchHeight(float u, float stackAsym = 0.0f, float spineDepth = 1.0f) {
     const float s = clampf(std::fabs(u), 0.0f, 1.0f);
-    // Subtle asymmetry from thick vs thin page stacks (Page 1..604)
     const float sideLift = (u < 0.0f) ? (1.0f - 0.14f * stackAsym) : (1.0f + 0.14f * stackAsym);
     const float rise = 1.0f - std::exp(-s / 0.095f);
     const float settle = 1.0f - 0.24f * smoothstepf(0.24f, 0.96f, s);
-    return 0.118f * sideLift * std::pow(rise, 1.12f) * settle;
+    return 0.118f * clampf(spineDepth, 0.0f, 2.0f) * sideLift * std::pow(rise, 1.12f) * settle;
 }
 
 // Analytic slope dz/du of pageArchHeight(u) via tight central difference.
-inline float pageArchSlope(float u, float stackAsym = 0.0f) {
+inline float pageArchSlope(float u, float stackAsym = 0.0f, float spineDepth = 1.0f) {
     constexpr float eps = 0.0025f;
     const float u0 = clampf(u - eps, -1.0f, 1.0f);
     const float u1 = clampf(u + eps, -1.0f, 1.0f);
-    return (pageArchHeight(u1, stackAsym) - pageArchHeight(u0, stackAsym)) / std::max(1e-4f, u1 - u0);
+    return (pageArchHeight(u1, stackAsym, spineDepth) - pageArchHeight(u0, stackAsym, spineDepth))
+         / std::max(1e-4f, u1 - u0);
 }
 
 // True 1D height-field raymarch horizon shadow at position u in [-1, 1] along light L.
-// Returns visibility in [0, 1] (0 = shadowed by opposite page arch, 1 = fully lit).
-// Automatically produces the razor-accurate asymmetric spine cast shadow observed in real books:
-// when light comes from the left (lx < 0), the elevated left page casts a crisp, narrow shadow
-// onto the innermost crease of the bright, light-facing right page!
-inline float evalSpineCastShadow(float u, const Vec3 &L, float stackAsym = 0.0f) {
-    if (std::fabs(L.x) < 0.04f)
+// shadowSoftness in [0..1] controls penumbra softness (0 = razor-crisp spotlight, 1 = soft overcast).
+inline float evalSpineCastShadow(float u,
+                                 const Vec3 &L,
+                                 float stackAsym = 0.0f,
+                                 float spineDepth = 1.0f,
+                                 float shadowSoftness = 0.45f) {
+    if (std::fabs(L.x) < 0.03f || spineDepth < 0.01f)
         return 1.0f;
 
-    const float z0 = pageArchHeight(u, stackAsym);
-    // Step direction TOWARD the light source along the X axis
+    const float z0 = pageArchHeight(u, stackAsym, spineDepth);
     const float stepDir = (L.x > 0.0f) ? 1.0f : -1.0f;
-    // Ray slope dz/d|u| toward light (calibrated to open-book studio shadow reach ~u = 0.03)
     const float raySlope = (L.z / std::fabs(L.x)) * 0.46f;
+    const float softScale = lerpf(0.18f, 2.35f, clampf(shadowSoftness, 0.0f, 1.0f));
 
     float maxOcc = 0.0f;
-    // 14 crisp ray steps toward the light across the spine basin
     for (int i = 1; i <= 14; ++i) {
         const float dist = 0.007f * float(i) + 0.0018f * float(i * i);
         const float us = u + stepDir * dist;
         if (us < -1.0f || us > 1.0f)
             break;
-        const float zs = pageArchHeight(us, stackAsym);
+        const float zs = pageArchHeight(us, stackAsym, spineDepth);
         const float rayZ = z0 + raySlope * dist;
-        const float occ = (zs - rayZ) / std::max(0.010f, 0.014f + 0.12f * dist);
+        const float penum = std::max(0.0025f, (0.014f + 0.12f * dist) * softScale);
+        const float occ = (zs - rayZ) / penum;
         if (occ > maxOcc)
             maxOcc = occ;
     }
@@ -118,79 +202,64 @@ inline float evalSpineCastShadow(float u, const Vec3 &L, float stackAsym = 0.0f)
 
 // Dramatic chiaroscuro window sunlight shaft factor in [0, 1] at unified book coordinates
 // (bookU, bookV) where [0..1] x [0..1] spans the outer hardcover board (and extends smoothly onto desk).
-// Automatically follows the selected Light Direction!
-inline float evalChiaroscuroBeam(float bookU, float bookV, int direction) {
-    // Beam axis direction vector (direction light TRAVELS across the book)
-    float tx = 0.74f, ty = 0.67f;
-    float cx = 0.50f, cy = 0.49f;
-    float halfW = 0.255f;
-
-    switch (direction) {
-    case Left:
-        tx = 0.96f; ty = 0.28f;
-        cx = 0.48f; cy = 0.50f;
-        halfW = 0.28f;
-        break;
-    case Top:
-        tx = 0.06f; ty = 0.998f;
-        cx = 0.50f; cy = 0.48f;
-        halfW = 0.30f;
-        break;
-    case Right:
-        tx = -0.96f; ty = 0.28f;
-        cx = 0.52f; cy = 0.50f;
-        halfW = 0.28f;
-        break;
-    case TopRight:
-        tx = -0.74f; ty = 0.67f;
-        cx = 0.50f; cy = 0.49f;
-        halfW = 0.255f;
-        break;
-    case TopLeft:
-    default:
-        tx = 0.74f; ty = 0.67f;
-        cx = 0.50f; cy = 0.49f;
-        halfW = 0.255f;
-        break;
-    }
+// Smoothly rotates 360 degrees to follow cfg.azimuthDeg!
+inline float evalChiaroscuroBeam(float bookU, float bookV, const Config &cfg) {
+    constexpr float kDegToRad = 0.017453292519943295f;
+    const float az = cfg.azimuthDeg * kDegToRad;
+    // Direction light TRAVELS across the book = opposite of vector toward light source
+    const float tx = -std::cos(az);
+    const float ty = -std::sin(az);
+    const float cx = 0.50f;
+    const float cy = 0.49f;
 
     const float du = bookU - cx;
     const float dv = bookV - cy;
-    // Signed distance perpendicular to light beam + distance along beam (for realistic penumbra widening)
-    const float perp = std::fabs(du * (-ty) + dv * tx);
+    // Signed perpendicular coordinate across beam (beamOffset slides the sunlit shaft!)
+    const float perpSigned = du * (-ty) + dv * tx - cfg.beamOffset;
+    const float perp = std::fabs(perpSigned);
     const float along = clampf(du * tx + dv * ty + 0.65f, 0.0f, 1.5f);
-    const float penumbra = 0.095f + 0.055f * along;
+    const float softMul = lerpf(0.32f, 1.85f, clampf(cfg.shadowSoftness, 0.0f, 1.0f));
+    const float baseSoft = std::max(0.006f, cfg.beamSoftness);
+    const float penumbra = (baseSoft + 0.055f * along) * (0.45f + 0.55f * softMul);
+    const float halfW = clampf(cfg.beamWidth, 0.06f, 0.85f);
     return smoothstepf(halfW + penumbra, halfW - penumbra, perp);
 }
 
 // Unified RGB lighting multiplier for chiaroscuro beam vs room ambient shadow at (bookU, bookV).
-// Always keeps Arabic calligraphy comfortable to read even in the shadowed region!
+// Also applies subtle Kelvin light-temperature shift inside the sunlit shaft vs cool/neutral room shadow.
 inline ColorMul evalChiaroscuroColorMul(float bookU, float bookV, const Config &cfg, bool dark, bool isSepia) {
-    if (!cfg.chiaroscuro)
+    if (!cfg.chiaroscuro || cfg.beamContrast <= 0.002f)
         return { 1.0f, 1.0f, 1.0f };
 
-    const float beam = evalChiaroscuroBeam(bookU, bookV, cfg.direction);
+    const float beam = evalChiaroscuroBeam(bookU, bookV, cfg);
+    const float c = clampf(cfg.beamContrast, 0.0f, 1.0f);
+    const ColorMul kt = temperatureTint(cfg.temperatureK);
+
+    // At default c = 0.52, matches calibrated studio-photo ratio (~0.79 shadow .. ~1.055 sunlit).
     if (dark) {
-        // Night Ink: serene moonlight/warm-desk chiaroscuro contrast
+        const float lo = lerpf(1.0f, 0.54f, c);
+        const float hi = lerpf(1.0f, 1.24f, c);
         return {
-            lerpf(0.76f, 1.14f, beam),
-            lerpf(0.78f, 1.11f, beam),
-            lerpf(0.84f, 1.05f, beam)
+            lerpf(lo * 0.98f, hi * lerpf(1.0f, kt.r, 0.5f), beam),
+            lerpf(lo * 1.00f, hi * lerpf(1.0f, kt.g, 0.5f), beam),
+            lerpf(lo * 1.07f, hi * lerpf(1.0f, kt.b, 0.5f), beam)
         };
     }
-    if (isSepia) {
-        // Warm Sepia: golden-hour window shaft over rich warm room shadow
-        return {
-            lerpf(0.79f, 1.06f, beam),
-            lerpf(0.785f, 1.045f, beam),
-            lerpf(0.77f, 1.01f, beam)
-        };
-    }
-    // Mushaf Paper: calibrated studio-photo sunlit window shaft (~0.74 shadow-to-sun ratio)
+
+    const float shLo = lerpf(1.0f, isSepia ? 0.58f : 0.60f, c);
+    const float sunHi = lerpf(1.0f, 1.10f, c);
+    const float rSh = shLo;
+    const float gSh = shLo * 0.994f;
+    const float bSh = shLo * (isSepia ? 0.975f : 0.982f);
+
+    const float rSun = sunHi * lerpf(1.0f, kt.r, 0.38f);
+    const float gSun = sunHi * 0.990f * lerpf(1.0f, kt.g, 0.38f);
+    const float bSun = sunHi * 0.964f * lerpf(1.0f, kt.b, 0.38f);
+
     return {
-        lerpf(0.79f, 1.055f, beam),
-        lerpf(0.785f, 1.045f, beam),
-        lerpf(0.775f, 1.015f, beam)
+        lerpf(rSh, rSun, beam),
+        lerpf(gSh, gSun, beam),
+        lerpf(bSh, bSun, beam)
     };
 }
 
@@ -200,23 +269,21 @@ inline ColorMul evalChiaroscuroColorMul(float bookU, float bookV, const Config &
 //   2) True 1D height-field raycast shadow cast by the opposite page arch across the spine
 //   3) Physical V-cavity sky occlusion right at the sewn spine crease
 //   4) Warm inter-page radiosity bounce inside the shadowed curve
-//   5) Subtle page-wide directional fall-off + optional dramatic chiaroscuro sunlight shaft
+//   5) Kelvin light color temperature + direct/ambient balance + chiaroscuro window beam
 inline ColorMul evalPageLighting(float u,
                                  float v,
                                  const Config &cfg,
                                  bool dark,
                                  bool isSepia,
                                  float stackAsym = 0.0f) {
-    const Vec3 L = lightVector(cfg.direction);
-    const float slopeX = pageArchSlope(u, stackAsym);
-    // Gentle vertical tension wobble near top/bottom bound edges
+    const Vec3 L = lightVector(cfg);
+    const float slopeX = pageArchSlope(u, stackAsym, cfg.spineDepth);
     const float absU = std::fabs(u);
-    const float endAO = 1.0f - (dark ? 0.14f : 0.08f) * std::exp(-absU / 0.14f)
+    const float endAO = 1.0f - (dark ? 0.14f : 0.08f) * std::min(1.4f, cfg.spineDepth)
+                             * std::exp(-absU / 0.14f)
                              * (std::exp(-v * 10.0f) + std::exp(-(1.0f - v) * 10.0f));
 
     // Unit 3D surface normal N = normalize(-dz/du, 0, 1)
-    // Note: near spine on LEFT page (u < 0), slopeX < 0 -> nx > 0 (tilts rightward, AWAY from left light).
-    // Near spine on RIGHT page (u > 0), slopeX > 0 -> nx < 0 (tilts leftward, FACING left light!).
     const float nx0 = -slopeX * 1.15f;
     const float invN = 1.0f / std::sqrt(nx0 * nx0 + 1.0f);
     const float nx = nx0 * invN;
@@ -228,14 +295,15 @@ inline ColorMul evalPageLighting(float u,
     const float directRatio = ndotl / flatNdotl;
 
     // True horizon cast shadow from the opposite page's elevated arch
-    const float castVis = evalSpineCastShadow(u, L, stackAsym);
+    const float castVis = evalSpineCastShadow(u, L, stackAsym, cfg.spineDepth, cfg.shadowSoftness);
 
     // Narrow sewn-spine V-cavity sky occlusion (crisp dark stitch valley strictly at |u| < 0.012)
-    const float creaseAO = 1.0f - (dark ? 0.44f : 0.34f) * std::exp(-absU / 0.0085f);
+    const float creaseStr = clampf(cfg.creaseDarkness * (dark ? 1.28f : 1.0f), 0.0f, 0.92f);
+    const float creaseAO = 1.0f - creaseStr * std::exp(-absU / 0.0085f);
 
-    // Ambient sky/room bounce + direct light balance (keeps shadowed curve luminous ~0.68 like real paper)
-    const float ambWeight = dark ? 0.50f : 0.54f;
-    const float dirWeight = 1.0f - ambWeight;
+    // Ambient sky/room bounce + direct light balance
+    const float ambWeight = clampf(dark ? (cfg.ambientFill * 0.92f) : cfg.ambientFill, 0.10f, 0.90f);
+    const float dirWeight = (1.0f - ambWeight) * clampf(cfg.directIntensity, 0.35f, 1.80f);
 
     // Gentle directional fall-off across the full spread from light side to far side
     const float spreadGrad = 1.0f + (u * L.x * 0.055f) + ((v - 0.45f) * L.y * 0.045f);
@@ -243,45 +311,56 @@ inline ColorMul evalPageLighting(float u,
     // Subtle outer fore-edge roll-off shadow (3% outermost strip)
     const float outerRoll = 1.0f - (dark ? 0.11f : 0.040f) * smoothstepf(0.955f, 1.0f, absU);
 
-    // Subtle convex arch sheen on the light-facing slope near the crest
+    // Convex arch specular sheen on the light-facing slope near the crest
     const float hx = L.x;
     const float hz = L.z + 1.0f;
     const float invH = 1.0f / std::sqrt(hx * hx + hz * hz);
     const float ndoth = std::max(0.0f, (nx * hx + nz * hz) * invH);
-    const float sheen = std::pow(ndoth, 14.0f) * castVis * (dark ? 0.022f : 0.032f);
+    const float sheen = std::pow(ndoth, 14.0f) * castVis * clampf(cfg.paperSheen, 0.0f, 2.5f)
+                      * (dark ? 0.022f : 0.032f);
 
-    // Physical single-bounce warm inter-page radiosity:
-    // The brightly sunlit opposite slope acts as a warm ivory diffuser shining straight back into
-    // the shadowed slope's inner valley (peaking near |u| = 0.025, matching studio-book measurements!).
+    // Physical single-bounce warm inter-page radiosity inside shadowed spine slope
     const bool onShadowedSlope = (u * L.x > 0.0f);
     const float bounceEnv = onShadowedSlope
-        ? (smoothstepf(0.002f, 0.018f, absU) * std::exp(-absU / 0.052f) * std::fabs(L.x))
+        ? (smoothstepf(0.002f, 0.018f, absU) * std::exp(-absU / 0.052f) * std::fabs(L.x)
+           * std::min(1.4f, cfg.spineDepth))
         : 0.0f;
-    const float bounceLum = bounceEnv * (dark ? 0.06f : 0.19f);
+    const float bounceLum = bounceEnv * clampf(cfg.interPageBounce, 0.0f, 1.8f) * (dark ? 0.06f : 0.19f);
 
-    // Combined scalar illumination (unclipped sunlit slope <= 1.055x, crisp stitch crease ~0.50x)
-    const float directTerm = clampf(directRatio, 0.0f, 1.14f) * castVis;
-    const float lum = clampf((ambWeight * creaseAO + dirWeight * directTerm * (0.42f + 0.58f * creaseAO) + bounceLum)
-                             * endAO * spreadGrad * outerRoll + sheen,
-                             dark ? 0.24f : 0.49f,
-                             1.055f);
+    // Combined scalar illumination
+    const float directTerm = clampf(directRatio, 0.0f, 1.24f) * castVis;
+    const float rawLum = (ambWeight * creaseAO
+                        + dirWeight * directTerm * (0.42f + 0.58f * creaseAO)
+                        + bounceLum)
+                        * endAO * spreadGrad * outerRoll + sheen;
+    const float lumFloor = dark ? 0.14f : clampf(0.18f + ambWeight * 0.56f, 0.20f, 0.65f);
+    const float lumCeil = clampf(1.01f + 0.065f * cfg.directIntensity + 0.03f * cfg.paperSheen, 1.02f, 1.22f);
+    const float lum = clampf(rawLum, lumFloor, lumCeil);
 
-    // Warm paper-to-paper radiosity tint: shadowed curves & inter-page bounce warm gently
-    const float shDepth = clampf(1.0f - lum, 0.0f, 0.55f);
-    const float warmGain = shDepth * 0.55f + bounceEnv * 0.45f;
+    // Warm paper-to-paper radiosity tint + Kelvin light color temperature
+    const float shDepth = clampf(1.0f - lum, 0.0f, 0.65f);
+    const float warmGain = shDepth * 0.55f + bounceEnv * clampf(cfg.interPageBounce, 0.0f, 1.6f) * 0.45f;
     const float rRad = dark ? (1.0f - shDepth * 0.04f) : (1.0f + warmGain * 0.13f);
     const float gRad = dark ? 1.0f                     : (1.0f + warmGain * 0.02f);
     const float bRad = dark ? (1.0f + shDepth * 0.08f) : (1.0f - warmGain * 0.17f);
 
+    // Direct light applies full Kelvin tint; shadowed ambient stays closer to neutral room fill!
+    const ColorMul kt = temperatureTint(cfg.temperatureK);
+    const float directFrac = clampf(castVis * (0.35f + 0.65f * clampf(directRatio, 0.0f, 1.0f)), 0.0f, 1.0f);
+    const float ktWeight = dark ? (0.45f * directFrac + 0.15f) : (0.78f * directFrac + 0.22f);
+    const float kr = lerpf(1.0f, kt.r, ktWeight);
+    const float kg = lerpf(1.0f, kt.g, ktWeight);
+    const float kb = lerpf(1.0f, kt.b, ktWeight);
+
     // Unified book-space chiaroscuro beam
-    const float bookU = 0.5f + 0.46f * u; // maps spread [-1, 1] into outer-board [0.04, 0.96]
+    const float bookU = 0.5f + 0.46f * u;
     const float bookV = 0.03f + 0.94f * v;
     const ColorMul ch = evalChiaroscuroColorMul(bookU, bookV, cfg, dark, isSepia);
 
     return {
-        clampf(lum * rRad * ch.r, 0.18f, 1.08f),
-        clampf(lum * gRad * ch.g, 0.18f, 1.07f),
-        clampf(lum * bRad * ch.b, 0.18f, 1.05f)
+        clampf(lum * rRad * kr * ch.r, 0.12f, 1.22f),
+        clampf(lum * gRad * kg * ch.g, 0.12f, 1.20f),
+        clampf(lum * bRad * kb * ch.b, 0.12f, 1.18f)
     };
 }
 
