@@ -161,30 +161,30 @@ void main() {
     // -------------------- LAYER 2: FRONT TURNING SHEET (flat + lower cylinder) --------------------
     if (drawFronts && d >= -R - 1.0 - blurPx * 0.25) {
         vec2 qFront;
-        float frontAO = 0.0;
-        float frontCatch = 0.0;
+        float frontMul = 1.0;
         float cylCov = 1.0;
         float frontMotion = 0.0;
 
         if (d >= 0.0) {
             qFront = P;
-            // Crease shadow under the overhanging lifted flap grows stronger when light is blocked from -N
-            float flapBlock = mix(0.42, 1.25, smoothstep(0.55, -0.55, lN));
-            frontAO = exp(-d / max(4.0, R * 0.48 * softMul)) * 0.12 * shStrength * flapBlock * bell;
+            float flapBlock = mix(0.42, 1.22, smoothstep(0.55, -0.55, lN));
+            float creaseSh = exp(-d / max(4.0, R * 0.48 * softMul)) * 0.14 * shStrength * flapBlock * bell;
+            frontMul = 1.0 - creaseSh;
         } else {
             float uCyl = clamp(-d / R, 0.0, 1.0);
             float alpha = asin(uCyl);
             qFront = P - N * (d + R * alpha);
             float cylSoft = 0.75 + blurPx * 0.14;
             cylCov = smoothstep(R + cylSoft, R - cylSoft, -d);
-            // Lower concave half faces (+uCyl * N, +nZ_f): bright when light comes from +N, deep shadow from -N!
+            // Lower concave half faces (+uCyl * N, +nZf): continuous multiplicative matte diffuse!
             float nZf = sqrt(max(0.0, 1.0 - uCyl * uCyl));
             float ndotlF = max(0.0, uCyl * lightDir.x + nZf * lightDir.y);
-            float relF = clamp(ndotlF / max(0.20, lightDir.y), 0.0, 1.30);
-            float dirDarkF = clamp((1.0 - relF) * shStrength * (isDark > 0.5 ? 0.62 : 0.48), 0.0, 0.62);
-            float cavityF = (0.05 + 0.16 * pow(uCyl, 1.35)) * shStrength;
-            frontAO = clamp((dirDarkF + cavityF) * bell, 0.0, 0.68);
-            frontCatch = clamp((relF - 1.0) * 0.35 * dirInt * bell, 0.0, 0.18);
+            float flatRefF = max(0.22, lightDir.y);
+            float relF = clamp(mix(ndotlF / flatRefF, sqrt(max(0.0, ndotlF / flatRefF)), 0.32), 0.0, 1.12);
+            float diffF = ambFill + (1.0 - ambFill) * relF;
+            float flapBlock = mix(0.42, 1.22, smoothstep(0.55, -0.55, lN));
+            float cavityF = 1.0 - (0.14 * flapBlock + 0.18 * pow(uCyl, 1.35)) * shStrength;
+            frontMul = mix(1.0, clamp(diffF * cavityF, isDark > 0.5 ? 0.28 : 0.40, 1.08), bell);
             frontMotion = uCyl * 0.55;
         }
 
@@ -202,9 +202,7 @@ void main() {
             } else {
                 fTex = texture(uFrontTex, uvFront).rgb;
             }
-            vec3 fLit = mix(fTex, shCol, frontAO);
-            if (frontCatch > 0.001)
-                fLit = mix(fLit, hiCol, frontCatch);
+            vec3 fLit = clamp(fTex * frontMul, vec3(0.0), vec3(1.0));
             outCol = overPremul(vec4(fLit * covF, covF), outCol);
         }
     }
@@ -225,6 +223,11 @@ void main() {
 
             if (d >= 0.0) {
                 qBack = P - N * (2.0 * d + PI * R);
+                // C1-continuous elastic drape: normal is EXACTLY (0, 1) at d = 0 (zero line/seam!),
+                // rises very gently out along the lifted flap, and returns smoothly to flat.
+                float uFlat = d / max(8.0, R * 1.6);
+                nN = 0.14 * uFlat * exp(-uFlat);
+                nZ = sqrt(max(0.0, 1.0 - nN * nN));
                 valleyDecay = exp(-d / max(6.0, R * 0.95));
             } else {
                 float uCyl = clamp(-d / R, 0.0, 1.0);
@@ -274,56 +277,39 @@ void main() {
                     paperCol = mix(basePaper, fBleed, isDark > 0.5 ? 0.08 : 0.14);
                 }
 
-                float shadeAmt;
-                float hiAmt;
-                float sssAmt = 0.0;
-                float flatRef = max(0.20, lightDir.y);
-                if (d >= 0.0) {
-                    // Lifted back flap slopes gently back down toward the landing page (tilt normal toward +N)
-                    float flapSlopeN = 0.30 * valleyDecay;
-                    float flapSlopeZ = sqrt(max(0.0, 1.0 - flapSlopeN * flapSlopeN));
-                    float ndotlFlap = max(0.0, flapSlopeN * lightDir.x + flapSlopeZ * lightDir.y);
-                    float ndothFlap = max(0.0, flapSlopeN * halfVec.x + flapSlopeZ * halfVec.y);
-                    float relFlap = clamp(ndotlFlap / flatRef, 0.0, 1.30);
-                    float diffDark = clamp((1.0 - relFlap) * shStrength * (isDark > 0.5 ? 0.56 : 0.44), 0.0, 0.54);
-                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.14 : 0.08) * shStrength;
-                    shadeAmt = clamp((diffDark + valleyAO) * bell, 0.0, 0.58);
-                    float flapCatch = clamp((relFlap - 1.0) * 0.48 * dirInt, 0.0, 0.24);
-                    float flapSpec = pow(ndothFlap, 7.0) * 0.22 * sheenScale * dirInt * valleyDecay;
-                    hiAmt = (flapCatch + flapSpec) * (isDark > 0.5 ? 0.48 : 1.0) * bell;
-                    sssAmt = valleyDecay * (0.4 + 0.6 * max(0.0, -lightDir.x)) * (isDark > 0.5 ? 0.045 : 0.095) * bell;
-                } else {
-                    float ndotl   = max(0.0, nN * lightDir.x + nZ * lightDir.y);
-                    float ndoth   = max(0.0, nN * halfVec.x + nZ * halfVec.y);
-                    float relLit  = clamp(ndotl / flatRef, 0.0, 1.38);
-                    // Dual-lobe specular: crisp traveling satin crest + broad warm paper sheen!
-                    float specTight = pow(ndoth, 18.0);
-                    float specBroad = pow(ndoth, 5.5) * 0.42;
-                    float fresnel   = pow(1.0 - nZ, 2.5) * smoothstep(0.0, 0.28, nZ) * (0.35 + 0.65 * clamp(relLit, 0.0, 1.0));
+                // Unified C1-continuous matte cotton-paper Oren-Nayar diffuse lighting!
+                // Multiplicative over albedo (paperCol * litMul) so uncoated cotton paper NEVER looks
+                // glossy/plastic and printed Arabic ink NEVER washes out to milky grey!
+                float flatRef = max(0.22, lightDir.y);
+                float ndotl   = max(0.0, nN * lightDir.x + nZ * lightDir.y);
+                float ndoth   = max(0.0, nN * halfVec.x + nZ * halfVec.y);
+                float roughDirect = mix(ndotl / flatRef, sqrt(max(0.0, ndotl / flatRef)), 0.34);
+                float relLit  = clamp(roughDirect, 0.0, 1.13);
 
-                    float lipDark  = (1.0 - smoothstep(0.0, 0.30, nZ)) * (isDark > 0.5 ? 0.30 : 0.18) * shStrength;
-                    float diffDark = clamp((1.0 - relLit) * shStrength * (isDark > 0.5 ? 0.68 : 0.56), 0.0, 0.64);
-                    float valleyAO = valleyDecay * (isDark > 0.5 ? 0.14 : 0.08) * shStrength;
-                    shadeAmt = clamp((lipDark + diffDark + valleyAO) * bell, 0.0, 0.68);
-                    float catchLit = clamp((relLit - 1.0) * 0.52 * dirInt, 0.0, 0.26);
-                    hiAmt = (((specTight + specBroad) * (isDark > 0.5 ? 0.18 : 0.38) * sheenScale * dirInt)
-                           + catchLit * (isDark > 0.5 ? 0.55 : 1.0)
-                           + fresnel * (isDark > 0.5 ? 0.08 : 0.17) * sheenScale) * bell;
-                    sssAmt = pow(nZ, 1.35) * smoothstep(0.05, 0.55, bell) * (0.45 + 0.55 * clamp(relLit, 0.0, 1.0)) * (isDark > 0.5 ? 0.055 : 0.115);
-                }
+                // Relative diffuse exposure (exactly 1.000 at flat horizontal nN=0, nZ=1 -> zero seam at d=0!)
+                float diffMul = ambFill + (1.0 - ambFill) * relLit;
+                // Gentle grazing-lip falloff strictly near the outer cylindrical horizon (nZ -> 0)
+                float lipSoft = 1.0 - (1.0 - smoothstep(0.0, 0.26, nZ)) * (isDark > 0.5 ? 0.24 : 0.14) * shStrength;
+                // Whisper-subtle broad matte cellulose fiber lift on curved belly (strictly 0 at d=0!)
+                float velvet  = pow(ndoth, 2.5) * (1.0 - nZ) * (isDark > 0.5 ? 0.030 : 0.052) * sheenScale * clamp(dirInt, 0.4, 1.4);
 
-                // Warm backlit cotton tint (golden ivory in light modes, soft moonlit slate in night mode).
-                vec3 sssTint = (isDark > 0.5) ? vec3(0.30, 0.33, 0.42) : mix(vec3(1.00, 0.965, 0.875), hiCol, 0.35);
-                vec3 litCol = mix(paperCol, shCol, shadeAmt);
-                litCol = mix(litCol, sssTint, clamp(sssAmt, 0.0, 0.18));
-                litCol = mix(litCol, hiCol, clamp(hiAmt, 0.0, 0.52));
+                float litMul  = mix(1.0, clamp(diffMul * lipSoft + velvet, isDark > 0.5 ? 0.30 : 0.42, 1.11), bell);
 
-                // Luminous catching glint along the whipping fore-edge paper rim (stronger facing L).
+                // Subtle cool-neutral shadow shift when rolling away from the light (never muddy brown)
+                float shAmt = clamp((1.0 - litMul) * 0.55, 0.0, 0.40);
+                vec3 shTint = (isDark > 0.5) ? vec3(0.92, 0.95, 1.04) : mix(vec3(1.0), normalize(max(shCol, vec3(0.05))) * 1.732, 0.22);
+                vec3 litCol = clamp(paperCol * litMul * mix(vec3(1.0), shTint, shAmt), vec3(0.0), vec3(1.0));
+
+                // Subtle cotton translucency only on brightly backlit thin curves (never washes out ink)
+                float backGlow = pow(nZ, 1.6) * (1.0 - nZ) * 4.0 * max(0.0, relLit - 0.85) * (isDark > 0.5 ? 0.025 : 0.045) * bell;
+                litCol = clamp(litCol * (1.0 + backGlow * (hiCol / max(0.5, hiCol.g))), vec3(0.0), vec3(1.0));
+
+                // Delicate cut-edge thickness catch along the moving fore-edge paper rim
                 float rimDamp = 1.0 / (1.0 + localBlurPx * 0.09);
-                float rimDir = mix(0.35, 1.35, smoothstep(-0.6, 0.6, -lightDir.x));
-                float rimCatch = smoothstep(1.55 + edgeBlur * 0.25, 0.0, abs(sdB))
-                               * (isDark > 0.5 ? 0.16 : 0.32) * rimDir * sheenScale * bell * rimDamp;
-                litCol = mix(litCol, hiCol, clamp(rimCatch, 0.0, 0.45));
+                float rimDir = mix(0.35, 1.25, smoothstep(-0.6, 0.6, -lightDir.x));
+                float rimCatch = smoothstep(1.35 + edgeBlur * 0.25, 0.0, abs(sdB))
+                               * (isDark > 0.5 ? 0.08 : 0.12) * rimDir * sheenScale * bell * rimDamp;
+                litCol = mix(litCol, hiCol, clamp(rimCatch, 0.0, 0.18));
                 backCol = vec4(litCol * covB, covB);
             }
         }

@@ -55,20 +55,20 @@ struct Config {
     int direction = TopLeft;
     float azimuthDeg = 216.0f;      // [0..360): 0=Right, 90=Bottom, 180=Left, 270=Top
     float elevationDeg = 32.5f;     // [12..85]: 12=dramatic low grazing, 85=overhead
-    float temperatureK = 5200.0f;   // [2500..9000] Kelvin (5200K = neutral studio daylight)
-    float directIntensity = 1.00f;  // [0.40..1.60] Key light strength
+    float temperatureK = 5800.0f;   // [2500..9000] Kelvin
+    float directIntensity = 0.72f;  // [0.40..1.60] Key light strength
     float ambientFill = 0.54f;      // [0.15..0.85] Room ambient shadow floor
-    float shadowSoftness = 0.45f;   // [0.00..1.00] 0=razor crisp, 1=soft diffused
-    float spineDepth = 1.00f;       // [0.00..1.80] 3D arch curvature & relief scale
-    float creaseDarkness = 0.34f;   // [0.00..1.00] Center stitched gutter V-cavity depth
+    float shadowSoftness = 1.00f;   // [0.00..1.00] 0=razor crisp, 1=soft diffused
+    float spineDepth = 0.95f;       // [0.00..1.80] 3D arch curvature & relief scale
+    float creaseDarkness = 0.26f;   // [0.00..1.00] Center stitched gutter V-cavity depth
     float interPageBounce = 1.00f;  // [0.00..1.60] Warm radiosity bounce into shadowed slope
-    bool chiaroscuro = true;        // Dramatic window sunlight shaft toggle
-    float beamContrast = 0.52f;     // [0.00..1.00] Shadow-vs-sun contrast of chiaroscuro
-    float beamWidth = 0.255f;       // [0.08..0.65] Half-width of sunlit shaft
-    float beamSoftness = 0.095f;    // [0.01..0.32] Penumbra edge blur of sunlit shaft
+    bool chiaroscuro = false;       // Dramatic window sunlight shaft toggle
+    float beamContrast = 0.70f;     // [0.00..1.00] Shadow-vs-sun contrast of chiaroscuro
+    float beamWidth = 0.23f;        // [0.08..0.65] Half-width of sunlit shaft
+    float beamSoftness = 0.01f;     // [0.01..0.32] Penumbra edge blur of sunlit shaft
     float beamOffset = 0.00f;       // [-0.55..0.55] Slide sunbeam across the spread
-    float paperGrain = 0.65f;       // [0.00..1.00] 3D paper fiber texture depth
-    float paperSheen = 1.00f;       // [0.00..2.00] Specular highlight sheen on arched paper
+    float paperGrain = 0.50f;       // [0.00..1.00] 3D paper fiber texture depth
+    float paperSheen = 1.00f;       // [0.00..2.00] Subtle matte velvet sheen on arched paper
 
     uint64_t hashKey() const {
         uint64_t h = 14695981039346656037ULL;
@@ -337,12 +337,14 @@ inline ColorMul evalPageLighting(float u,
     const float lumCeil = clampf(1.01f + 0.065f * cfg.directIntensity + 0.03f * cfg.paperSheen, 1.02f, 1.22f);
     const float lum = clampf(rawLum, lumFloor, lumCeil);
 
-    // Warm paper-to-paper radiosity tint + Kelvin light color temperature
+    // Paper-to-paper radiosity vs natural shadow color:
+    // Inter-page bounce inside the spine valley is genuinely warm ivory (paper reflecting off paper),
+    // while general directional shadows stay clean neutral-cool (never muddy orange-brown).
     const float shDepth = clampf(1.0f - lum, 0.0f, 0.65f);
-    const float warmGain = shDepth * 0.55f + bounceEnv * clampf(cfg.interPageBounce, 0.0f, 1.6f) * 0.45f;
-    const float rRad = dark ? (1.0f - shDepth * 0.04f) : (1.0f + warmGain * 0.13f);
-    const float gRad = dark ? 1.0f                     : (1.0f + warmGain * 0.02f);
-    const float bRad = dark ? (1.0f + shDepth * 0.08f) : (1.0f - warmGain * 0.17f);
+    const float bounceWarm = bounceEnv * clampf(cfg.interPageBounce, 0.0f, 1.6f);
+    const float rRad = dark ? (1.0f - shDepth * 0.04f) : (1.0f + bounceWarm * 0.11f + shDepth * 0.015f);
+    const float gRad = dark ? 1.0f                     : (1.0f + bounceWarm * 0.02f);
+    const float bRad = dark ? (1.0f + shDepth * 0.08f) : (1.0f - bounceWarm * 0.14f - shDepth * 0.015f);
 
     // Direct light applies full Kelvin tint; shadowed ambient stays closer to neutral room fill!
     const ColorMul kt = temperatureTint(cfg.temperatureK);

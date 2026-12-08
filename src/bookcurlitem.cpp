@@ -2502,12 +2502,17 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
     const BookLighting::Config lcfg = pal.lightingConfig();
     const BookLighting::Vec3 curlL = BookLighting::lightVector(lcfg);
     const BookLighting::ColorMul kt = BookLighting::temperatureTint(lcfg.temperatureK);
-    const int shR = pal.dark ? 3 : 42;
-    const int shG = pal.dark ? 5 : 28;
-    const int shB = pal.dark ? 10 : 14;
+    // Physically grounded neutral-cool shadow tone (inverse-tinted gently against light Kelvin
+    // so warm light casts cool-taupe shadows and daylight casts clean graphite shadows, never muddy brown!)
+    const double invKr = 1.0 + (1.0 / std::max(0.75, double(kt.r)) - 1.0) * 0.35;
+    const double invKg = 1.0 + (1.0 / std::max(0.75, double(kt.g)) - 1.0) * 0.35;
+    const double invKb = 1.0 + (1.0 / std::max(0.75, double(kt.b)) - 1.0) * 0.35;
+    const int shR = pal.dark ? 4  : qBound(18, qRound(34.0 * invKr), 54);
+    const int shG = pal.dark ? 6  : qBound(18, qRound(34.0 * invKg), 54);
+    const int shB = pal.dark ? 12 : qBound(18, qRound(36.0 * invKb), 58);
     const int hiR = qBound(0, qRound((pal.dark ? 185.0 : 255.0) * double(kt.r)), 255);
     const int hiG = qBound(0, qRound((pal.dark ? 198.0 : 251.0) * double(kt.g)), 255);
-    const int hiB = qBound(0, qRound((pal.dark ? 224.0 : 241.0) * double(kt.b)), 255);
+    const int hiB = qBound(0, qRound((pal.dark ? 224 : 244.0) * double(kt.b)), 255);
 
     // -------------------- 1. PHOTOREALISTIC LEATHER COVER, STEPPED STACKS & CURVED EDGES --------------------
     if (softwareMode || m_frameDirty || root->frameNode->geometry()->vertexCount() == 0) {

@@ -430,9 +430,11 @@ void QuranTests::tajweedLegendPersistence()
         QVERIFY(!b.tajweed());
         QVERIFY(!b.tajweedLegend());
         QVERIFY(b.paperTexture());
-        QVERIFY(qAbs(b.paperTextureIntensity() - 0.65) < 0.01);
+        QVERIFY(qAbs(b.paperTextureIntensity() - 0.50) < 0.01);
         QCOMPARE(b.lightDirection(), 0);
-        QVERIFY(b.chiaroscuro());
+        QVERIFY(!b.chiaroscuro());
+        QVERIFY(qAbs(b.lightTemperature() - 5800.0) < 1.0);
+        QVERIFY(qAbs(b.shadowSoftness() - 1.0) < 0.01);
 
         // First time enabling Tajweed colors -> carved legend appears automatically!
         b.toggleTajweed();
@@ -512,8 +514,10 @@ void QuranTests::tajweedLegendPersistence()
         QVERIFY(b.chiaroscuro());
         b.resetLightingDefaults();
         QCOMPARE(b.lightDirection(), 0);
-        QVERIFY(qAbs(b.lightTemperature() - 5200.0) < 1.0);
-        QVERIFY(qAbs(b.paperTextureIntensity() - 0.65) < 0.01);
+        QVERIFY(!b.chiaroscuro());
+        QVERIFY(qAbs(b.lightTemperature() - 5800.0) < 1.0);
+        QVERIFY(qAbs(b.paperTextureIntensity() - 0.50) < 0.01);
+        QVERIFY(qAbs(b.shadowSoftness() - 1.0) < 0.01);
     }
 }
 
