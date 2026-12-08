@@ -464,14 +464,14 @@ QImage renderForeEdgeStack(bool isLeft,
     const Vec3 sigGroove = pal.dark ? hexToLin(14, 16, 22)  : (isSepia ? hexToLin(170, 150, 122) : hexToLin(184, 170, 146));
     const Vec3 boardSh   = pal.dark ? hexToLin(10, 12, 18)  : (isSepia ? hexToLin(142, 124, 98)  : hexToLin(156, 142, 120));
 
-    // Exact perspective taper matching the continuous elastic page arch:
-    // - Starts DEAD FLUSH at the outer corner height (2.4px top / 2.0px bottom at depth = 0)
-    // - Top fans down smoothly to 10.5px at the deepest sheet resting on the cover board.
-    // - Bottom fans up smoothly to 6.5px (natural top-down reading perspective).
-    constexpr float kTopStart = 2.4f;
-    constexpr float kTopEnd   = 10.5f;
-    constexpr float kBotStart = 2.0f;
-    constexpr float kBotEnd   = 6.5f;
+    // Exact perspective taper matching the measured S-arch outer corner height:
+    // - Starts DEAD FLUSH at edgeDipAt(0) = 4.56px top / 4.08px bottom (depth = 0)
+    // - Top fans down smoothly to 11.8px at the deepest sheet resting on the cover board.
+    // - Bottom fans up smoothly to 8.2px (natural top-down reading perspective).
+    constexpr float kTopStart = 4.56f;
+    constexpr float kTopEnd   = 11.8f;
+    constexpr float kBotStart = 4.08f;
+    constexpr float kBotEnd   = 8.2f;
 
     for (int y = 0; y < ph; ++y) {
         const float ly = (float(y) + 0.5f) * invDpr;

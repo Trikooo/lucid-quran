@@ -14,30 +14,33 @@ constexpr qreal kCoverRimY      = 8.5;
 constexpr qreal kMinStackW      = 7.0;
 constexpr qreal kStackRangeW    = 17.0; // leftStackW + rightStackW == 31.0 invariant
 constexpr qreal kMaxStackW      = kMinStackW + kStackRangeW; // 24.0
-constexpr qreal kEdgeOverlayH   = 24.0; // full-width head/tail curved edge overlay height
+constexpr qreal kEdgeOverlayH   = 26.0; // full-width head/tail curved edge overlay height
 constexpr qreal kEdgeCoverPad   = 6.0;  // extends 6 logical px above/below innerRect into coverRimY
 
 // Exact top/bottom page-edge dip (logical px) at horizontal coordinate x inside innerRect [0, innerW],
 // synchronized identically with PageCurlMaterial::sdLeaf().
-// Continuous C1 elastic open-book arch across the entire leaf width (zero ruler-flat segment):
-//   - Outer corner (t = 0.00): gentle 2.4px (top) / 2.0px (bot) lower than the arch crest
-//   - Arch crest   (t = 0.58): 0.0px (highest point of the open leaf)
-//   - Center spine (t = 1.00): 7.5px (top) / 6.5px (bot) dip into the bound spine
+// Fitted directly to the measured 2336x1752 open-book photograph and S-wave page profile:
+//   - t = 0.00 (outer corner): gently straightens/levels at ~4.56px (top) / ~4.08px (bot)
+//   - t = 0.15..0.65: smooth S-curve rising across the page
+//   - t = 0.70 (broad arch crest): 0.0px (highest point of the open leaf, closer to spine)
+//   - t = 0.70..1.00: smooth elastic roll dipping 9.5px (top) / 8.5px (bot) into the bound spine
 inline qreal edgeDipAt(qreal x, qreal leafW, bool isTop) {
     const qreal lw = qMax(1.0, leafW);
     const qreal spineX = lw;
     const qreal distFromSpine = qAbs(x - spineX);
     const qreal t = qBound(0.0, 1.0 - distFromSpine / lw, 1.0); // 0 = outer corner, 1 = spine
 
-    qreal bow = 0.0;
-    if (t < 0.58) {
-        const qreal u = (0.58 - t) / 0.58;
-        bow = (isTop ? 2.4 : 2.0) * (u * u);
+    qreal norm = 0.0;
+    if (t < 0.70) {
+        const qreal u = (0.70 - t) / 0.70;
+        const qreal s = u * u * (3.0 - 2.0 * u); // smooth S-curve that straightens cleanly at outer edge
+        const qreal u4 = u * u * u * u;
+        norm = 0.56 * s - 0.08 * u4; // gentle outer settle + crisp straightened corner
     } else {
-        const qreal v = (t - 0.58) / 0.42;
-        bow = (isTop ? 7.5 : 6.5) * (v * v * (0.45 + 0.55 * v));
+        const qreal v = (t - 0.70) / 0.30;
+        norm = v * v * (0.35 + 0.65 * v);
     }
-    return bow;
+    return (isTop ? 9.5 : 8.5) * norm;
 }
 
 // Procedural Retina desk backdrop + Moroccan pebbled leather hardcover board with
