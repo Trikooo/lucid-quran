@@ -9,30 +9,25 @@ namespace BookFrameTextures {
 
 // Shared logical geometry constants synchronized between BookCurlItem,
 // BookFrameTextures, and PageCurlMaterial::sdLeaf.
-constexpr qreal kCoverRimX      = 10.5;
-constexpr qreal kCoverRimY      = 9.0;
-constexpr qreal kMinStackW      = 6.0;
-constexpr qreal kStackRangeW    = 18.0; // leftStackW + rightStackW == 30.0 invariant
+constexpr qreal kCoverRimX      = 10.0;
+constexpr qreal kCoverRimY      = 8.5;
+constexpr qreal kMinStackW      = 7.0;
+constexpr qreal kStackRangeW    = 17.0; // leftStackW + rightStackW == 31.0 invariant
 constexpr qreal kMaxStackW      = kMinStackW + kStackRangeW; // 24.0
-constexpr qreal kEdgeOverlayH   = 28.0; // full-width head/tail curved edge overlay height
+constexpr qreal kEdgeOverlayH   = 24.0; // full-width head/tail curved edge overlay height
 constexpr qreal kEdgeCoverPad   = 6.0;  // extends 6 logical px above/below innerRect into coverRimY
 
 // Exact top/bottom page-edge dip (logical px) at horizontal coordinate x inside innerRect [0, innerW],
 // synchronized identically with PageCurlMaterial::sdLeaf().
+// Faithful to real open hardcover physics: straight, crisp 90-degree outer corners and a
+// gentle, natural gull-wing curve dipping into the center spine!
 inline qreal edgeDipAt(qreal x, qreal leafW, bool isTop) {
     const qreal spineX = leafW;
     const qreal dxSpine = qAbs(x - spineX);
-    const qreal uSpine = qBound(0.0, 1.0 - dxSpine / 86.0, 1.0);
+    const qreal uSpine = qBound(0.0, 1.0 - dxSpine / 96.0, 1.0);
     const qreal spineCurve = uSpine * uSpine * (0.35 + 0.65 * uSpine);
 
-    // Graceful outer fore-edge corner roll-off on both left (x = 0) and right (x = 2 * leafW) outer edges
-    const qreal dxOuter = (x < spineX) ? qAbs(x) : qAbs(x - leafW * 2.0);
-    const qreal outerSpan = qMax(44.0, leafW * 0.28);
-    const qreal uOuter = qBound(0.0, 1.0 - dxOuter / outerSpan, 1.0);
-    const qreal outerCurve = uOuter * uOuter * (0.35 + 0.65 * uOuter);
-
-    return isTop ? (9.5 * spineCurve + 7.0 * outerCurve)
-                 : (8.5 * spineCurve + 6.5 * outerCurve);
+    return isTop ? (7.5 * spineCurve) : (6.5 * spineCurve);
 }
 
 // Procedural Retina desk backdrop + Moroccan pebbled leather hardcover board with
