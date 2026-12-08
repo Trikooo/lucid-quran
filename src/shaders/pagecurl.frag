@@ -21,27 +21,28 @@ const float HALF_PI = 1.57079632679;
 // Exact signed distance to the page leaf, matching the 3D gull-wing spine dip on
 // two-page spreads so grabbed/curling sheets stay seamlessly bound inside the spine
 // saddle with zero flat-edge snap or detachment!
-float sdLeaf(vec2 q, float leafX0, float leafW, float leafH, float spineX, bool twoPage) {
-    float dipTop = 0.0;
-    float dipBot = 0.0;
-    if (twoPage) {
-        float s = clamp(abs(q.x - spineX) / max(1.0, leafW), 0.0, 1.0);
-        float norm = 0.0;
-        if (s < 0.21) {
-            float v = (0.21 - s) / 0.21;
-            norm = pow(v, 2.8);
-        } else if (s < 0.80) {
-            float u = (s - 0.21) / 0.59;
-            norm = 0.84 * (u * u * (3.0 - 2.0 * u));
-        } else {
-            float w = (s - 0.80) / 0.20;
-            norm = 0.84 - 0.12 * (w * w);
-        }
-        dipTop = 15.5 * norm;
-        dipBot = 14.0 * norm;
+vec2 leafDips(float x, float leafW, float spineX, bool twoPage) {
+    if (!twoPage)
+        return vec2(0.0);
+    float s = clamp(abs(x - spineX) / max(1.0, leafW), 0.0, 1.0);
+    float norm = 0.0;
+    if (s < 0.21) {
+        float v = (0.21 - s) / 0.21;
+        norm = pow(v, 2.8);
+    } else if (s < 0.80) {
+        float u = (s - 0.21) / 0.59;
+        norm = 0.48 * (u * u * (3.0 - 2.0 * u));
+    } else {
+        float w = (s - 0.80) / 0.20;
+        norm = 0.48 - 0.08 * (w * w);
     }
-    float yTop = dipTop;
-    float yBot = leafH - dipBot;
+    return vec2(10.5 * norm, 9.5 * norm);
+}
+
+float sdLeaf(vec2 q, float leafX0, float leafW, float leafH, float spineX, bool twoPage) {
+    vec2 dips = leafDips(q.x, leafW, spineX, twoPage);
+    float yTop = dips.x;
+    float yBot = leafH - dips.y;
     vec2 halfSz = vec2(leafW * 0.5, max(1.0, (yBot - yTop) * 0.5));
     vec2 center = vec2(leafX0 + halfSz.x, (yTop + yBot) * 0.5);
     vec2 d = abs(q - center) - halfSz;
@@ -98,6 +99,22 @@ void main() {
     float spineX = (dir >= 0.0) ? (leafX0 + leafW) : leafX0;
 
     vec2 P = vBookPos;
+
+    // Pass mode 3.0: static resting page leaf with silky 256-level analytic sub-pixel AA
+    // along the exact curved top & bottom edges (zero jagged polygon stair-stepping!).
+    if (passMode > 2.5) {
+        vec2 dips = leafDips(P.x, leafW, spineX, twoPage);
+        float dy = max(dips.x - P.y, P.y - (leafH - dips.y));
+        float aa = smoothstep(0.55, -0.55, dy);
+        if (aa <= 0.002)
+            discard;
+        vec2 uv = leafUV(P, leafX0, leafW, leafH);
+        vec3 col = texture(uFrontTex, uv).rgb;
+        float a = aa * opac;
+        fragColor = vec4(col * a, a);
+        return;
+    }
+
     float d = dot(P - M, N);
 
     // Overhead directional reading lamp in (N, Z) curl cross-section frame.

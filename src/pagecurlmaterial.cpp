@@ -97,27 +97,28 @@ uniform sampler2D uBackTex;
 const float PI = 3.14159265359;
 const float HALF_PI = 1.57079632679;
 
-float sdLeaf(vec2 q, float leafX0, float leafW, float leafH, float spineX, bool twoPage) {
-    float dipTop = 0.0;
-    float dipBot = 0.0;
-    if (twoPage) {
-        float s = clamp(abs(q.x - spineX) / max(1.0, leafW), 0.0, 1.0);
-        float norm = 0.0;
-        if (s < 0.21) {
-            float v = (0.21 - s) / 0.21;
-            norm = pow(v, 2.8);
-        } else if (s < 0.80) {
-            float u = (s - 0.21) / 0.59;
-            norm = 0.84 * (u * u * (3.0 - 2.0 * u));
-        } else {
-            float w = (s - 0.80) / 0.20;
-            norm = 0.84 - 0.12 * (w * w);
-        }
-        dipTop = 15.5 * norm;
-        dipBot = 14.0 * norm;
+vec2 leafDips(float x, float leafW, float spineX, bool twoPage) {
+    if (!twoPage)
+        return vec2(0.0);
+    float s = clamp(abs(x - spineX) / max(1.0, leafW), 0.0, 1.0);
+    float norm = 0.0;
+    if (s < 0.21) {
+        float v = (0.21 - s) / 0.21;
+        norm = pow(v, 2.8);
+    } else if (s < 0.80) {
+        float u = (s - 0.21) / 0.59;
+        norm = 0.48 * (u * u * (3.0 - 2.0 * u));
+    } else {
+        float w = (s - 0.80) / 0.20;
+        norm = 0.48 - 0.08 * (w * w);
     }
-    float yTop = dipTop;
-    float yBot = leafH - dipBot;
+    return vec2(10.5 * norm, 9.5 * norm);
+}
+
+float sdLeaf(vec2 q, float leafX0, float leafW, float leafH, float spineX, bool twoPage) {
+    vec2 dips = leafDips(q.x, leafW, spineX, twoPage);
+    float yTop = dips.x;
+    float yBot = leafH - dips.y;
     vec2 halfSz = vec2(leafW * 0.5, max(1.0, (yBot - yTop) * 0.5));
     vec2 center = vec2(leafX0 + halfSz.x, (yTop + yBot) * 0.5);
     vec2 d = abs(q - center) - halfSz;
@@ -169,6 +170,22 @@ void main() {
     float spineX = (dir >= 0.0) ? (leafX0 + leafW) : leafX0;
 
     vec2 P = vBookPos;
+
+    // Pass mode 3.0: static resting page leaf with silky 256-level analytic sub-pixel AA
+    // along the exact curved top & bottom edges (zero jagged polygon stair-stepping!).
+    if (passMode > 2.5) {
+        vec2 dips = leafDips(P.x, leafW, spineX, twoPage);
+        float dy = max(dips.x - P.y, P.y - (leafH - dips.y));
+        float aa = smoothstep(0.55, -0.55, dy);
+        if (aa <= 0.002)
+            discard;
+        vec2 uv = leafUV(P, leafX0, leafW, leafH);
+        vec3 col = TEX_SAMPLE(uFrontTex, uv).rgb;
+        float a = aa * opac;
+        FRAG_OUT = vec4(col * a, a);
+        return;
+    }
+
     float d = dot(P - M, N);
 
     vec2 lightDir = normalize(vec2(-0.34, 0.94));
@@ -561,13 +578,13 @@ inline float sdLeafSw(const Vec2 &q, float leafX0, float leafW, float leafH, flo
             norm = std::pow(v, 2.8f);
         } else if (s < 0.80f) {
             const float u = (s - 0.21f) / 0.59f;
-            norm = 0.84f * (u * u * (3.0f - 2.0f * u));
+            norm = 0.48f * (u * u * (3.0f - 2.0f * u));
         } else {
             const float w = (s - 0.80f) / 0.20f;
-            norm = 0.84f - 0.12f * (w * w);
+            norm = 0.48f - 0.08f * (w * w);
         }
-        dipTop = 15.5f * norm;
-        dipBot = 14.0f * norm;
+        dipTop = 10.5f * norm;
+        dipBot = 9.5f * norm;
     }
     const float yTop = dipTop;
     const float yBot = leafH - dipBot;

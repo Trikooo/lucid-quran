@@ -97,38 +97,6 @@ void buildFlatRectVerts(QVector<QSGGeometry::TexturedPoint2D> &dst, const QRectF
     dst.append(v00); dst.append(v11); dst.append(v01);
 }
 
-// Builds a sub-pixel smooth 48-column curved-edge mesh for a static resting page leaf whose
-// top & bottom silhouettes match BookFrameTextures::edgeDipAt() identically (zero UV distortion!).
-// Lets the REAL normal-mapped navy leather board show through seamlessly behind the curved edges!
-void buildCurvedLeafVerts(QVector<QSGGeometry::TexturedPoint2D> &dst,
-                          const QRectF &r,
-                          bool isLeftLeaf) {
-    constexpr int kCols = 48;
-    dst.clear();
-    dst.reserve(kCols * 6);
-    const qreal lw = qMax(1.0, r.width());
-    const qreal lh = qMax(1.0, r.height());
-    auto vertexAt = [&](int i, bool isBottom) {
-        const qreal u = qreal(i) / kCols;
-        const qreal bookX = isLeftLeaf ? (u * lw) : (lw + u * lw);
-        const qreal dip = BookFrameTextures::edgeDipAt(bookX, lw, !isBottom);
-        const qreal x = r.left() + u * lw;
-        const qreal y = isBottom ? (r.bottom() - dip) : (r.top() + dip);
-        const qreal v = isBottom ? (1.0 - dip / lh) : (dip / lh);
-        QSGGeometry::TexturedPoint2D pt;
-        pt.set(float(x), float(y), float(u), float(v));
-        return pt;
-    };
-    for (int i = 0; i < kCols; ++i) {
-        const auto tl = vertexAt(i, false);
-        const auto tr = vertexAt(i + 1, false);
-        const auto bl = vertexAt(i, true);
-        const auto br = vertexAt(i + 1, true);
-        dst.append(tl); dst.append(tr); dst.append(br);
-        dst.append(tl); dst.append(br); dst.append(bl);
-    }
-}
-
 // Builds a single 2-triangle quad covering localSubRect inside bookRect with texCoords = local book coordinates.
 // Tight horizontal bounds slash GPU fragment overdraw by ~65-75% during multi-sheet wind gusts!
 void updateCurlQuadNode(QSGGeometryNode *node,
@@ -423,12 +391,12 @@ public:
         if (fallback) static_cast<QSGTextureMaterial *>(rightStackNode->material())->setTexture(fallback);
         appendChildNode(rightStackNode);
 
-        baseLeftNode = createPersistentTexturedNode();
-        if (fallback) static_cast<QSGTextureMaterial *>(baseLeftNode->material())->setTexture(fallback);
+        // Static resting pages use PageCurlMaterial (passMode = 3.0) for silky 256-level
+        // analytic sub-pixel anti-aliasing along the curved top/bottom edges (zero stair-stepping!).
+        baseLeftNode = createPersistentCurlNode(fallback);
         appendChildNode(baseLeftNode);
 
-        baseRightNode = createPersistentTexturedNode();
-        if (fallback) static_cast<QSGTextureMaterial *>(baseRightNode->material())->setTexture(fallback);
+        baseRightNode = createPersistentCurlNode(fallback);
         appendChildNode(baseRightNode);
 
         spineNode = createPersistentColoredNode(QSGGeometry::StaticPattern);
@@ -2503,14 +2471,14 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         const CachedPage *cp = findCached(pageNum, spine);
         if (!cp) {
             if (!softwareMode)
-                updateTexturedNode(gpuNode, {}, nullptr, fallbackTex);
+                updateCurlQuadNode(gpuNode, m.innerRect, QRectF(), CurlUniforms{}, nullptr, nullptr, fallbackTex, false);
             return;
         }
         if (softwareMode) {
             QPainter sp(&swFrame);
             sp.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform, true);
             if (!single) {
-                constexpr int kCols = 48;
+                constexpr int kCols = 64;
                 const qreal lw = qMax(1.0, destRect.width());
                 QPainterPath clipPath;
                 for (int i = 0; i <= kCols; ++i) {
@@ -2535,22 +2503,30 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         } else {
             bool didUpload = false;
             QSGTexture *tex = root->textureFor(win, cacheKey(pageNum, spine), cp->image, cp->revision, curFrame, &didUpload);
-            if (didUpload) {
+            if (didUpload)
                 ++uploadsThisFrame;
-                gpuNode->markDirty(QSGNode::DirtyMaterial);
-            }
-            if (single)
-                buildFlatRectVerts(root->flatVerts, destRect);
-            else
-                buildCurvedLeafVerts(root->flatVerts, destRect, isLeftLeaf);
-            updateTexturedNode(gpuNode, root->flatVerts, tex, fallbackTex);
+
+            const qreal leafX0 = destRect.left() - m.innerRect.left();
+            const QRectF localRect(leafX0, 0.0, destRect.width(), destRect.height());
+            CurlUniforms u;
+            u.uBookLeaf[0] = float(leafX0);
+            u.uBookLeaf[1] = float(destRect.width());
+            u.uBookLeaf[2] = float(destRect.height());
+            u.uBookLeaf[3] = 1.0f;
+            u.uParams[0] = 0.0f;
+            u.uParams[1] = single ? 2.0f : (isLeftLeaf ? 1.0f : -1.0f);
+            u.uParams[2] = pal.dark ? 1.0f : 0.0f;
+            u.uParams[3] = 1.0f;
+            u.uShadowCol[3] = 3.0f; // passMode = 3.0: analytic sub-pixel AA static curved leaf
+            updateCurlQuadNode(gpuNode, m.innerRect, localRect, u, tex, tex, fallbackTex, true);
         }
     };
 
     if (m_curls.isEmpty()) {
         if (single) {
             setBasePage(root->baseLeftNode, m_displayPage, QString(), m.innerRect, true);
-            if (!softwareMode) updateTexturedNode(root->baseRightNode, {}, nullptr, fallbackTex);
+            if (!softwareMode)
+                updateCurlQuadNode(root->baseRightNode, m.innerRect, QRectF(), CurlUniforms{}, nullptr, nullptr, fallbackTex, false);
         } else {
             const int s = m_backend->spreadStartFor(m_displayPage);
             const int leftP = (s + 1 <= m_backend->totalPages()) ? s + 1 : 0;
@@ -2564,7 +2540,8 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         const ActiveCurl &top = m_curls.last();
         if (single) {
             setBasePage(root->baseLeftNode, (top.dir > 0) ? top.underPage : bottom.underPage, QString(), m.innerRect, true);
-            if (!softwareMode) updateTexturedNode(root->baseRightNode, {}, nullptr, fallbackTex);
+            if (!softwareMode)
+                updateCurlQuadNode(root->baseRightNode, m.innerRect, QRectF(), CurlUniforms{}, nullptr, nullptr, fallbackTex, false);
         } else {
             const int baseLeftPage = (top.dir > 0) ? top.underPage : bottom.oppositePage;
             const int baseRightPage = (top.dir > 0) ? bottom.oppositePage : top.underPage;

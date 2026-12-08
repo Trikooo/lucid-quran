@@ -232,7 +232,7 @@ QImage renderCoverBackdrop(int logicalW,
 
     // Safe interior skip box (strictly hidden behind open pages)
     const float skipMarginX = float(coverRimX) + float(kMaxStackW) + 8.0f;
-    const float skipMarginY = float(coverRimY) + 26.0f;
+    const float skipMarginY = float(coverRimY) + 18.0f;
     const int skipX0 = qBound(0, int((ox + skipMarginX) * dpr), pw);
     const int skipX1 = qBound(0, int((ox + ow - skipMarginX) * dpr), pw);
     const int skipY0 = qBound(0, int((oy + skipMarginY) * dpr), ph);
@@ -464,14 +464,14 @@ QImage renderForeEdgeStack(bool isLeft,
     const Vec3 sigGroove = pal.dark ? hexToLin(14, 16, 22)  : (isSepia ? hexToLin(170, 150, 122) : hexToLin(184, 170, 146));
     const Vec3 boardSh   = pal.dark ? hexToLin(10, 12, 18)  : (isSepia ? hexToLin(142, 124, 98)  : hexToLin(156, 142, 120));
 
-    // Exact perspective taper matching the sharper S-wave outer corner height:
-    // - Starts DEAD FLUSH at edgeDipAt(0) = 15.5 * 0.72 = 11.16px top / 14.0 * 0.72 = 10.08px bottom
-    // - Top fans down smoothly to 17.5px at the deepest sheet resting on the cover board.
-    // - Bottom fans up smoothly to 14.2px (natural top-down reading perspective).
-    constexpr float kTopStart = 11.16f;
-    constexpr float kTopEnd   = 17.5f;
-    constexpr float kBotStart = 10.08f;
-    constexpr float kBotEnd   = 14.2f;
+    // Exact perspective taper matching the restrained early-peak S-wave outer corner height:
+    // - Starts DEAD FLUSH at edgeDipAt(0) = 10.5 * 0.40 = 4.20px top / 9.5 * 0.40 = 3.80px bottom
+    // - Top fans down smoothly to 10.4px at the deepest sheet resting on the cover board.
+    // - Bottom fans up smoothly to 7.8px (natural top-down reading perspective).
+    constexpr float kTopStart = 4.20f;
+    constexpr float kTopEnd   = 10.4f;
+    constexpr float kBotStart = 3.80f;
+    constexpr float kBotEnd   = 7.8f;
 
     for (int y = 0; y < ph; ++y) {
         const float ly = (float(y) + 0.5f) * invDpr;
