@@ -1,4 +1,5 @@
 #include "bookcurlitem.h"
+#include "bookframetextures.h"
 
 #include <QCursor>
 #include <QLinearGradient>
@@ -33,58 +34,6 @@ constexpr int kMaxCurlNodes = kMaxCurls * 2; // 2-pass physical 3D ordering for 
 inline int cacheKey(int pageNum, const QString &spineSide) {
     const int tag = (spineSide == "left") ? 1 : (spineSide == "right" ? 2 : 0);
     return pageNum * 4 + tag;
-}
-
-inline void setColoredVertex(QSGGeometry::ColoredPoint2D &v, float x, float y,
-                             int r, int g, int b, float alpha) {
-    const float a = qBound(0.0f, alpha, 1.0f);
-    v.x = x;
-    v.y = y;
-    v.r = uchar(qRound(r * a));
-    v.g = uchar(qRound(g * a));
-    v.b = uchar(qRound(b * a));
-    v.a = uchar(qRound(255.0f * a));
-}
-
-void appendColoredQuad(QVector<QSGGeometry::ColoredPoint2D> &verts,
-                       const QPointF &p00, const QPointF &p10,
-                       const QPointF &p01, const QPointF &p11,
-                       int r00, int g00, int b00, float a00,
-                       int r10, int g10, int b10, float a10,
-                       int r01, int g01, int b01, float a01,
-                       int r11, int g11, int b11, float a11) {
-    QSGGeometry::ColoredPoint2D v00, v10, v01, v11;
-    setColoredVertex(v00, float(p00.x()), float(p00.y()), r00, g00, b00, a00);
-    setColoredVertex(v10, float(p10.x()), float(p10.y()), r10, g10, b10, a10);
-    setColoredVertex(v01, float(p01.x()), float(p01.y()), r01, g01, b01, a01);
-    setColoredVertex(v11, float(p11.x()), float(p11.y()), r11, g11, b11, a11);
-    verts.append(v00);
-    verts.append(v10);
-    verts.append(v11);
-    verts.append(v00);
-    verts.append(v11);
-    verts.append(v01);
-}
-
-void appendSolidRect(QVector<QSGGeometry::ColoredPoint2D> &verts,
-                     const QRectF &r, const QColor &c, float alphaMul = 1.0f) {
-    const float a = float(c.alphaF()) * alphaMul;
-    appendColoredQuad(verts,
-                      r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight(),
-                      c.red(), c.green(), c.blue(), a,
-                      c.red(), c.green(), c.blue(), a,
-                      c.red(), c.green(), c.blue(), a,
-                      c.red(), c.green(), c.blue(), a);
-}
-
-void appendHGradRect(QVector<QSGGeometry::ColoredPoint2D> &verts,
-                     const QRectF &r, const QColor &leftC, const QColor &rightC) {
-    appendColoredQuad(verts,
-                      r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight(),
-                      leftC.red(), leftC.green(), leftC.blue(), float(leftC.alphaF()),
-                      rightC.red(), rightC.green(), rightC.blue(), float(rightC.alphaF()),
-                      leftC.red(), leftC.green(), leftC.blue(), float(leftC.alphaF()),
-                      rightC.red(), rightC.green(), rightC.blue(), float(rightC.alphaF()));
 }
 
 void updateColoredNode(QSGGeometryNode *node, const QVector<QSGGeometry::ColoredPoint2D> &verts) {
@@ -227,141 +176,6 @@ QSGGeometryNode *createPersistentTexturedNode(bool alphaBlend = false) {
     return node;
 }
 
-// Pre-renders a razor-smooth supersampled HiDPI gull-wing headcap/tailcap sprite (196x26 logical px)
-// matching the exact cubic-parabolic spine dip in pagecurl.frag (halfW = 86, dipTop = 9.5, dipBot = 8.5),
-// with anti-aliased curved hardcover hollow, braided silk headband (shirazah), layered page-edge rim,
-// and feathered gutter shadow — zero polygon stair-stepping or pixelation!
-constexpr qreal kCapLogicalW = 196.0;
-constexpr qreal kCapLogicalH = 26.0;
-constexpr qreal kCapCoverPad = 3.5;
-
-QImage renderSpineCapSprite(bool isTop, const MushafRenderer::Palette &pal, qreal dpr) {
-    const qreal scale = qBound(2.5, dpr * 2.0, 4.0);
-    const int pw = qRound(kCapLogicalW * scale);
-    const int ph = qRound(kCapLogicalH * scale);
-    QImage img(pw, ph, QImage::Format_ARGB32_Premultiplied);
-    img.setDevicePixelRatio(scale);
-    img.fill(Qt::transparent);
-
-    QPainter p(&img);
-    p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform, true);
-
-    const qreal cx = kCapLogicalW * 0.5;
-    const qreal halfW = 86.0;
-    const qreal maxDip = isTop ? 9.5 : 8.5;
-    const qreal edgeY = isTop ? kCapCoverPad : (kCapLogicalH - kCapCoverPad);
-    const qreal dirY = isTop ? 1.0 : -1.0;
-
-    auto curveAt = [&](qreal dx) -> qreal {
-        const qreal u = qBound(0.0, 1.0 - std::abs(dx) / halfW, 1.0);
-        return u * u * (0.35 + 0.65 * u);
-    };
-    auto lipYAt = [&](qreal dx) -> qreal {
-        return edgeY + dirY * (maxDip * curveAt(dx));
-    };
-
-    // Build smooth 64-step paths for outer cover contour, hollow inner contour, and curved paper lip.
-    constexpr int kSteps = 64;
-    QPainterPath hollowPath;
-    QPainterPath lipCurve;
-    QPainterPath rimPath;
-
-    for (int i = 0; i <= kSteps; ++i) {
-        const qreal t = qreal(i) / kSteps;
-        const qreal dx = -halfW + 2.0 * halfW * t;
-        const qreal x = cx + dx;
-        const qreal f = curveAt(dx);
-        const qreal covY = edgeY - dirY * (2.6 * f);
-        if (i == 0)
-            hollowPath.moveTo(x, covY);
-        else
-            hollowPath.lineTo(x, covY);
-    }
-    for (int i = kSteps; i >= 0; --i) {
-        const qreal t = qreal(i) / kSteps;
-        const qreal dx = -halfW + 2.0 * halfW * t;
-        const qreal x = cx + dx;
-        const qreal ly = lipYAt(dx);
-        hollowPath.lineTo(x, ly);
-    }
-    hollowPath.closeSubpath();
-
-    for (int i = 0; i <= kSteps; ++i) {
-        const qreal t = qreal(i) / kSteps;
-        const qreal dx = -halfW + 2.0 * halfW * t;
-        const qreal x = cx + dx;
-        const qreal ly = lipYAt(dx);
-        if (i == 0)
-            lipCurve.moveTo(x, ly);
-        else
-            lipCurve.lineTo(x, ly);
-    }
-
-    // Note: Smooth 2D headcap/tailcap ambient occlusion is already baked directly into each page's
-    // warm-radiosity gutter (so resting AND grabbed/turning pages match seamlessly with zero seams!).
-    // Therefore this sprite strictly renders what sits OUTSIDE the curved page lip (y <= lipYAt):
-    // 1. Recessed dark hardcover spine hollow (smooth anti-aliased fill).
-    {
-        QLinearGradient hGrad(cx, edgeY - dirY * 2.6, cx, edgeY + dirY * maxDip);
-        if (pal.dark) {
-            hGrad.setColorAt(0.0, QColor("#151822"));
-            hGrad.setColorAt(0.45, QColor("#0b0d12"));
-            hGrad.setColorAt(1.0, QColor("#040508"));
-        } else {
-            hGrad.setColorAt(0.0, QColor("#3a2b1e"));
-            hGrad.setColorAt(0.48, QColor("#241911"));
-            hGrad.setColorAt(1.0, QColor("#140d08"));
-        }
-        p.setPen(Qt::NoPen);
-        p.setBrush(hGrad);
-        p.drawPath(hollowPath);
-    }
-
-    // 2. Curved layered cream page-edge thickness crescent right along the gull-wing lip.
-    //    Clean & minimal (no decorative headband): just the recessed dark hardcover hollow
-    //    and curved archival page edges stepping into the spine.
-    {
-        for (int i = 0; i <= kSteps; ++i) {
-            const qreal t = qreal(i) / kSteps;
-            const qreal dx = -halfW + 2.0 * halfW * t;
-            const qreal x = cx + dx;
-            const qreal f = curveAt(dx);
-            const qreal ly = lipYAt(dx);
-            const qreal thick = 2.3 * f;
-            const qreal yInner = ly - dirY * thick;
-            if (i == 0) rimPath.moveTo(x, yInner);
-            else rimPath.lineTo(x, yInner);
-        }
-        for (int i = kSteps; i >= 0; --i) {
-            const qreal t = qreal(i) / kSteps;
-            const qreal dx = -halfW + 2.0 * halfW * t;
-            rimPath.lineTo(cx + dx, lipYAt(dx));
-        }
-        rimPath.closeSubpath();
-
-        QLinearGradient rimGrad(cx, edgeY, cx, edgeY + dirY * maxDip);
-        if (pal.dark) {
-            rimGrad.setColorAt(0.0, QColor("#181b24"));
-            rimGrad.setColorAt(1.0, QColor("#272b38"));
-        } else {
-            rimGrad.setColorAt(0.0, QColor("#c4b08e"));
-            rimGrad.setColorAt(1.0, QColor("#e8dcc5"));
-        }
-        p.setPen(Qt::NoPen);
-        p.setBrush(rimGrad);
-        p.drawPath(rimPath);
-
-        // Delicate sunlit paper-lip highlight tracing the smooth gull-wing arch.
-        QColor hiLip = pal.dark ? QColor(195, 208, 234, 34) : QColor(255, 252, 244, 118);
-        p.setPen(QPen(hiLip, 0.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(lipCurve);
-    }
-
-    p.end();
-    return img;
-}
-
 QSGGeometryNode *createPersistentCurlNode(QSGTexture *fallback) {
     auto *node = new QSGGeometryNode();
     auto *geom = new QSGGeometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 0);
@@ -375,54 +189,6 @@ QSGGeometryNode *createPersistentCurlNode(QSGTexture *fallback) {
     node->setMaterial(mat);
     node->setFlag(QSGNode::OwnsMaterial);
     return node;
-}
-
-void rasterizeColoredTriangles(QImage &dst, qreal dpr,
-                               const QVector<QSGGeometry::ColoredPoint2D> &verts) {
-    const int W = dst.width();
-    const int H = dst.height();
-    const float scale = float(dpr);
-    for (int i = 0; i + 2 < verts.size(); i += 3) {
-        const auto &v0 = verts[i], &v1 = verts[i + 1], &v2 = verts[i + 2];
-        const float x0 = v0.x * scale, y0 = v0.y * scale;
-        const float x1 = v1.x * scale, y1 = v1.y * scale;
-        const float x2 = v2.x * scale, y2 = v2.y * scale;
-        const float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
-        if (std::fabs(area) < 1e-4f)
-            continue;
-        const float invArea = 1.0f / area;
-        const int minX = qMax(0, int(std::floor(std::min({x0, x1, x2}))));
-        const int maxX = qMin(W - 1, int(std::ceil(std::max({x0, x1, x2}))));
-        const int minY = qMax(0, int(std::floor(std::min({y0, y1, y2}))));
-        const int maxY = qMin(H - 1, int(std::ceil(std::max({y0, y1, y2}))));
-        for (int py = minY; py <= maxY; ++py) {
-            auto *row = reinterpret_cast<QRgb *>(dst.scanLine(py));
-            const float fy = float(py) + 0.5f;
-            for (int px = minX; px <= maxX; ++px) {
-                const float fx = float(px) + 0.5f;
-                const float w0 = ((x1 - fx) * (y2 - fy) - (y1 - fy) * (x2 - fx)) * invArea;
-                if (w0 < -1e-4f) continue;
-                const float w1 = ((x2 - fx) * (y0 - fy) - (y2 - fy) * (x0 - fx)) * invArea;
-                if (w1 < -1e-4f) continue;
-                const float w2 = 1.0f - w0 - w1;
-                if (w2 < -1e-4f) continue;
-                const int sr = int(w0 * v0.r + w1 * v1.r + w2 * v2.r + 0.5f);
-                const int sg = int(w0 * v0.g + w1 * v1.g + w2 * v2.g + 0.5f);
-                const int sb = int(w0 * v0.b + w1 * v1.b + w2 * v2.b + 0.5f);
-                const int sa = int(w0 * v0.a + w1 * v1.a + w2 * v2.a + 0.5f);
-                if (sa <= 0) continue;
-                if (sa >= 255) {
-                    row[px] = qRgba(qMin(255, sr), qMin(255, sg), qMin(255, sb), 255);
-                } else {
-                    const QRgb d = row[px];
-                    const int invA = 255 - sa;
-                    row[px] = qRgba(qMin(255, sr + ((qRed(d) * invA) >> 8)),
-                                    qMin(255, sg + ((qGreen(d) * invA) >> 8)),
-                                    qMin(255, sb + ((qBlue(d) * invA) >> 8)), 255);
-                }
-            }
-        }
-    }
 }
 
 // Zero-allocation reusable GPU texture backed by an immutable mipmapped QRhiTexture.
@@ -512,17 +278,77 @@ public:
         topCapTex = nullptr;
         delete botCapTex;
         botCapTex = nullptr;
+        delete coverTex;
+        coverTex = nullptr;
+        delete leftStackTex;
+        leftStackTex = nullptr;
+        delete rightStackTex;
+        rightStackTex = nullptr;
         capCacheKey = 0;
+        coverCacheKey = 0;
+        stackCacheKey = 0;
     }
 
-    void ensureCapTextures(QQuickWindow *win, const MushafRenderer::Palette &pal, qreal dpr) {
-        const quint64 key = (quint64(pal.paper.rgb()) << 16)
-                          ^ (quint64(pal.dark ? 1 : 0) << 12)
+    void ensureCoverTexture(QQuickWindow *win,
+                            int logicalW,
+                            int logicalH,
+                            qreal dpr,
+                            const QRectF &outerRect,
+                            qreal coverRimX,
+                            qreal coverRimY,
+                            const MushafRenderer::Palette &pal,
+                            bool single) {
+        const quint64 key = (quint64(logicalW) << 44)
+                          ^ (quint64(logicalH) << 28)
+                          ^ (quint64(pal.paper.rgb()) << 12)
+                          ^ (quint64(pal.dark ? 1 : 0) << 11)
+                          ^ (quint64(single ? 1 : 0) << 10)
+                          ^ quint64(qRound(dpr * 100.0));
+        if (key == coverCacheKey && !coverImg.isNull() && (!win || coverTex))
+            return;
+        coverImg = BookFrameTextures::renderCoverBackdrop(logicalW, logicalH, dpr, outerRect, coverRimX, coverRimY, pal, single);
+        if (win) {
+            delete coverTex;
+            coverTex = win->createTextureFromImage(coverImg);
+            if (coverTex) coverTex->setFiltering(QSGTexture::Linear);
+        }
+        coverCacheKey = key;
+    }
+
+    void ensureStackTextures(QQuickWindow *win,
+                             qreal leafH,
+                             qreal dpr,
+                             const MushafRenderer::Palette &pal) {
+        const quint64 key = (quint64(qRound(leafH)) << 32)
+                          ^ (quint64(pal.paper.rgb()) << 12)
+                          ^ (quint64(pal.dark ? 1 : 0) << 11)
+                          ^ quint64(qRound(dpr * 100.0));
+        if (key == stackCacheKey && !leftStackImg.isNull() && !rightStackImg.isNull()
+            && (!win || (leftStackTex && rightStackTex)))
+            return;
+        leftStackImg = BookFrameTextures::renderForeEdgeStack(true, BookFrameTextures::kMaxStackW, leafH, dpr, pal);
+        rightStackImg = BookFrameTextures::renderForeEdgeStack(false, BookFrameTextures::kMaxStackW, leafH, dpr, pal);
+        if (win) {
+            delete leftStackTex;
+            delete rightStackTex;
+            leftStackTex = win->createTextureFromImage(leftStackImg);
+            rightStackTex = win->createTextureFromImage(rightStackImg);
+            if (leftStackTex) leftStackTex->setFiltering(QSGTexture::Linear);
+            if (rightStackTex) rightStackTex->setFiltering(QSGTexture::Linear);
+        }
+        stackCacheKey = key;
+    }
+
+    void ensureCapTextures(QQuickWindow *win, qreal innerW, qreal leafW, const MushafRenderer::Palette &pal, qreal dpr) {
+        const quint64 key = (quint64(qRound(innerW)) << 40)
+                          ^ (quint64(qRound(leafW)) << 24)
+                          ^ (quint64(pal.paper.rgb()) << 12)
+                          ^ (quint64(pal.dark ? 1 : 0) << 11)
                           ^ quint64(qRound(dpr * 100.0));
         if (key == capCacheKey && !topCapImg.isNull() && !botCapImg.isNull() && (!win || (topCapTex && botCapTex)))
             return;
-        topCapImg = renderSpineCapSprite(true, pal, dpr);
-        botCapImg = renderSpineCapSprite(false, pal, dpr);
+        topCapImg = BookFrameTextures::renderCurvedEdgeOverlay(true, innerW, leafW, dpr, pal);
+        botCapImg = BookFrameTextures::renderCurvedEdgeOverlay(false, innerW, leafW, dpr, pal);
         if (win) {
             delete topCapTex;
             delete botCapTex;
@@ -553,8 +379,17 @@ public:
         }
         swOutputNode = nullptr;
 
-        frameNode = createPersistentColoredNode(QSGGeometry::StaticPattern);
+        frameNode = createPersistentTexturedNode(false);
+        if (fallback) static_cast<QSGTextureMaterial *>(frameNode->material())->setTexture(fallback);
         appendChildNode(frameNode);
+
+        leftStackNode = createPersistentTexturedNode(true);
+        if (fallback) static_cast<QSGTextureMaterial *>(leftStackNode->material())->setTexture(fallback);
+        appendChildNode(leftStackNode);
+
+        rightStackNode = createPersistentTexturedNode(true);
+        if (fallback) static_cast<QSGTextureMaterial *>(rightStackNode->material())->setTexture(fallback);
+        appendChildNode(rightStackNode);
 
         baseLeftNode = createPersistentTexturedNode();
         if (fallback) static_cast<QSGTextureMaterial *>(baseLeftNode->material())->setTexture(fallback);
@@ -592,7 +427,7 @@ public:
             removeChildNode(c);
             delete c;
         }
-        frameNode = spineNode = baseLeftNode = baseRightNode = topCapNode = botCapNode = nullptr;
+        frameNode = leftStackNode = rightStackNode = spineNode = baseLeftNode = baseRightNode = topCapNode = botCapNode = nullptr;
         for (int i = 0; i < kMaxCurlNodes; ++i)
             curlNodes[i] = nullptr;
         swOutputNode = new QSGSimpleTextureNode();
@@ -688,15 +523,25 @@ public:
     QSGTexture *dummyTex = nullptr;
     QSGTexture *topCapTex = nullptr;
     QSGTexture *botCapTex = nullptr;
+    QSGTexture *coverTex = nullptr;
+    QSGTexture *leftStackTex = nullptr;
+    QSGTexture *rightStackTex = nullptr;
     QImage topCapImg;
     QImage botCapImg;
+    QImage coverImg;
+    QImage leftStackImg;
+    QImage rightStackImg;
     quint64 capCacheKey = 0;
+    quint64 coverCacheKey = 0;
+    quint64 stackCacheKey = 0;
     quint64 frameCounter = 0;
 
     bool gpuTreeBuilt = false;
     bool swTreeBuilt = false;
 
     QSGGeometryNode *frameNode = nullptr;
+    QSGGeometryNode *leftStackNode = nullptr;
+    QSGGeometryNode *rightStackNode = nullptr;
     QSGGeometryNode *baseLeftNode = nullptr;
     QSGGeometryNode *baseRightNode = nullptr;
     QSGGeometryNode *spineNode = nullptr;
@@ -968,16 +813,16 @@ BookCurlItem::BookMetrics BookCurlItem::computeMetrics() const {
     }
 
     // Two-page spread: preserve full-bleed on standard 16:10 screens while capping physical
-    // book width on ultrawide monitors and horizontal splits (~1.64:1 max spread aspect).
-    const qreal maxOuterW = h * 1.64;
+    // book width on ultrawide monitors and horizontal splits (~1.66:1 max spread aspect).
+    const qreal maxOuterW = h * 1.66;
     const qreal outerW = qMin(w, maxOuterW);
     const qreal outerLeft = (w - outerW) * 0.5;
     m.outerRect = QRectF(outerLeft, 0.0, outerW, h);
 
-    m.coverRimX = 6.0;
-    m.coverRimY = 5.0;
-    m.leftStackW = 5.0 + 15.0 * (1.0 - progress);
-    m.rightStackW = 5.0 + 15.0 * progress;
+    m.coverRimX = BookFrameTextures::kCoverRimX;
+    m.coverRimY = BookFrameTextures::kCoverRimY;
+    m.leftStackW = BookFrameTextures::kMinStackW + BookFrameTextures::kStackRangeW * (1.0 - progress);
+    m.rightStackW = BookFrameTextures::kMinStackW + BookFrameTextures::kStackRangeW * progress;
 
     const qreal innerLeft = outerLeft + m.coverRimX + m.leftStackW;
     const qreal innerRight = outerLeft + outerW - m.coverRimX - m.rightStackW;
@@ -2567,153 +2412,52 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
     const int hiG = pal.dark ? 198 : 251;
     const int hiB = pal.dark ? 224 : 241;
 
-    // -------------------- 1. PHYSICAL BOOK COVER & STACKED OUTER EDGES --------------------
+    // -------------------- 1. PHOTOREALISTIC LEATHER COVER, STEPPED STACKS & CURVED EDGES --------------------
     if (softwareMode || m_frameDirty || root->frameNode->geometry()->vertexCount() == 0) {
-        auto &fv = root->frameVerts;
-        fv.clear();
-        if (single) {
-            // Dedicated single-page reading desk backdrop + soft flanking drop shadows
-            // framing the centered standalone Mushaf sheet (zero leather border or book stacks!).
-            const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
-            const QColor deskOuter = pal.dark ? QColor("#090a0d") : (isSepia ? QColor("#cbbda3") : QColor("#d7cebc"));
-            const QColor deskInner = pal.dark ? QColor("#0e1016") : (isSepia ? QColor("#d6c9b1") : QColor("#e2dacb"));
-            const qreal leftW = m.innerRect.left();
-            const qreal rightX = m.innerRect.right();
-            const qreal rightW = qMax(0.0, w - rightX);
-            if (leftW > 0.5)
-                appendHGradRect(fv, QRectF(0, 0, leftW, h), deskOuter, deskInner);
-            if (rightW > 0.5)
-                appendHGradRect(fv, QRectF(rightX, 0, rightW, h), deskInner, deskOuter);
-            appendSolidRect(fv, m.innerRect, pal.paper);
-
-            // Soft feathered left & right drop shadows grounding the centered single page.
-            const qreal shW = qMin(22.0, qMax(leftW, rightW));
-            const int dropA = pal.dark ? 110 : 44;
-            if (leftW > 1.0) {
-                appendHGradRect(fv, QRectF(leftW - shW, 0, shW, h),
-                                QColor(shR, shG, shB, 0), QColor(shR, shG, shB, dropA));
-                appendSolidRect(fv, QRectF(leftW - 1.0, 0, 1.0, h),
-                                QColor(shR, shG, shB, pal.dark ? 90 : 32));
-            }
-            if (rightW > 1.0) {
-                appendHGradRect(fv, QRectF(rightX, 0, shW, h),
-                                QColor(shR, shG, shB, dropA), QColor(shR, shG, shB, 0));
-                appendSolidRect(fv, QRectF(rightX, 0, 1.0, h),
-                                QColor(shR, shG, shB, pal.dark ? 90 : 32));
-            }
-        } else {
-            const qreal ox = m.outerRect.left();
-            const qreal ow = m.outerRect.width();
-            const qreal oright = m.outerRect.right();
-            const qreal rightDeskW = qMax(0.0, w - oright);
-
-            // Ultrawide / horizontal-split reading desk backdrop + soft flanking shadows
-            if (ox > 0.5 || rightDeskW > 0.5) {
-                const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
-                const QColor deskOuter = pal.dark ? QColor("#090a0d") : (isSepia ? QColor("#cbbda3") : QColor("#d7cebc"));
-                const QColor deskInner = pal.dark ? QColor("#0e1016") : (isSepia ? QColor("#d6c9b1") : QColor("#e2dacb"));
-                if (ox > 0.5)
-                    appendHGradRect(fv, QRectF(0, 0, ox, h), deskOuter, deskInner);
-                if (rightDeskW > 0.5)
-                    appendHGradRect(fv, QRectF(oright, 0, rightDeskW, h), deskInner, deskOuter);
-
-                const qreal shW = qMin(26.0, qMax(ox, rightDeskW));
-                const int dropA = pal.dark ? 130 : 58;
-                if (ox > 1.0)
-                    appendHGradRect(fv, QRectF(ox - shW, 0, shW, h),
-                                    QColor(shR, shG, shB, 0), QColor(shR, shG, shB, dropA));
-                if (rightDeskW > 1.0)
-                    appendHGradRect(fv, QRectF(oright, 0, shW, h),
-                                    QColor(shR, shG, shB, dropA), QColor(shR, shG, shB, 0));
-            }
-
-            const QColor coverDark = pal.dark ? QColor("#090a0e") : QColor("#241b13");
-            const QColor coverMid = pal.dark ? QColor("#151821") : QColor("#3d2e20");
-            const QColor coverBevel = pal.dark ? QColor("#232736") : QColor("#594430");
-            appendSolidRect(fv, QRectF(ox, 0, ow, h), coverDark);
-            appendSolidRect(fv, QRectF(ox + 1.5, 1.5, ow - 3.0, h - 3.0), coverMid);
-            appendSolidRect(fv, QRectF(ox + 3.5, 3.5, ow - 7.0, h - 7.0), coverBevel);
-
-            const QRectF paperBlockRect(ox + m.coverRimX, m.coverRimY, ow - m.coverRimX * 2, h - m.coverRimY * 2);
-            appendSolidRect(fv, paperBlockRect, pal.paperEdge);
-
-            // Left stacked page-block edges.
-            {
-                const QRectF leftStack(ox + m.coverRimX, m.coverRimY, m.leftStackW, m.leafH);
-                const QColor outerTone = pal.dark ? QColor("#0d0f15") : QColor("#cbbba0");
-                const QColor midTone = pal.dark ? QColor("#171a23") : QColor("#e3d6be");
-                const QColor innerTone = pal.dark ? QColor("#1f232e") : QColor("#f2ead8");
-                appendHGradRect(fv, QRectF(leftStack.left(), leftStack.top(), leftStack.width() * 0.45, leftStack.height()),
-                                outerTone, midTone);
-                appendHGradRect(fv, QRectF(leftStack.left() + leftStack.width() * 0.45, leftStack.top(),
-                                           leftStack.width() * 0.55, leftStack.height()),
-                                midTone, innerTone);
-
-                const int layers = qMax(3, int(m.leftStackW / 2.2));
-                const QColor lineCol = pal.dark ? QColor(255, 255, 255, 18) : QColor(74, 56, 32, 54);
-                const QColor hiCol = pal.dark ? QColor(0, 0, 0, 45) : QColor(255, 252, 244, 70);
-                for (int i = 1; i < layers; ++i) {
-                    const qreal lx = ox + m.coverRimX + (m.leftStackW * i) / layers;
-                    appendSolidRect(fv, QRectF(lx, m.coverRimY + 1, 1.0, m.leafH - 2), lineCol);
-                    appendSolidRect(fv, QRectF(lx + 1.0, m.coverRimY + 1, 0.7, m.leafH - 2), hiCol);
-                }
-                appendHGradRect(fv, QRectF(m.innerRect.left() - 3.5, m.coverRimY, 3.5, m.leafH),
-                                QColor(shR, shG, shB, 0), QColor(shR, shG, shB, pal.dark ? 84 : 42));
-            }
-
-            // Right stacked page-block edges.
-            {
-                const QRectF rightStack(m.innerRect.right(), m.coverRimY, m.rightStackW, m.leafH);
-                const QColor innerTone = pal.dark ? QColor("#1f232e") : QColor("#f2ead8");
-                const QColor midTone = pal.dark ? QColor("#171a23") : QColor("#e3d6be");
-                const QColor outerTone = pal.dark ? QColor("#0d0f15") : QColor("#cbbba0");
-                appendHGradRect(fv, QRectF(rightStack.left(), rightStack.top(), rightStack.width() * 0.55, rightStack.height()),
-                                innerTone, midTone);
-                appendHGradRect(fv, QRectF(rightStack.left() + rightStack.width() * 0.55, rightStack.top(),
-                                           rightStack.width() * 0.45, rightStack.height()),
-                                midTone, outerTone);
-
-                const int layers = qMax(3, int(m.rightStackW / 2.2));
-                const QColor lineCol = pal.dark ? QColor(255, 255, 255, 18) : QColor(74, 56, 32, 54);
-                const QColor hiCol = pal.dark ? QColor(0, 0, 0, 45) : QColor(255, 252, 244, 70);
-                for (int i = 1; i < layers; ++i) {
-                    const qreal rx = m.innerRect.right() + (m.rightStackW * i) / layers;
-                    appendSolidRect(fv, QRectF(rx, m.coverRimY + 1, 1.0, m.leafH - 2), lineCol);
-                    appendSolidRect(fv, QRectF(rx - 0.7, m.coverRimY + 1, 0.7, m.leafH - 2), hiCol);
-                }
-                appendHGradRect(fv, QRectF(m.innerRect.right(), m.coverRimY, 3.5, m.leafH),
-                                QColor(shR, shG, shB, pal.dark ? 84 : 42), QColor(shR, shG, shB, 0));
-            }
-
-            appendSolidRect(fv, QRectF(ox + m.coverRimX, m.coverRimY, ow - m.coverRimX * 2, 1.5),
-                            QColor(shR, shG, shB, pal.dark ? 95 : 42));
-            appendSolidRect(fv, QRectF(ox + m.coverRimX, h - m.coverRimY - 1.5, ow - m.coverRimX * 2, 1.5),
-                            QColor(shR, shG, shB, pal.dark ? 115 : 52));
+        const qreal frameDpr = targetRenderDpr();
+        root->ensureCoverTexture(softwareMode ? nullptr : win,
+                                 qRound(w), qRound(h), frameDpr,
+                                 m.outerRect, m.coverRimX, m.coverRimY, pal, single);
+        if (!single) {
+            root->ensureStackTextures(softwareMode ? nullptr : win, m.leafH, frameDpr, pal);
+            root->ensureCapTextures(softwareMode ? nullptr : win, m.innerRect.width(), m.leafW, pal, frameDpr);
         }
 
-        if (softwareMode)
-            rasterizeColoredTriangles(swFrame, dpr, fv);
-        else
-            updateColoredNode(root->frameNode, fv);
+        const QRectF leftStackRect(m.innerRect.left() - m.leftStackW, m.innerRect.top(), m.leftStackW, m.leafH);
+        const QRectF rightStackRect(m.innerRect.right(), m.innerRect.top(), m.rightStackW, m.leafH);
+        const QRectF topEdgeRect(m.innerRect.left(),
+                                 m.innerRect.top() - BookFrameTextures::kEdgeCoverPad,
+                                 m.innerRect.width(),
+                                 BookFrameTextures::kEdgeOverlayH);
+        const QRectF botEdgeRect(m.innerRect.left(),
+                                 m.innerRect.bottom() + BookFrameTextures::kEdgeCoverPad - BookFrameTextures::kEdgeOverlayH,
+                                 m.innerRect.width(),
+                                 BookFrameTextures::kEdgeOverlayH);
 
-        // -------------------- 3D ANTI-ALIASED GULL-WING HEADCAPS --------------------
-        // All gutter shadow, crevice depth, and stack-height asymmetry are baked directly into
-        // each page by MushafRenderer::paintSpineGutterOn() so resting, mouse-grabbed, and
-        // curling pages have 100% identical gutter shading (zero color/brightness jump on grab!).
-        auto &sv = root->spineVerts;
-        sv.clear();
-        if (!softwareMode) {
-            updateColoredNode(root->spineNode, sv);
+        if (softwareMode) {
+            QPainter fp(&swFrame);
+            fp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            fp.drawImage(QRectF(0, 0, w, h), root->coverImg);
             if (!single) {
-                root->ensureCapTextures(win, pal, dpr);
-                const qreal sx = m.innerRect.left() + m.leafW;
-                const QRectF topRect(sx - kCapLogicalW * 0.5, m.innerRect.top() - kCapCoverPad, kCapLogicalW, kCapLogicalH);
-                const QRectF botRect(sx - kCapLogicalW * 0.5, m.innerRect.bottom() + kCapCoverPad - kCapLogicalH, kCapLogicalW, kCapLogicalH);
-                buildFlatRectVerts(root->flatVerts, topRect);
+                fp.drawImage(leftStackRect, root->leftStackImg);
+                fp.drawImage(rightStackRect, root->rightStackImg);
+            }
+        } else {
+            buildFlatRectVerts(root->flatVerts, QRectF(0, 0, w, h));
+            updateTexturedNode(root->frameNode, root->flatVerts, root->coverTex, fallbackTex);
+            updateColoredNode(root->spineNode, {});
+            if (!single) {
+                buildFlatRectVerts(root->flatVerts, leftStackRect);
+                updateTexturedNode(root->leftStackNode, root->flatVerts, root->leftStackTex, fallbackTex);
+                buildFlatRectVerts(root->flatVerts, rightStackRect);
+                updateTexturedNode(root->rightStackNode, root->flatVerts, root->rightStackTex, fallbackTex);
+                buildFlatRectVerts(root->flatVerts, topEdgeRect);
                 updateTexturedNode(root->topCapNode, root->flatVerts, root->topCapTex, fallbackTex);
-                buildFlatRectVerts(root->flatVerts, botRect);
+                buildFlatRectVerts(root->flatVerts, botEdgeRect);
                 updateTexturedNode(root->botCapNode, root->flatVerts, root->botCapTex, fallbackTex);
             } else {
+                updateTexturedNode(root->leftStackNode, {}, nullptr, fallbackTex);
+                updateTexturedNode(root->rightStackNode, {}, nullptr, fallbackTex);
                 updateTexturedNode(root->topCapNode, {}, nullptr, fallbackTex);
                 updateTexturedNode(root->botCapNode, {}, nullptr, fallbackTex);
             }
@@ -2775,13 +2519,18 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
     }
 
     if (softwareMode && !single) {
-        rasterizeColoredTriangles(swFrame, dpr, root->spineVerts);
-        root->ensureCapTextures(nullptr, pal, dpr);
-        const qreal sx = m.innerRect.left() + m.leafW;
+        const QRectF topEdgeRect(m.innerRect.left(),
+                                 m.innerRect.top() - BookFrameTextures::kEdgeCoverPad,
+                                 m.innerRect.width(),
+                                 BookFrameTextures::kEdgeOverlayH);
+        const QRectF botEdgeRect(m.innerRect.left(),
+                                 m.innerRect.bottom() + BookFrameTextures::kEdgeCoverPad - BookFrameTextures::kEdgeOverlayH,
+                                 m.innerRect.width(),
+                                 BookFrameTextures::kEdgeOverlayH);
         QPainter cp(&swFrame);
         cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        cp.drawImage(QRectF(sx - kCapLogicalW * 0.5, m.innerRect.top() - kCapCoverPad, kCapLogicalW, kCapLogicalH), root->topCapImg);
-        cp.drawImage(QRectF(sx - kCapLogicalW * 0.5, m.innerRect.bottom() + kCapCoverPad - kCapLogicalH, kCapLogicalW, kCapLogicalH), root->botCapImg);
+        cp.drawImage(topEdgeRect, root->topCapImg);
+        cp.drawImage(botEdgeRect, root->botCapImg);
     }
 
     // -------------------- 3. PER-PIXEL GPU FRAGMENT-SHADER CURL QUADS --------------------

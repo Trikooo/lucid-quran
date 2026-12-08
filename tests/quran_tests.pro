@@ -10,6 +10,7 @@ HEADERS += \
     ../src/audioengine.h \
     ../src/backend.h \
     ../src/bookcurlitem.h \
+    ../src/bookframetextures.h \
     ../src/keyrouter.h \
     ../src/mushafrenderer.h \
     ../src/pagecurlmaterial.h \
@@ -24,6 +25,7 @@ SOURCES += \
     ../src/audioengine.cpp \
     ../src/backend.cpp \
     ../src/bookcurlitem.cpp \
+    ../src/bookframetextures.cpp \
     ../src/keyrouter.cpp \
     ../src/mushafrenderer.cpp \
     ../src/pagecurlmaterial.cpp \

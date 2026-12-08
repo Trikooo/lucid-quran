@@ -19,7 +19,7 @@ Item {
 
     readonly property bool isWideSpread: !backend.singlePage && width >= 1000
     readonly property bool isSingleSplit: backend.singlePage && width >= 1020
-    readonly property int bookOuterWidth: Math.round(Math.min(width, height * 1.64))
+    readonly property int bookOuterWidth: Math.round(Math.min(width, height * 1.66))
     readonly property int bookLeftX: Math.round((width - bookOuterWidth) * 0.5)
     readonly property int activePageNum: (backend.selectedVerse && backend.selectedVerse.page)
                                          ? backend.selectedVerse.page : backend.page
