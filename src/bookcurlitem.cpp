@@ -2502,14 +2502,15 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
     const BookLighting::Config lcfg = pal.lightingConfig();
     const BookLighting::Vec3 curlL = BookLighting::lightVector(lcfg);
     const BookLighting::ColorMul kt = BookLighting::temperatureTint(lcfg.temperatureK);
-    // Physically grounded neutral-cool shadow tone (inverse-tinted gently against light Kelvin
-    // so warm light casts cool-taupe shadows and daylight casts clean graphite shadows, never muddy brown!)
-    const double invKr = 1.0 + (1.0 / std::max(0.75, double(kt.r)) - 1.0) * 0.35;
-    const double invKg = 1.0 + (1.0 / std::max(0.75, double(kt.g)) - 1.0) * 0.35;
-    const double invKb = 1.0 + (1.0 / std::max(0.75, double(kt.b)) - 1.0) * 0.35;
-    const int shR = pal.dark ? 4  : qBound(18, qRound(34.0 * invKr), 54);
-    const int shG = pal.dark ? 6  : qBound(18, qRound(34.0 * invKg), 54);
-    const int shB = pal.dark ? 12 : qBound(18, qRound(36.0 * invKb), 58);
+    // Physically grounded warm multi-bounce parchment shadow tone (matches the warm golden-sand
+    // spine shadows of real cream cotton paper instead of lifeless grey!), scaled by shadowWarmth:
+    const double sw = qBound(0.0, double(lcfg.shadowWarmth), 1.6);
+    const double baseShR = 38.0 + 36.0 * sw; // 38 (cool grey at 0%) -> 74 (warm sand-taupe at 100%)
+    const double baseShG = 38.0 + 22.0 * sw; // 38 -> 60
+    const double baseShB = 40.0 +  2.0 * sw; // 40 -> 42
+    const int shR = pal.dark ? 4  : qBound(18, qRound(baseShR), 108);
+    const int shG = pal.dark ? 6  : qBound(18, qRound(baseShG), 90);
+    const int shB = pal.dark ? 12 : qBound(16, qRound(baseShB), 68);
     const int hiR = qBound(0, qRound((pal.dark ? 185.0 : 255.0) * double(kt.r)), 255);
     const int hiG = qBound(0, qRound((pal.dark ? 198.0 : 251.0) * double(kt.g)), 255);
     const int hiB = qBound(0, qRound((pal.dark ? 224 : 244.0) * double(kt.b)), 255);

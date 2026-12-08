@@ -59,6 +59,7 @@ struct Config {
     float directIntensity = 0.72f;  // [0.40..1.60] Key light strength
     float ambientFill = 0.54f;      // [0.15..0.85] Room ambient shadow floor
     float shadowSoftness = 1.00f;   // [0.00..1.00] 0=razor crisp, 1=soft diffused
+    float shadowWarmth = 1.00f;     // [0.00..1.60] 0=cool neutral grey, 1=natural warm multi-bounce parchment
     float spineDepth = 0.95f;       // [0.00..1.80] 3D arch curvature & relief scale
     float creaseDarkness = 0.26f;   // [0.00..1.00] Center stitched gutter V-cavity depth
     float interPageBounce = 1.00f;  // [0.00..1.60] Warm radiosity bounce into shadowed slope
@@ -82,6 +83,7 @@ struct Config {
         mix(int32_t(std::lround(directIntensity * 200.0f)));
         mix(int32_t(std::lround(ambientFill * 200.0f)));
         mix(int32_t(std::lround(shadowSoftness * 200.0f)));
+        mix(int32_t(std::lround(shadowWarmth * 200.0f)));
         mix(int32_t(std::lround(spineDepth * 200.0f)));
         mix(int32_t(std::lround(creaseDarkness * 200.0f)));
         mix(int32_t(std::lround(interPageBounce * 200.0f)));
@@ -343,14 +345,17 @@ inline ColorMul evalPageLighting(float u,
     const float lumCeil = clampf(1.01f + 0.065f * cfg.directIntensity + 0.03f * cfg.paperSheen, 1.02f, 1.22f);
     const float lum = clampf(rawLum, lumFloor, lumCeil);
 
-    // Paper-to-paper radiosity vs natural shadow color:
-    // Inter-page bounce inside the spine valley is genuinely warm ivory (paper reflecting off paper),
-    // while general directional shadows stay clean neutral-cool (never muddy orange-brown).
+    // Physical multi-bounce spectral saturation inside cream-paper shadows:
+    // Light trapped in a warm ivory paper valley bounces multiple times off the warm paper itself,
+    // attenuating blue faster than red (matching measured ref_book.jpeg spine R/B = 1.25..1.38!).
+    // Scaled by cfg.shadowWarmth (0 = cool neutral grey, 1 = rich natural warm sand/ochre, 1.6 = deep amber).
     const float shDepth = clampf(1.0f - lum, 0.0f, 0.65f);
+    const float sw = clampf(cfg.shadowWarmth, 0.0f, 1.8f);
     const float bounceWarm = bounceEnv * clampf(cfg.interPageBounce, 0.0f, 1.6f);
-    const float rRad = dark ? (1.0f - shDepth * 0.04f) : (1.0f + bounceWarm * 0.11f + shDepth * 0.015f);
-    const float gRad = dark ? 1.0f                     : (1.0f + bounceWarm * 0.02f);
-    const float bRad = dark ? (1.0f + shDepth * 0.08f) : (1.0f - bounceWarm * 0.14f - shDepth * 0.015f);
+    const float warmFactor = (shDepth * 0.95f + bounceWarm * 0.72f) * sw;
+    const float rRad = dark ? (1.0f - shDepth * 0.04f) : (1.0f + warmFactor * 0.16f);
+    const float gRad = dark ? 1.0f                     : (1.0f + warmFactor * 0.025f);
+    const float bRad = dark ? (1.0f + shDepth * 0.08f) : (1.0f - warmFactor * 0.25f);
 
     // Direct light applies full Kelvin tint; shadowed ambient stays closer to neutral room fill!
     const ColorMul kt = temperatureTint(cfg.temperatureK);

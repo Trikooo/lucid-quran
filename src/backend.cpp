@@ -167,6 +167,7 @@ void Backend::loadState() {
     m_lighting.directIntensity = float(qBound(0.40, object.value("directIntensity").toDouble(0.72), 1.60));
     m_lighting.ambientFill     = float(qBound(0.15, object.value("ambientFill").toDouble(0.54), 0.85));
     m_lighting.shadowSoftness  = float(qBound(0.00, object.value("shadowSoftness").toDouble(1.00), 1.00));
+    m_lighting.shadowWarmth    = float(qBound(0.00, object.value("shadowWarmth").toDouble(1.00), 1.60));
     m_lighting.spineDepth      = float(qBound(0.00, object.value("spineDepth").toDouble(0.95), 1.80));
     m_lighting.creaseDarkness  = float(qBound(0.00, object.value("creaseDarkness").toDouble(0.26), 1.00));
     m_lighting.interPageBounce = float(qBound(0.00, object.value("interPageBounce").toDouble(1.00), 1.60));
@@ -229,6 +230,7 @@ void Backend::saveNow() {
     object.insert("directIntensity", double(m_lighting.directIntensity));
     object.insert("ambientFill", double(m_lighting.ambientFill));
     object.insert("shadowSoftness", double(m_lighting.shadowSoftness));
+    object.insert("shadowWarmth", double(m_lighting.shadowWarmth));
     object.insert("spineDepth", double(m_lighting.spineDepth));
     object.insert("creaseDarkness", double(m_lighting.creaseDarkness));
     object.insert("interPageBounce", double(m_lighting.interPageBounce));
@@ -471,6 +473,15 @@ void Backend::setShadowSoftness(double v) {
     scheduleSave();
 }
 
+void Backend::setShadowWarmth(double v) {
+    const float clamped = float(qBound(0.0, v, 1.60));
+    if (std::fabs(clamped - m_lighting.shadowWarmth) < 0.005f)
+        return;
+    m_lighting.shadowWarmth = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
 void Backend::setSpineDepth(double v) {
     const float clamped = float(qBound(0.0, v, 1.80));
     if (std::fabs(clamped - m_lighting.spineDepth) < 0.004f)
@@ -570,6 +581,7 @@ bool Backend::copyLightingPresetJson() const {
     obj.insert("directIntensity", std::round(double(m_lighting.directIntensity) * 100.0) / 100.0);
     obj.insert("ambientFill", std::round(double(m_lighting.ambientFill) * 100.0) / 100.0);
     obj.insert("shadowSoftness", std::round(double(m_lighting.shadowSoftness) * 100.0) / 100.0);
+    obj.insert("shadowWarmth", std::round(double(m_lighting.shadowWarmth) * 100.0) / 100.0);
     obj.insert("spineDepth", std::round(double(m_lighting.spineDepth) * 100.0) / 100.0);
     obj.insert("creaseDarkness", std::round(double(m_lighting.creaseDarkness) * 100.0) / 100.0);
     obj.insert("interPageBounce", std::round(double(m_lighting.interPageBounce) * 100.0) / 100.0);

@@ -618,6 +618,16 @@ Item {
                     }
 
                     StudioSlider {
+                        label: qsTr("Shadow warmth")
+                        value: backend.shadowWarmth
+                        minVal: 0.0
+                        maxVal: 1.60
+                        stepSize: 0.05
+                        valueText: liveVal < 0.05 ? qsTr("Neutral") : Math.round(liveVal * 100) + "%"
+                        onCommitted: (v) => backend.shadowWarmth = v
+                    }
+
+                    StudioSlider {
                         label: qsTr("Spine arch depth")
                         value: backend.spineDepth
                         minVal: 0.0

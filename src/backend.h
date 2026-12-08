@@ -37,6 +37,7 @@ class Backend : public QObject {
     Q_PROPERTY(double directIntensity READ directIntensity WRITE setDirectIntensity NOTIFY lightingChanged)
     Q_PROPERTY(double ambientFill READ ambientFill WRITE setAmbientFill NOTIFY lightingChanged)
     Q_PROPERTY(double shadowSoftness READ shadowSoftness WRITE setShadowSoftness NOTIFY lightingChanged)
+    Q_PROPERTY(double shadowWarmth READ shadowWarmth WRITE setShadowWarmth NOTIFY lightingChanged)
     Q_PROPERTY(double spineDepth READ spineDepth WRITE setSpineDepth NOTIFY lightingChanged)
     Q_PROPERTY(double creaseDarkness READ creaseDarkness WRITE setCreaseDarkness NOTIFY lightingChanged)
     Q_PROPERTY(double interPageBounce READ interPageBounce WRITE setInterPageBounce NOTIFY lightingChanged)
@@ -101,6 +102,8 @@ public:
     void setAmbientFill(double v);
     double shadowSoftness() const { return double(m_lighting.shadowSoftness); }
     void setShadowSoftness(double v);
+    double shadowWarmth() const { return double(m_lighting.shadowWarmth); }
+    void setShadowWarmth(double v);
     double spineDepth() const { return double(m_lighting.spineDepth); }
     void setSpineDepth(double v);
     double creaseDarkness() const { return double(m_lighting.creaseDarkness); }
