@@ -11,6 +11,7 @@ HEADERS += \
     ../src/backend.h \
     ../src/bookcurlitem.h \
     ../src/bookframetextures.h \
+    ../src/booklighting.h \
     ../src/keyrouter.h \
     ../src/mushafrenderer.h \
     ../src/pagecurlmaterial.h \

@@ -148,7 +148,13 @@ void Backend::loadState() {
     m_tajweed = object.value("tajweed").toBool(false);
     m_tajweedLegendPreferred = object.value("tajweedLegendPreferred").toBool(true);
     m_tajweedLegend = m_tajweed ? object.value("tajweedLegend").toBool(m_tajweedLegendPreferred) : false;
-    m_paperTexture = object.value("paperTexture").toBool(true);
+    if (object.contains("paperTextureIntensity")) {
+        m_paperTextureIntensity = qBound(0.0, object.value("paperTextureIntensity").toDouble(0.65), 1.0);
+    } else {
+        m_paperTextureIntensity = object.value("paperTexture").toBool(true) ? 0.65 : 0.0;
+    }
+    m_lightDirection = qBound(0, object.value("lightDirection").toInt(0), 4);
+    m_chiaroscuro = object.value("chiaroscuro").toBool(true);
     m_savedPaperMode = qBound(0, object.value("paperMode").toInt(0), 2);
     const QString savedTafsir = object.value("tafsirSlug").toString();
     if (!savedTafsir.isEmpty())
@@ -193,7 +199,10 @@ void Backend::saveNow() {
     object.insert("tajweed", m_tajweed);
     object.insert("tajweedLegend", m_tajweedLegend);
     object.insert("tajweedLegendPreferred", m_tajweedLegendPreferred);
-    object.insert("paperTexture", m_paperTexture);
+    object.insert("paperTexture", paperTexture());
+    object.insert("paperTextureIntensity", m_paperTextureIntensity);
+    object.insert("lightDirection", m_lightDirection);
+    object.insert("chiaroscuro", m_chiaroscuro);
     object.insert("paperMode", m_savedPaperMode);
     object.insert("tafsirSlug", m_savedTafsirSlug);
     object.insert("tafsirFontSize", m_savedTafsirFontSize);
@@ -327,15 +336,41 @@ void Backend::toggleTajweedLegend() {
 }
 
 void Backend::setPaperTexture(bool enabled) {
-    if (enabled == m_paperTexture)
+    setPaperTextureIntensity(enabled ? 0.65 : 0.0);
+}
+
+void Backend::togglePaperTexture() {
+    setPaperTexture(!paperTexture());
+}
+
+void Backend::setPaperTextureIntensity(double intensity) {
+    const double clamped = qBound(0.0, intensity, 1.0);
+    if (std::fabs(clamped - m_paperTextureIntensity) < 0.004)
         return;
-    m_paperTexture = enabled;
+    m_paperTextureIntensity = clamped;
     emit paperTextureChanged();
     scheduleSave();
 }
 
-void Backend::togglePaperTexture() {
-    setPaperTexture(!m_paperTexture);
+void Backend::setLightDirection(int direction) {
+    const int clamped = qBound(0, direction, 4);
+    if (clamped == m_lightDirection)
+        return;
+    m_lightDirection = clamped;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::setChiaroscuro(bool enabled) {
+    if (enabled == m_chiaroscuro)
+        return;
+    m_chiaroscuro = enabled;
+    emit lightingChanged();
+    scheduleSave();
+}
+
+void Backend::toggleChiaroscuro() {
+    setChiaroscuro(!m_chiaroscuro);
 }
 
 int Backend::spreadStartFor(int page) const {

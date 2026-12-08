@@ -36,6 +36,7 @@ QShaderDescription::UniformBlock makeUniformBlockDesc() {
     addMember("uParams", QShaderDescription::Vec4, 96, 16);
     addMember("uShadowCol", QShaderDescription::Vec4, 112, 16);
     addMember("uHiCol", QShaderDescription::Vec4, 128, 16);
+    addMember("uLight", QShaderDescription::Vec4, 144, 16);
     return block;
 }
 
@@ -51,6 +52,7 @@ struct buf {
     vec4 uParams;
     vec4 uShadowCol;
     vec4 uHiCol;
+    vec4 uLight;
 };
 uniform buf ubuf;
 
@@ -72,6 +74,7 @@ struct buf {
     vec4 uParams;
     vec4 uShadowCol;
     vec4 uHiCol;
+    vec4 uLight;
 };
 uniform buf ubuf;
 
@@ -89,6 +92,7 @@ struct buf {
     vec4 uParams;
     vec4 uShadowCol;
     vec4 uHiCol;
+    vec4 uLight;
 };
 uniform buf ubuf;
 uniform sampler2D uFrontTex;
@@ -188,7 +192,10 @@ void main() {
 
     float d = dot(P - M, N);
 
-    vec2 lightDir = normalize(vec2(-0.34, 0.94));
+    vec3 rawL = ubuf.uLight.xyz;
+    if (dot(rawL, rawL) < 0.01)
+        rawL = vec3(-0.56, -0.44, 0.70);
+    vec2 lightDir = normalize(vec2(dot(rawL.xy, N), max(0.28, rawL.z)));
     vec2 halfVec  = normalize(lightDir + vec2(0.0, 1.0));
 
     vec4 outCol = vec4(0.0);
@@ -354,7 +361,7 @@ void main() {
             }
             float zNorm = clamp(zEst / max(1.0, 2.0 * R), 0.0, 1.0);
 
-            vec2 shOffset = (N * 0.26 + vec2(0.0, 0.11)) * zEst * (0.45 + 0.55 * bell);
+            vec2 shOffset = (N * 0.14 - rawL.xy * 0.34) * zEst * (0.45 + 0.55 * bell);
             vec2 pSh = P - shOffset;
             float dSh = dot(pSh - M, N);
 
@@ -690,8 +697,18 @@ void renderPageCurlSoftware(QImage &dst,
     const bool twoPage = (std::fabs(dir) < 1.5f);
     const float spineX = (dir >= 0.0f) ? (leafX0 + leafW) : leafX0;
 
-    const float lLen = std::hypot(-0.34f, 0.94f);
-    const Vec2 lightDir{-0.34f / lLen, 0.94f / lLen};
+    float rawLx = u.uLight[0];
+    float rawLy = u.uLight[1];
+    float rawLz = u.uLight[2];
+    if (rawLx * rawLx + rawLy * rawLy + rawLz * rawLz < 0.01f) {
+        rawLx = -0.56f;
+        rawLy = -0.44f;
+        rawLz = 0.70f;
+    }
+    const float lN = rawLx * N.x + rawLy * N.y;
+    const float lZ = std::max(0.28f, rawLz);
+    const float lLen = std::hypot(lN, lZ);
+    const Vec2 lightDir{lN / lLen, lZ / lLen};
     const float hLen = std::hypot(lightDir.x, lightDir.y + 1.0f);
     const Vec2 halfVec{lightDir.x / hLen, (lightDir.y + 1.0f) / hLen};
 
@@ -785,7 +802,8 @@ void renderPageCurlSoftware(QImage &dst,
                 }
                 const float zNorm = clampf(zEst / std::max(1.0f, 2.0f * R), 0.0f, 1.0f);
                 const float shScale = zEst * (0.45f + 0.55f * bell);
-                const Vec2 pSh{P.x - N.x * 0.26f * shScale, P.y - (N.y * 0.26f + 0.11f) * shScale};
+                const Vec2 pSh{P.x - (N.x * 0.14f - rawLx * 0.34f) * shScale,
+                               P.y - (N.y * 0.14f - rawLy * 0.34f) * shScale};
                 const float dSh = (pSh.x - M.x) * N.x + (pSh.y - M.y) * N.y;
 
                 float sdSh;

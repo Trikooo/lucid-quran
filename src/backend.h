@@ -28,6 +28,9 @@ class Backend : public QObject {
     Q_PROPERTY(bool tajweed READ tajweed WRITE setTajweed NOTIFY tajweedChanged)
     Q_PROPERTY(bool tajweedLegend READ tajweedLegend WRITE setTajweedLegend NOTIFY tajweedLegendChanged)
     Q_PROPERTY(bool paperTexture READ paperTexture WRITE setPaperTexture NOTIFY paperTextureChanged)
+    Q_PROPERTY(double paperTextureIntensity READ paperTextureIntensity WRITE setPaperTextureIntensity NOTIFY paperTextureChanged)
+    Q_PROPERTY(int lightDirection READ lightDirection WRITE setLightDirection NOTIFY lightingChanged)
+    Q_PROPERTY(bool chiaroscuro READ chiaroscuro WRITE setChiaroscuro NOTIFY lightingChanged)
     Q_PROPERTY(int savedPaperMode READ savedPaperMode CONSTANT)
     Q_PROPERTY(QString selectedKey READ selectedKey NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selectedVerse READ selectedVerse NOTIFY selectionChanged)
@@ -63,9 +66,16 @@ public:
     bool tajweedLegend() const { return m_tajweedLegend; }
     void setTajweedLegend(bool enabled);
     Q_INVOKABLE void toggleTajweedLegend();
-    bool paperTexture() const { return m_paperTexture; }
+    bool paperTexture() const { return m_paperTextureIntensity > 0.005; }
     void setPaperTexture(bool enabled);
     Q_INVOKABLE void togglePaperTexture();
+    double paperTextureIntensity() const { return m_paperTextureIntensity; }
+    void setPaperTextureIntensity(double intensity);
+    int lightDirection() const { return m_lightDirection; }
+    void setLightDirection(int direction);
+    bool chiaroscuro() const { return m_chiaroscuro; }
+    void setChiaroscuro(bool enabled);
+    Q_INVOKABLE void toggleChiaroscuro();
     int savedPaperMode() const { return m_savedPaperMode; }
     Q_INVOKABLE void savePaperMode(int mode);
     QString stateDirectory() const { return m_stateDirectory; }
@@ -135,6 +145,7 @@ signals:
     void tajweedChanged();
     void tajweedLegendChanged();
     void paperTextureChanged();
+    void lightingChanged();
     void selectionChanged();
     void bookmarksChanged();
     void historyChanged();
@@ -222,7 +233,9 @@ private:
     bool m_tajweed = false;
     bool m_tajweedLegend = false;
     bool m_tajweedLegendPreferred = true;
-    bool m_paperTexture = true;
+    double m_paperTextureIntensity = 0.65;
+    int m_lightDirection = 0;
+    bool m_chiaroscuro = true;
     int m_savedPaperMode = 0;
     QString m_savedTafsirSlug = QStringLiteral("ar-tafsir-muyassar");
     int m_savedTafsirFontSize = 18;

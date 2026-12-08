@@ -303,6 +303,8 @@ public:
                           ^ (quint64(pal.paper.rgb()) << 12)
                           ^ (quint64(pal.dark ? 1 : 0) << 11)
                           ^ (quint64(single ? 1 : 0) << 10)
+                          ^ (quint64(pal.lightDirection & 7) << 7)
+                          ^ (quint64(pal.chiaroscuro ? 1 : 0) << 6)
                           ^ quint64(qRound(dpr * 100.0));
         if (key == coverCacheKey && !coverImg.isNull() && (!win || coverTex))
             return;
@@ -322,6 +324,8 @@ public:
         const quint64 key = (quint64(qRound(leafH)) << 32)
                           ^ (quint64(pal.paper.rgb()) << 12)
                           ^ (quint64(pal.dark ? 1 : 0) << 11)
+                          ^ (quint64(pal.lightDirection & 7) << 7)
+                          ^ (quint64(pal.chiaroscuro ? 1 : 0) << 6)
                           ^ quint64(qRound(dpr * 100.0));
         if (key == stackCacheKey && !leftStackImg.isNull() && !rightStackImg.isNull()
             && (!win || (leftStackTex && rightStackTex)))
@@ -746,6 +750,7 @@ void BookCurlItem::setBackendObject(QObject *obj) {
         connect(m_backend, &Backend::tajweedChanged, this, &BookCurlItem::onBackendStateChanged);
         connect(m_backend, &Backend::tajweedLegendChanged, this, &BookCurlItem::onBackendStateChanged);
         connect(m_backend, &Backend::paperTextureChanged, this, &BookCurlItem::onBackendStateChanged);
+        connect(m_backend, &Backend::lightingChanged, this, &BookCurlItem::onBackendStateChanged);
         connect(m_backend, &Backend::selectionChanged, this, &BookCurlItem::onSelectionChanged);
         connect(m_backend, &Backend::bookmarksChanged, this, &BookCurlItem::onBackendStateChanged);
     }
@@ -848,6 +853,9 @@ MushafRenderer::Palette BookCurlItem::currentPalette() const {
     pal.tajweed = m_backend && m_backend->tajweed();
     pal.tajweedLegend = m_backend && m_backend->tajweedLegend();
     pal.paperTexture = !m_backend || m_backend->paperTexture();
+    pal.paperTextureIntensity = m_backend ? float(m_backend->paperTextureIntensity()) : 0.65f;
+    pal.lightDirection = m_backend ? m_backend->lightDirection() : BookLighting::TopLeft;
+    pal.chiaroscuro = !m_backend || m_backend->chiaroscuro();
     return pal;
 }
 
@@ -2682,6 +2690,11 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         pc.u.uHiCol[1] = float(hiG) / 255.0f;
         pc.u.uHiCol[2] = float(hiB) / 255.0f;
         pc.u.uHiCol[3] = float(blurPx);
+        const BookLighting::Vec3 curlL = BookLighting::lightVector(pal.lightDirection);
+        pc.u.uLight[0] = curlL.x;
+        pc.u.uLight[1] = curlL.y;
+        pc.u.uLight[2] = curlL.z;
+        pc.u.uLight[3] = pal.chiaroscuro ? 1.0f : 0.0f;
         pc.frontCP = frontCP;
         pc.backCP = backCP;
         if (!softwareMode) {

@@ -193,7 +193,7 @@ Item {
         id: card
         anchors.centerIn: parent
         width: Math.min(parent.width - 24, 720)
-        height: Math.min(parent.height - 24, 510)
+        height: Math.min(parent.height - 24, 596)
         radius: Math.max(10, Math.min(12, theme.panelRadius))
         color: theme.surface
         border.color: theme.surfaceBorder
@@ -412,13 +412,22 @@ Item {
                 }
 
                 // ============================================================
-                // PANE 0: APPEARANCE (Zero scroll — fits cleanly with breathing room)
+                // PANE 0: APPEARANCE
                 // ============================================================
-                ColumnLayout {
+                Flickable {
                     visible: root.activeTab === 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    spacing: 12
+                    clip: true
+                    contentWidth: width
+                    contentHeight: appearanceCol.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    ColumnLayout {
+                        id: appearanceCol
+                        width: parent.width
+                        spacing: 12
 
                     GroupCard {
                         // Theme picker
@@ -560,11 +569,225 @@ Item {
 
                         CardDivider {}
 
+                        // Paper grain intensity slider (0%–100%, default 65%)
+                        ColumnLayout {
+                            id: grainRow
+                            Layout.fillWidth: true
+                            Layout.margins: 14
+                            Layout.topMargin: 10
+                            Layout.bottomMargin: 12
+                            spacing: 6
+
+                            property real liveVal: backend.paperTextureIntensity
+                            Connections {
+                                target: backend
+                                function onPaperTextureChanged() {
+                                    if (!grainDrag.pressed)
+                                        grainRow.liveVal = backend.paperTextureIntensity
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+
+                                    Text {
+                                        text: qsTr("Paper texture")
+                                        color: theme.uiText
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Cotton-rag paper fiber depth and relief")
+                                        color: theme.uiMuted
+                                        font.pixelSize: 11
+                                        horizontalAlignment: Text.AlignLeft
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.preferredWidth: grainPctLbl.implicitWidth + 14
+                                    Layout.preferredHeight: 22
+                                    radius: 6
+                                    color: theme.surfaceRaised
+                                    border.color: theme.surfaceBorder
+                                    border.width: 1
+
+                                    Text {
+                                        id: grainPctLbl
+                                        anchors.centerIn: parent
+                                        text: grainRow.liveVal <= 0.005 ? qsTr("Off") : Math.round(grainRow.liveVal * 100) + "%"
+                                        color: grainRow.liveVal <= 0.005 ? theme.uiMuted : theme.uiText
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                    }
+                                }
+                            }
+
+                            Item {
+                                id: grainTrackBox
+                                LayoutMirroring.enabled: false
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 24
+
+                                readonly property real padX: 8
+                                readonly property real usableW: Math.max(1, width - padX * 2)
+                                readonly property real norm: Math.max(0, Math.min(1, grainRow.liveVal))
+
+                                Rectangle {
+                                    x: grainTrackBox.padX
+                                    y: (parent.height - height) * 0.5
+                                    width: grainTrackBox.usableW
+                                    height: 5
+                                    radius: 2.5
+                                    color: theme.surfaceRaised
+                                    border.color: theme.surfaceBorder
+                                    border.width: 1
+
+                                    Rectangle {
+                                        width: parent.width * grainTrackBox.norm
+                                        height: parent.height
+                                        radius: parent.radius
+                                        color: theme.accent
+                                    }
+                                }
+
+                                Rectangle {
+                                    x: grainTrackBox.padX + grainTrackBox.usableW * grainTrackBox.norm - width * 0.5
+                                    y: (parent.height - height) * 0.5
+                                    width: grainDrag.pressed ? 17 : 15
+                                    height: width
+                                    radius: width * 0.5
+                                    color: theme.surface
+                                    border.color: theme.accent
+                                    border.width: 2
+
+                                    Behavior on width { NumberAnimation { duration: 90 } }
+                                }
+
+                                MouseArea {
+                                    id: grainDrag
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    property real lastCommitted: backend.paperTextureIntensity
+
+                                    function valueForX(mx) {
+                                        const raw = (mx - grainTrackBox.padX) / grainTrackBox.usableW
+                                        const clamped = Math.max(0, Math.min(1, raw))
+                                        return Math.round(clamped * 20) / 20 // clean 5% steps
+                                    }
+
+                                    onPressed: (mouse) => {
+                                        const v = valueForX(mouse.x)
+                                        grainRow.liveVal = v
+                                        lastCommitted = v
+                                        backend.paperTextureIntensity = v
+                                    }
+                                    onPositionChanged: (mouse) => {
+                                        if (!pressed)
+                                            return
+                                        const v = valueForX(mouse.x)
+                                        grainRow.liveVal = v
+                                        if (Math.abs(v - lastCommitted) >= 0.049) {
+                                            lastCommitted = v
+                                            backend.paperTextureIntensity = v
+                                        }
+                                    }
+                                    onReleased: {
+                                        backend.paperTextureIntensity = grainRow.liveVal
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Lighting Card (3D Directional Light + Chiaroscuro Sunlight Shaft)
+                    GroupCard {
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.margins: 14
+                            Layout.topMargin: 10
+                            Layout.bottomMargin: 12
+                            spacing: 8
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                Text {
+                                    text: qsTr("Light direction")
+                                    color: theme.uiText
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Asymmetric 3D illumination across the spine, pages, and grain")
+                                    color: theme.uiMuted
+                                    font.pixelSize: 11
+                                    horizontalAlignment: Text.AlignLeft
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            RowLayout {
+                                LayoutMirroring.enabled: false
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { dir: 1, label: qsTr("Left") },
+                                        { dir: 0, label: qsTr("Top-Left") },
+                                        { dir: 2, label: qsTr("Top") },
+                                        { dir: 4, label: qsTr("Top-Right") },
+                                        { dir: 3, label: qsTr("Right") }
+                                    ]
+
+                                    delegate: Rectangle {
+                                        id: dirBtn
+                                        required property var modelData
+                                        readonly property bool selected: backend.lightDirection === modelData.dir
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 32
+                                        radius: 7
+                                        color: selected ? theme.surface : (dirH.hovered ? theme.surfaceRaised : "transparent")
+                                        border.color: selected ? theme.accent : theme.surfaceBorder
+                                        border.width: selected ? 1.5 : 1
+
+                                        HoverHandler { id: dirH }
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: dirBtn.modelData.label
+                                            color: dirBtn.selected ? theme.uiText : theme.uiMuted
+                                            font.pixelSize: 11
+                                            font.bold: dirBtn.selected
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: backend.lightDirection = dirBtn.modelData.dir
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        CardDivider {}
+
                         ToggleRow {
-                            title: qsTr("Paper texture")
-                            subtitle: qsTr("Subtle cotton-rag paper fibers and tooth")
-                            checked: backend.paperTexture
-                            onToggled: backend.togglePaperTexture()
+                            title: qsTr("Chiaroscuro sunlight")
+                            subtitle: qsTr("Dramatic diagonal window light beam across the open book")
+                            checked: backend.chiaroscuro
+                            onToggled: backend.toggleChiaroscuro()
                         }
                     }
 
@@ -648,7 +871,8 @@ Item {
                         }
                     }
 
-                    Item { Layout.fillHeight: true }
+                    Item { Layout.preferredHeight: 4 }
+                    }
                 }
 
                 // ============================================================

@@ -10,6 +10,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 uParams;     // (bell, dir, isDark, opacity)
     vec4 uShadowCol;  // (shR, shG, shB, passMode)
     vec4 uHiCol;      // (hiR, hiG, hiB, blurPx)
+    vec4 uLight;      // (Lx, Ly, Lz, chiaroscuro)
 } ubuf;
 
 layout(binding = 1) uniform sampler2D uFrontTex;
@@ -117,8 +118,11 @@ void main() {
 
     float d = dot(P - M, N);
 
-    // Overhead directional reading lamp in (N, Z) curl cross-section frame.
-    vec2 lightDir = normalize(vec2(-0.34, 0.94));
+    // Project live 3D book light direction onto the (N, Z) curl cross-section frame.
+    vec3 rawL = ubuf.uLight.xyz;
+    if (dot(rawL, rawL) < 0.01)
+        rawL = vec3(-0.56, -0.44, 0.70);
+    vec2 lightDir = normalize(vec2(dot(rawL.xy, N), max(0.28, rawL.z)));
     vec2 halfVec  = normalize(lightDir + vec2(0.0, 1.0));
 
     // Accumulate premultiplied layers bottom-to-top over the static base spread.
@@ -300,7 +304,7 @@ void main() {
             }
             float zNorm = clamp(zEst / max(1.0, 2.0 * R), 0.0, 1.0);
 
-            vec2 shOffset = (N * 0.26 + vec2(0.0, 0.11)) * zEst * (0.45 + 0.55 * bell);
+            vec2 shOffset = (N * 0.14 - rawL.xy * 0.34) * zEst * (0.45 + 0.55 * bell);
             vec2 pSh = P - shOffset;
             float dSh = dot(pSh - M, N);
 

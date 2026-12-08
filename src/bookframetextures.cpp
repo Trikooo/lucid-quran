@@ -245,10 +245,15 @@ QImage renderCoverBackdrop(int logicalW,
     const Vec3 keyLight     = pal.dark ? hexToLin(215, 224, 240) : hexToLin(248, 245, 238);
     const Vec3 ambTint      = pal.dark ? hexToLin(26, 34, 48)  : hexToLin(36, 48, 70);
 
-    // Overhead top-left reading lamp
-    constexpr float lxDir = -0.45f, lyDir = -0.58f, lzDir = 0.6789f;
+    // Unified 3D directional light vector from BookLighting (follows Settings -> Lighting!)
+    const BookLighting::Config lcfg = pal.lightingConfig();
+    const BookLighting::Vec3 L = BookLighting::lightVector(lcfg.direction);
+    const float lxDir = L.x, lyDir = L.y, lzDir = L.z;
     const float hLen = std::sqrt(lxDir * lxDir + lyDir * lyDir + (lzDir + 1.0f) * (lzDir + 1.0f));
     const float hxDir = lxDir / hLen, hyDir = lyDir / hLen, hzDir = (lzDir + 1.0f) / hLen;
+    // Directional desk cast shadow offset opposite to L (like reference book's deep side shadow!)
+    const float shOffX = -lxDir * 14.0f;
+    const float shOffY = -lyDir * 14.0f;
 
     // Spine joint half-width (where rigid boards end and flexible spine bridges between them)
     constexpr float kSpineJointX = 24.0f;
@@ -345,6 +350,14 @@ QImage renderCoverBackdrop(int logicalW,
 
             const float lx = (float(x) + 0.5f) * invDpr;
             const float dither = (hashFloat(x, y, 991u) - 0.5f) / 255.0f;
+            const float bookU = (lx - ox) / std::max(1.0f, ow);
+            const float bookV = (ly - oy) / std::max(1.0f, oh);
+            const BookLighting::ColorMul ch = BookLighting::evalChiaroscuroColorMul(
+                bookU, bookV, lcfg, pal.dark, isSepia);
+            // Convert sRGB chiaroscuro multiplier to linear light space for seamless page-to-cover match!
+            const float chLinR = ch.r * ch.r;
+            const float chLinG = ch.g * ch.g;
+            const float chLinB = ch.b * ch.b;
 
             Vec3 deskCol = deskInner;
             if (lx < ox && leftDeskW > 0.5f) {
@@ -354,15 +367,21 @@ QImage renderCoverBackdrop(int logicalW,
             } else {
                 deskCol = mix3(deskOuter, shLin, pal.dark ? 0.80f : 0.72f);
             }
+            if (lcfg.chiaroscuro) {
+                deskCol = { deskCol.r * chLinR, deskCol.g * chLinG, deskCol.b * chLinB };
+            }
 
             const float sdOut = boardSdfAt(lx, ly);
             const float boardCov = smoothstepf(0.65f, -0.65f, sdOut);
 
             if (boardCov < 0.999f) {
                 const float dDesk = std::max(0.0f, sdOut);
-                const float umbra = std::exp(-dDesk / 4.2f) * (pal.dark ? 0.55f : 0.32f);
-                const float penum = std::exp(-dDesk / 20.0f) * (pal.dark ? 0.32f : 0.15f);
-                deskCol = mix3(deskCol, shLin, clampf(umbra + penum, 0.0f, 0.86f));
+                // Directional cast shadow shifted opposite to light vector L (crisp umbra + soft penumbra)
+                const float sdCast = boardSdfAt(lx - shOffX, ly - shOffY);
+                const float castUmbra = smoothstepf(14.0f, -2.0f, sdCast) * (pal.dark ? 0.65f : 0.42f);
+                const float umbra = std::exp(-dDesk / 4.2f) * (pal.dark ? 0.55f : 0.30f);
+                const float penum = std::exp(-dDesk / 22.0f) * (pal.dark ? 0.30f : 0.14f);
+                deskCol = mix3(deskCol, shLin, clampf(std::max(castUmbra, umbra + penum), 0.0f, 0.90f));
             }
 
             if (boardCov <= 0.001f) {
@@ -409,12 +428,12 @@ QImage renderCoverBackdrop(int logicalW,
             const float ambScale = pal.dark ? 0.46f : 0.42f;
 
             Vec3 col;
-            col.r = albedo.r * (ambTint.r * ambScale * ao + keyLight.r * diffTerm)
-                  + keyLight.r * (specNorm * (f0 + (1.0f - f0) * fresPow) + rim);
-            col.g = albedo.g * (ambTint.g * ambScale * ao + keyLight.g * diffTerm)
-                  + keyLight.g * (specNorm * (f0 + (1.0f - f0) * fresPow) + rim);
-            col.b = albedo.b * (ambTint.b * ambScale * ao + keyLight.b * diffTerm)
-                  + keyLight.b * (specNorm * (f0 + (1.0f - f0) * fresPow) + rim);
+            col.r = (albedo.r * (ambTint.r * ambScale * ao + keyLight.r * diffTerm)
+                  + keyLight.r * (specNorm * (f0 + (1.0f - f0) * fresPow) + rim)) * chLinR;
+            col.g = (albedo.g * (ambTint.g * ambScale * ao + keyLight.g * diffTerm)
+                  + keyLight.g * (specNorm * (f0 + (1.0f - f0) * fresPow) + rim)) * chLinG;
+            col.b = (albedo.b * (ambTint.b * ambScale * ao + keyLight.b * diffTerm)
+                  + keyLight.b * (specNorm * (f0 + (1.0f - f0) * fresPow) + rim)) * chLinB;
 
             col = mix3(deskCol, col, boardCov);
             row[x] = packPremulRGBA(col.r, col.g, col.b, 1.0f, dither);
@@ -473,8 +492,27 @@ QImage renderForeEdgeStack(bool isLeft,
     constexpr float kBotStart = 3.80f;
     constexpr float kBotEnd   = 7.8f;
 
+    // Unified directional lighting on the fanned fore-edge stack:
+    // The stack facing the light (e.g. left stack when L.x < 0) catches warm direct raking light,
+    // while the far stack sits in deeper sculptural shadow — matching ref_book.jpeg!
+    const BookLighting::Config lcfg = pal.lightingConfig();
+    const BookLighting::Vec3 L = BookLighting::lightVector(lcfg.direction);
+    // Outward normal of the stepped fore-edge slope: left stack tilts left (-0.52, 0, 0.85), right tilts right (+0.52, 0, 0.85)
+    const float stackNx = isLeft ? -0.52f : 0.52f;
+    const float stackNz = 0.854f;
+    const float stackNdotL = std::max(0.0f, stackNx * L.x + stackNz * L.z);
+    const float flatNdotL = std::max(0.18f, L.z);
+    const float dirStackMul = clampf(0.46f + 0.54f * (stackNdotL / flatNdotL), 0.52f, 1.24f);
+    const float stackBookU = isLeft ? 0.025f : 0.975f;
+
     for (int y = 0; y < ph; ++y) {
         const float ly = (float(y) + 0.5f) * invDpr;
+        const float bookV = 0.03f + 0.94f * clampf(ly / std::max(1.0f, hLog), 0.0f, 1.0f);
+        const BookLighting::ColorMul ch = BookLighting::evalChiaroscuroColorMul(
+            stackBookU, bookV, lcfg, pal.dark, isSepia);
+        const float chLinR = ch.r * ch.r;
+        const float chLinG = ch.g * ch.g;
+        const float chLinB = ch.b * ch.b;
         auto *row = reinterpret_cast<uint32_t *>(img.scanLine(y));
 
         for (int x = 0; x < pw; ++x) {
@@ -538,6 +576,11 @@ QImage renderForeEdgeStack(bool isLeft,
 
             // Deepest sheets blend gently into cover-board contact shadow
             col = mix3(col, boardSh, smoothstepf(0.86f, 1.0f, t) * 0.45f);
+
+            // Apply physical directional stack illumination + unified chiaroscuro shaft!
+            // Linear space: dirStackMul^2 roughly matches sRGB visual contrast cleanly.
+            const float dirLin = dirStackMul * dirStackMul;
+            col = { col.r * dirLin * chLinR, col.g * dirLin * chLinG, col.b * dirLin * chLinB };
 
             const float dither = (hashFloat(x, y, 0xAA1u) - 0.5f) / 255.0f;
             row[x] = packPremulRGBA(col.r, col.g, col.b, cov, dither);

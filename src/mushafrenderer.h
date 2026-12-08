@@ -9,6 +9,8 @@
 #include <QVariantMap>
 #include <QVector>
 
+#include "booklighting.h"
+
 // Renders one undecorated Madinah mushaf page into a HiDPI QImage (for GPU
 // texture upload and Apple Books page-curl rendering) and returns word hitboxes.
 class MushafRenderer {
@@ -48,6 +50,13 @@ public:
         bool tajweed = false;
         bool tajweedLegend = false;
         bool paperTexture = true;
+        float paperTextureIntensity = 0.65f;
+        int lightDirection = BookLighting::TopLeft;
+        bool chiaroscuro = true;
+
+        BookLighting::Config lightingConfig() const {
+            return { lightDirection, chiaroscuro, paperTexture ? paperTextureIntensity : 0.0f };
+        }
     };
 
     // Single-buffer zero-swizzle fast path (directly produces GPU-ready RGBA8888_Premultiplied

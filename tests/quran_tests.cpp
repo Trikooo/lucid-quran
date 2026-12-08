@@ -430,6 +430,9 @@ void QuranTests::tajweedLegendPersistence()
         QVERIFY(!b.tajweed());
         QVERIFY(!b.tajweedLegend());
         QVERIFY(b.paperTexture());
+        QVERIFY(qAbs(b.paperTextureIntensity() - 0.65) < 0.01);
+        QCOMPARE(b.lightDirection(), 0);
+        QVERIFY(b.chiaroscuro());
 
         // First time enabling Tajweed colors -> carved legend appears automatically!
         b.toggleTajweed();
@@ -465,14 +468,26 @@ void QuranTests::tajweedLegendPersistence()
         b.toggleTajweedLegend();
         QVERIFY(!b.tajweedLegend());
         b.setPaperTexture(false);
+        b.setLightDirection(4);
+        b.setChiaroscuro(false);
     }
 
-    // Reopen persisted state: Tajweed ON, legend OFF (remembered), paperTexture OFF.
+    // Reopen persisted state: Tajweed ON, legend OFF (remembered), paperTexture OFF, TopRight, chiaroscuro OFF.
     {
         Backend b(":/data/mushaf.json", state.path());
         QVERIFY(b.tajweed());
         QVERIFY(!b.tajweedLegend());
         QVERIFY(!b.paperTexture());
+        QVERIFY(b.paperTextureIntensity() < 0.01);
+        QCOMPARE(b.lightDirection(), 4);
+        QVERIFY(!b.chiaroscuro());
+
+        // Set fractional paper grain intensity and verify persistence.
+        b.setPaperTextureIntensity(0.45);
+        QVERIFY(b.paperTexture());
+        QVERIFY(qAbs(b.paperTextureIntensity() - 0.45) < 0.01);
+        b.toggleChiaroscuro();
+        QVERIFY(b.chiaroscuro());
 
         // Toggling colors OFF then ON still remembers user's OFF choice after restart!
         b.toggleTajweed();
@@ -481,6 +496,12 @@ void QuranTests::tajweedLegendPersistence()
         b.toggleTajweed();
         QVERIFY(b.tajweed());
         QVERIFY(!b.tajweedLegend());
+    }
+
+    {
+        Backend b(":/data/mushaf.json", state.path());
+        QVERIFY(qAbs(b.paperTextureIntensity() - 0.45) < 0.01);
+        QVERIFY(b.chiaroscuro());
     }
 }
 

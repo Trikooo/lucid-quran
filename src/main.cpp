@@ -79,6 +79,9 @@ int main(int argc, char *argv[]) {
     QCommandLineOption windPreviewOption("wind-preview", "Freeze a multi-sheet wind-riffle frame.");
     QCommandLineOption themeDirOption("theme-dir", "Override Omarchy theme directory.", "dir");
     QCommandLineOption langFileOption("lang-file", "Override Omarchy language file.", "file");
+    QCommandLineOption lightOption("light", "Light direction 0..4 (0=TopLeft,1=Left,2=Top,3=Right,4=TopRight).", "dir");
+    QCommandLineOption noChiaroscuroOption("no-chiaroscuro", "Disable chiaroscuro sunlight shaft.");
+    QCommandLineOption grainOption("grain", "Paper grain intensity 0..100.", "pct");
     overlayOption.setFlags(QCommandLineOption::HiddenFromHelp);
     selectOption.setFlags(QCommandLineOption::HiddenFromHelp);
     queryOption.setFlags(QCommandLineOption::HiddenFromHelp);
@@ -86,6 +89,9 @@ int main(int argc, char *argv[]) {
     windPreviewOption.setFlags(QCommandLineOption::HiddenFromHelp);
     themeDirOption.setFlags(QCommandLineOption::HiddenFromHelp);
     langFileOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    lightOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    noChiaroscuroOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    grainOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(pageOption);
     parser.addOption(singleOption);
     parser.addOption(fullscreenOption);
@@ -100,6 +106,9 @@ int main(int argc, char *argv[]) {
     parser.addOption(windPreviewOption);
     parser.addOption(themeDirOption);
     parser.addOption(langFileOption);
+    parser.addOption(lightOption);
+    parser.addOption(noChiaroscuroOption);
+    parser.addOption(grainOption);
     parser.process(app);
 
     const QString screenshot = parser.value(screenshotOption);
@@ -161,6 +170,20 @@ int main(int argc, char *argv[]) {
     }
     if (parser.isSet(selectOption))
         backend.selectVerse(parser.value(selectOption));
+    if (parser.isSet(lightOption)) {
+        bool ok = false;
+        const int dir = parser.value(lightOption).toInt(&ok);
+        if (ok)
+            backend.setLightDirection(dir);
+    }
+    if (parser.isSet(noChiaroscuroOption))
+        backend.setChiaroscuro(false);
+    if (parser.isSet(grainOption)) {
+        bool ok = false;
+        const double pct = parser.value(grainOption).toDouble(&ok);
+        if (ok)
+            backend.setPaperTextureIntensity(pct / 100.0);
+    }
 
     KeyRouter keyRouter;
     keyRouter.loadCustomBindings(backend.savedShortcuts());

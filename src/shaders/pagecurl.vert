@@ -12,6 +12,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 uParams;     // (bell, dir, isDark, opacity)
     vec4 uShadowCol;  // (shR, shG, shB, 0)
     vec4 uHiCol;      // (hiR, hiG, hiB, 0)
+    vec4 uLight;      // (Lx, Ly, Lz, chiaroscuro)
 } ubuf;
 
 void main() {
