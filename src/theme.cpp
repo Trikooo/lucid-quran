@@ -131,9 +131,9 @@ QString Theme::paperEdge() const {
 
 QString Theme::ink() const {
     switch (m_paperMode) {
-    case Night: return "#e8e3d6";
-    case Sepia: return "#221b12";
-    default: return "#1a1712";
+    case Night: return "#ded8ca";
+    case Sepia: return "#352b20";
+    default: return "#2c2720";
     }
 }
 

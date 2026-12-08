@@ -41,7 +41,7 @@ public:
     struct Palette {
         QColor paper = QColor("#f8f3e6");
         QColor paperEdge = QColor("#efe7d4");
-        QColor ink = QColor("#1a1712");
+        QColor ink = QColor("#2c2720");
         QColor subtle = QColor("#6d6455");
         QColor accent = QColor("#d4a853");
         bool dark = false;
