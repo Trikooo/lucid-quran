@@ -271,6 +271,16 @@ void Backend::setSinglePage(bool single) {
     scheduleSave();
 }
 
+void Backend::setCompactViewport(bool compact) {
+    if (compact == m_compactViewport)
+        return;
+    const bool prevEffective = singlePage();
+    m_compactViewport = compact;
+    emit viewModeChanged();
+    if (singlePage() != prevEffective)
+        emit changed();
+}
+
 void Backend::toggleViewMode() {
     setSinglePage(!m_singlePage);
 }
@@ -336,7 +346,7 @@ int Backend::spreadStartFor(int page) const {
 }
 
 bool Backend::inVisibleView(int page) const {
-    if (m_singlePage)
+    if (singlePage())
         return page == m_page;
     const int start = spreadStartFor(m_page);
     return page == start || page == start + 1;
@@ -351,8 +361,9 @@ int Backend::firstPageOfJuz(int juz) const {
 QString Backend::pageLabel() const {
     if (m_pages.isEmpty())
         return {};
-    const int start = m_singlePage ? m_page : spreadStartFor(m_page);
-    const int left = (!m_singlePage && start + 1 <= m_pages.size()) ? start + 1 : 0;
+    const bool single = singlePage();
+    const int start = single ? m_page : spreadStartFor(m_page);
+    const int left = (!single && start + 1 <= m_pages.size()) ? start + 1 : 0;
     return left ? QString("%1–%2").arg(start).arg(left) : QString::number(start);
 }
 
@@ -377,8 +388,9 @@ int Backend::juz() const {
 QVariantMap Backend::spread() const {
     if (m_pages.isEmpty())
         return {};
-    const int start = m_singlePage ? m_page : spreadStartFor(m_page);
-    const int left = (!m_singlePage && start + 1 <= m_pages.size()) ? start + 1 : 0;
+    const bool single = singlePage();
+    const int start = single ? m_page : spreadStartFor(m_page);
+    const int left = (!single && start + 1 <= m_pages.size()) ? start + 1 : 0;
     QVariantMap map;
     map.insert("start", start);
     map.insert("right", pageMap(start));
@@ -653,8 +665,9 @@ bool Backend::navigateTo(int targetPage, bool clearSelection, bool recordJump) {
         return false;
     const int bounded = qBound(1, targetPage, m_pages.size());
     const int oldPage = m_page;
-    const int oldView = m_singlePage ? oldPage : spreadStartFor(oldPage);
-    const int newView = m_singlePage ? bounded : spreadStartFor(bounded);
+    const bool single = singlePage();
+    const int oldView = single ? oldPage : spreadStartFor(oldPage);
+    const int newView = single ? bounded : spreadStartFor(bounded);
 
     if (clearSelection && !m_selectedKey.isEmpty()) {
         m_selectedKey.clear();
@@ -678,7 +691,7 @@ bool Backend::navigateTo(int targetPage, bool clearSelection, bool recordJump) {
 bool Backend::nextTurn() {
     if (m_pages.isEmpty())
         return false;
-    const int target = m_singlePage ? m_page + 1 : spreadStartFor(m_page) + 2;
+    const int target = singlePage() ? m_page + 1 : spreadStartFor(m_page) + 2;
     if (target > m_pages.size())
         return false;
     return navigateTo(target, true, false);
@@ -687,7 +700,7 @@ bool Backend::nextTurn() {
 bool Backend::previousTurn() {
     if (m_pages.isEmpty())
         return false;
-    const int target = m_singlePage ? m_page - 1 : spreadStartFor(m_page) - 2;
+    const int target = singlePage() ? m_page - 1 : spreadStartFor(m_page) - 2;
     if (target < 1)
         return false;
     return navigateTo(target, true, false);

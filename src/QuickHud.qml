@@ -62,7 +62,7 @@ Item {
         readonly property color fgColor: btn.active ? theme.accentForeground
                                        : (btn.subtle ? theme.uiMuted : theme.uiText)
 
-        width: label !== "" ? (contentRow.implicitWidth + 18) : 28
+        width: label !== "" ? (contentRow.implicitWidth + (root.availableZoneWidth < 520 ? 10 : 18)) : 28
         height: 28
         anchors.verticalCenter: parent.verticalCenter
         radius: 7
@@ -128,7 +128,7 @@ Item {
         Row {
             id: barRow
             anchors.centerIn: parent
-            spacing: 4
+            spacing: root.availableZoneWidth < 520 ? 2 : 4
 
             // Chunk 1: Navigate
             HudButton {

@@ -152,6 +152,7 @@ private:
     };
 
     struct BookMetrics {
+        QRectF outerRect;       // physical leather-bound book frame (centered on ultrawides)
         QRectF innerRect;       // open paper area (left + right leaves)
         qreal leafW = 0;
         qreal leafH = 0;

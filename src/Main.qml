@@ -8,8 +8,8 @@ ApplicationWindow {
     id: win
     width: 1380
     height: 900
-    minimumWidth: 760
-    minimumHeight: 560
+    minimumWidth: 420
+    minimumHeight: 420
     visible: true
     visibility: startFullscreen ? Window.FullScreen : Window.Windowed
     color: theme.paper
@@ -22,6 +22,14 @@ ApplicationWindow {
         property: "settledPageLabel"
         value: backend.pageLabel
         when: !win.flipping
+    }
+
+    // Automatically switch to single-page reader on narrow / portrait split windows
+    // without overwriting the user's saved two-page spread preference.
+    Binding {
+        target: backend
+        property: "compactViewport"
+        value: win.width < 920 || (win.height > 0 && (win.width / win.height) < 1.05)
     }
 
     Material.theme: theme.isDark ? Material.Dark : Material.Light
@@ -289,7 +297,7 @@ ApplicationWindow {
         function onOpenTajweedLegend()   { win.openTajweedLegend() }
         function onCyclePaperMode()      { win.clearPendingMotion(); theme.cyclePaperMode(); win.showToast(theme.paperModeName) }
         function onToggleTajweed()       { win.clearPendingMotion(); backend.toggleTajweed(); win.showToast(backend.tajweed ? qsTr("Tajweed colors on · R for legend") : qsTr("Tajweed colors off")) }
-        function onToggleViewMode()      { win.clearPendingMotion(); backend.toggleViewMode(); win.showToast(backend.singlePage ? qsTr("Single page") : qsTr("Two-page spread")) }
+        function onToggleViewMode()      { win.clearPendingMotion(); backend.toggleViewMode(); win.showToast(backend.compactViewport && !backend.userSinglePage ? qsTr("Two-page saved (single page while narrow)") : (backend.singlePage ? qsTr("Single page") : qsTr("Two-page spread"))) }
         function onToggleStatus()        { win.clearPendingMotion(); win.statusVisible = !win.statusVisible; if (win.statusVisible) statusAutoHide.restart() }
         function onToggleFullscreen()    { win.toggleFullscreen() }
         function onTogglePerfHud()       { win.showPerfHud = !win.showPerfHud }
@@ -534,12 +542,13 @@ ApplicationWindow {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 12 + win.bottomStackOffset
-            width: Math.min(parent.width - 36, ayahContent.implicitWidth + 24)
+            width: Math.min(parent.width - 24, ayahContent.implicitWidth + 24)
             height: 36
             radius: 18
             color: theme.surface
             border.color: theme.surfaceBorder
             border.width: 1
+            clip: true
             opacity: active ? 0.96 : 0
             visible: opacity > 0
             z: 89
@@ -549,7 +558,7 @@ ApplicationWindow {
             Row {
                 id: ayahContent
                 anchors.centerIn: parent
-                spacing: 8
+                spacing: win.width < 540 ? 4 : 8
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -578,7 +587,7 @@ ApplicationWindow {
                         id: tafChipRow
                         anchors.centerIn: parent
                         spacing: 5
-                        Kbd { text: "Enter"; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                        Kbd { visible: win.width >= 540; text: "Enter"; compact: true; anchors.verticalCenter: parent.verticalCenter }
                         Text { text: qsTr("Tafsir"); color: theme.uiText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                     }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.openTafsir() }
@@ -596,7 +605,7 @@ ApplicationWindow {
                         id: audChipRow
                         anchors.centerIn: parent
                         spacing: 5
-                        Kbd { keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleAudio") : ["P"]; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                        Kbd { visible: win.width >= 540; keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleAudio") : ["P"]; compact: true; anchors.verticalCenter: parent.verticalCenter }
                         Text { text: qsTr("Listen"); color: theme.uiText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                     }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.toggleAudioAction() }
@@ -614,7 +623,7 @@ ApplicationWindow {
                         id: bmChipRow
                         anchors.centerIn: parent
                         spacing: 5
-                        Kbd { keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleBookmark") : ["M"]; compact: true; anchors.verticalCenter: parent.verticalCenter }
+                        Kbd { visible: win.width >= 540; keys: (keyRouter.shortcutEntries.length >= 0) ? keyRouter.keysFor("toggleBookmark") : ["M"]; compact: true; anchors.verticalCenter: parent.verticalCenter }
                         Text { text: ayahActionPill.latchedSaved ? qsTr("Saved") : qsTr("Save"); color: ayahActionPill.latchedSaved ? theme.accent : theme.uiText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                     }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.toggleBookmarkAction() }
@@ -628,12 +637,13 @@ ApplicationWindow {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 12 + win.bottomStackOffset
-            width: Math.min(parent.width - 36, statusText.implicitWidth + 28)
+            width: Math.min(parent.width - 24, statusText.implicitWidth + 28)
             height: 34
             radius: 17
             color: theme.surface
             border.color: theme.surfaceBorder
             border.width: 1
+            clip: true
             opacity: (!win.overlayOpen && !win.audioBarShown && !win.quickHudVisible
                       && win.toastText === "" && backend.selectedKey === "" && win.statusVisible) ? 0.95 : 0
             visible: opacity > 0

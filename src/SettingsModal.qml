@@ -192,8 +192,8 @@ Item {
     Rectangle {
         id: card
         anchors.centerIn: parent
-        width: Math.min(parent.width - 56, 720)
-        height: Math.min(parent.height - 56, 510)
+        width: Math.min(parent.width - 24, 720)
+        height: Math.min(parent.height - 24, 510)
         radius: Math.max(10, Math.min(12, theme.panelRadius))
         color: theme.surface
         border.color: theme.surfaceBorder
@@ -208,7 +208,7 @@ Item {
 
             // -------- LEFT CATEGORY SIDEBAR --------
             Rectangle {
-                Layout.preferredWidth: 172
+                Layout.preferredWidth: card.width < 600 ? 128 : 172
                 Layout.fillHeight: true
                 color: theme.surfaceRaised
 
@@ -521,7 +521,7 @@ Item {
                                     delegate: Rectangle {
                                         id: layBtn
                                         required property var modelData
-                                        readonly property bool selected: backend.singlePage === modelData.single
+                                        readonly property bool selected: backend.userSinglePage === modelData.single
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 34
                                         radius: 7
@@ -546,6 +546,15 @@ Item {
                                         }
                                     }
                                 }
+                            }
+
+                            Text {
+                                visible: backend.compactViewport && !backend.userSinglePage
+                                Layout.fillWidth: true
+                                text: qsTr("Window is narrow — showing single page automatically.")
+                                color: theme.uiMuted
+                                font.pixelSize: 11
+                                wrapMode: Text.Wrap
                             }
                         }
 

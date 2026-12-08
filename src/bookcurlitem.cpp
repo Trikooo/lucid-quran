@@ -951,27 +951,36 @@ BookCurlItem::BookMetrics BookCurlItem::computeMetrics() const {
 
     if (single) {
         // Dedicated single-page reader layout: center one standalone Mushaf page at authentic
-        // portrait book proportions (~0.71 aspect ratio) with calm desk margins and zero gutter!
+        // portrait book proportions (~0.715 aspect ratio) with calm desk margins and zero gutter!
         m.coverRimX = 0.0;
         m.coverRimY = 0.0;
         m.leftStackW = 0.0;
         m.rightStackW = 0.0;
         const qreal leafH = qMax(40.0, h);
-        const qreal leafW = qBound(40.0, qMin(w - 24.0, leafH * 0.715), w);
+        const qreal sidePad = (w < 560.0) ? qMin(12.0, w * 0.02) : 24.0;
+        const qreal leafW = qBound(40.0, qMin(w - sidePad, leafH * 0.715), w);
         const qreal innerLeft = (w - leafW) * 0.5;
         m.innerRect = QRectF(innerLeft, 0.0, leafW, leafH);
+        m.outerRect = m.innerRect;
         m.leafW = leafW;
         m.leafH = leafH;
         return m;
     }
+
+    // Two-page spread: preserve full-bleed on standard 16:10 screens while capping physical
+    // book width on ultrawide monitors and horizontal splits (~1.64:1 max spread aspect).
+    const qreal maxOuterW = h * 1.64;
+    const qreal outerW = qMin(w, maxOuterW);
+    const qreal outerLeft = (w - outerW) * 0.5;
+    m.outerRect = QRectF(outerLeft, 0.0, outerW, h);
 
     m.coverRimX = 6.0;
     m.coverRimY = 5.0;
     m.leftStackW = 5.0 + 15.0 * (1.0 - progress);
     m.rightStackW = 5.0 + 15.0 * progress;
 
-    const qreal innerLeft = m.coverRimX + m.leftStackW;
-    const qreal innerRight = w - m.coverRimX - m.rightStackW;
+    const qreal innerLeft = outerLeft + m.coverRimX + m.leftStackW;
+    const qreal innerRight = outerLeft + outerW - m.coverRimX - m.rightStackW;
     const qreal innerTop = m.coverRimY;
     const qreal innerBottom = h - m.coverRimY;
 
@@ -2584,19 +2593,44 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
                                 QColor(shR, shG, shB, pal.dark ? 90 : 32));
             }
         } else {
+            const qreal ox = m.outerRect.left();
+            const qreal ow = m.outerRect.width();
+            const qreal oright = m.outerRect.right();
+            const qreal rightDeskW = qMax(0.0, w - oright);
+
+            // Ultrawide / horizontal-split reading desk backdrop + soft flanking shadows
+            if (ox > 0.5 || rightDeskW > 0.5) {
+                const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
+                const QColor deskOuter = pal.dark ? QColor("#090a0d") : (isSepia ? QColor("#cbbda3") : QColor("#d7cebc"));
+                const QColor deskInner = pal.dark ? QColor("#0e1016") : (isSepia ? QColor("#d6c9b1") : QColor("#e2dacb"));
+                if (ox > 0.5)
+                    appendHGradRect(fv, QRectF(0, 0, ox, h), deskOuter, deskInner);
+                if (rightDeskW > 0.5)
+                    appendHGradRect(fv, QRectF(oright, 0, rightDeskW, h), deskInner, deskOuter);
+
+                const qreal shW = qMin(26.0, qMax(ox, rightDeskW));
+                const int dropA = pal.dark ? 130 : 58;
+                if (ox > 1.0)
+                    appendHGradRect(fv, QRectF(ox - shW, 0, shW, h),
+                                    QColor(shR, shG, shB, 0), QColor(shR, shG, shB, dropA));
+                if (rightDeskW > 1.0)
+                    appendHGradRect(fv, QRectF(oright, 0, shW, h),
+                                    QColor(shR, shG, shB, dropA), QColor(shR, shG, shB, 0));
+            }
+
             const QColor coverDark = pal.dark ? QColor("#090a0e") : QColor("#241b13");
             const QColor coverMid = pal.dark ? QColor("#151821") : QColor("#3d2e20");
             const QColor coverBevel = pal.dark ? QColor("#232736") : QColor("#594430");
-            appendSolidRect(fv, QRectF(0, 0, w, h), coverDark);
-            appendSolidRect(fv, QRectF(1.5, 1.5, w - 3.0, h - 3.0), coverMid);
-            appendSolidRect(fv, QRectF(3.5, 3.5, w - 7.0, h - 7.0), coverBevel);
+            appendSolidRect(fv, QRectF(ox, 0, ow, h), coverDark);
+            appendSolidRect(fv, QRectF(ox + 1.5, 1.5, ow - 3.0, h - 3.0), coverMid);
+            appendSolidRect(fv, QRectF(ox + 3.5, 3.5, ow - 7.0, h - 7.0), coverBevel);
 
-            const QRectF paperBlockRect(m.coverRimX, m.coverRimY, w - m.coverRimX * 2, h - m.coverRimY * 2);
+            const QRectF paperBlockRect(ox + m.coverRimX, m.coverRimY, ow - m.coverRimX * 2, h - m.coverRimY * 2);
             appendSolidRect(fv, paperBlockRect, pal.paperEdge);
 
             // Left stacked page-block edges.
             {
-                const QRectF leftStack(m.coverRimX, m.coverRimY, m.leftStackW, m.leafH);
+                const QRectF leftStack(ox + m.coverRimX, m.coverRimY, m.leftStackW, m.leafH);
                 const QColor outerTone = pal.dark ? QColor("#0d0f15") : QColor("#cbbba0");
                 const QColor midTone = pal.dark ? QColor("#171a23") : QColor("#e3d6be");
                 const QColor innerTone = pal.dark ? QColor("#1f232e") : QColor("#f2ead8");
@@ -2610,7 +2644,7 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
                 const QColor lineCol = pal.dark ? QColor(255, 255, 255, 18) : QColor(74, 56, 32, 54);
                 const QColor hiCol = pal.dark ? QColor(0, 0, 0, 45) : QColor(255, 252, 244, 70);
                 for (int i = 1; i < layers; ++i) {
-                    const qreal lx = m.coverRimX + (m.leftStackW * i) / layers;
+                    const qreal lx = ox + m.coverRimX + (m.leftStackW * i) / layers;
                     appendSolidRect(fv, QRectF(lx, m.coverRimY + 1, 1.0, m.leafH - 2), lineCol);
                     appendSolidRect(fv, QRectF(lx + 1.0, m.coverRimY + 1, 0.7, m.leafH - 2), hiCol);
                 }
@@ -2642,9 +2676,9 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
                                 QColor(shR, shG, shB, pal.dark ? 84 : 42), QColor(shR, shG, shB, 0));
             }
 
-            appendSolidRect(fv, QRectF(m.coverRimX, m.coverRimY, w - m.coverRimX * 2, 1.5),
+            appendSolidRect(fv, QRectF(ox + m.coverRimX, m.coverRimY, ow - m.coverRimX * 2, 1.5),
                             QColor(shR, shG, shB, pal.dark ? 95 : 42));
-            appendSolidRect(fv, QRectF(m.coverRimX, h - m.coverRimY - 1.5, w - m.coverRimX * 2, 1.5),
+            appendSolidRect(fv, QRectF(ox + m.coverRimX, h - m.coverRimY - 1.5, ow - m.coverRimX * 2, 1.5),
                             QColor(shR, shG, shB, pal.dark ? 115 : 52));
         }
 

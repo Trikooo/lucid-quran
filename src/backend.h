@@ -23,6 +23,8 @@ class Backend : public QObject {
     Q_PROPERTY(int totalPages READ totalPages CONSTANT)
     Q_PROPERTY(double progress READ progress NOTIFY changed)
     Q_PROPERTY(bool singlePage READ singlePage WRITE setSinglePage NOTIFY viewModeChanged)
+    Q_PROPERTY(bool userSinglePage READ userSinglePage NOTIFY viewModeChanged)
+    Q_PROPERTY(bool compactViewport READ compactViewport WRITE setCompactViewport NOTIFY viewModeChanged)
     Q_PROPERTY(bool tajweed READ tajweed WRITE setTajweed NOTIFY tajweedChanged)
     Q_PROPERTY(bool tajweedLegend READ tajweedLegend WRITE setTajweedLegend NOTIFY tajweedLegendChanged)
     Q_PROPERTY(bool paperTexture READ paperTexture WRITE setPaperTexture NOTIFY paperTextureChanged)
@@ -50,8 +52,11 @@ public:
     int page() const { return m_page; }
     int totalPages() const { return m_pages.size(); }
     double progress() const { return m_pages.isEmpty() ? 0.0 : double(m_page) / double(m_pages.size()); }
-    bool singlePage() const { return m_singlePage; }
+    bool singlePage() const { return m_singlePage || m_compactViewport; }
+    bool userSinglePage() const { return m_singlePage; }
+    bool compactViewport() const { return m_compactViewport; }
     void setSinglePage(bool single);
+    void setCompactViewport(bool compact);
     bool tajweed() const { return m_tajweed; }
     void setTajweed(bool enabled);
     Q_INVOKABLE void toggleTajweed();
@@ -213,6 +218,7 @@ private:
     QString m_error;
     int m_page = 1;
     bool m_singlePage = false;
+    bool m_compactViewport = false;
     bool m_tajweed = false;
     bool m_tajweedLegend = false;
     bool m_tajweedLegendPreferred = true;

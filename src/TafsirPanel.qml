@@ -19,14 +19,16 @@ Item {
 
     readonly property bool isWideSpread: !backend.singlePage && width >= 1000
     readonly property bool isSingleSplit: backend.singlePage && width >= 1020
+    readonly property int bookOuterWidth: Math.round(Math.min(width, height * 1.64))
+    readonly property int bookLeftX: Math.round((width - bookOuterWidth) * 0.5)
     readonly property int activePageNum: (backend.selectedVerse && backend.selectedVerse.page)
                                          ? backend.selectedVerse.page : backend.page
     readonly property bool dockRight: isWideSpread && (activePageNum % 2 === 0)
-    readonly property int panelWidth: isWideSpread ? (Math.round(width * 0.5) - 24)
+    readonly property int panelWidth: isWideSpread ? Math.max(320, Math.round(bookOuterWidth * 0.5) - 24)
                                     : (isSingleSplit ? Math.min(540, Math.round(width * 0.44))
-                                                     : Math.min(width - 32, 640))
+                                                     : Math.min(width - 24, 640))
     readonly property int panelX: isWideSpread
-                                  ? (dockRight ? (Math.round(width * 0.5) + 8) : 16)
+                                  ? (dockRight ? (Math.round(width * 0.5) + 8) : (bookLeftX + 16))
                                   : (isSingleSplit ? 16 : Math.round((width - panelWidth) * 0.5))
 
     signal closed()

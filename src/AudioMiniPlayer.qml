@@ -22,7 +22,7 @@ Item {
     signal tafsirRequested()
     signal bookmarkRequested()
 
-    readonly property int barWidth: Math.min(availableZoneWidth - 24, Math.max(360, row.implicitWidth + 24))
+    readonly property int barWidth: Math.min(availableZoneWidth - 24, Math.max(240, row.implicitWidth + 24))
     readonly property int availableZoneWidth: tafsirOpen && tafsirWideSpread
                                               ? Math.round(width * 0.5)
                                               : (tafsirOpen && tafsirSingleSplit
@@ -49,6 +49,7 @@ Item {
         color: theme.surface
         border.color: theme.surfaceBorder
         border.width: 1
+        clip: true
 
         Behavior on x { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
