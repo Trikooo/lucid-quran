@@ -2459,6 +2459,12 @@ void BookCurlItem::mouseReleaseEvent(QMouseEvent *event) {
         return;
     }
 
+    // Decay velocity cleanly if the user paused before releasing (prevents stale/jitter velocity
+    // from cancelling an already-crossed page turn on mouse release!).
+    const qint64 sinceLastMoveMs = m_frameClock.elapsed() - m_lastMoveMs;
+    const qreal velDecay = (sinceLastMoveMs > 90) ? 0.0 : qBound(0.0, 1.0 - qreal(sinceLastMoveMs) / 90.0, 1.0);
+    const QPointF effectiveVel = m_dragVel * velDecay;
+
     ActiveCurl *active = nullptr;
     for (int i = m_curls.size() - 1; i >= 0; --i) {
         if (m_curls[i].interactive) {
@@ -2473,11 +2479,14 @@ void BookCurlItem::mouseReleaseEvent(QMouseEvent *event) {
 
         const qreal span = c.single ? m.leafW : m.leafW * 2.0;
         const qreal fwdSpan = qMax(80.0, (c.dir > 0) ? (span - c.dragAnchorX) : c.dragAnchorX);
-        const qreal dirVel = m_dragVel.x() * qreal(c.dir);
+        const qreal dirVel = effectiveVel.x() * qreal(c.dir);
         c.phaseVel = qBound(-4.5, dirVel / fwdSpan, 4.5);
 
         const bool flickForward = dirVel > 240.0;
-        const bool flickBack = dirVel < -220.0;
+        // Require a stronger intentional backward flick once the page is already past halfway
+        // so a tiny release jitter never snaps an 80%-turned page back to the start.
+        const qreal backThresh = (c.phase > 0.55) ? -650.0 : -240.0;
+        const bool flickBack = dirVel < backThresh;
         c.commitOnFinish = !flickBack && (c.phase > 0.32 || flickForward);
         c.springTarget = c.commitOnFinish ? 1.0 : 0.0;
 
