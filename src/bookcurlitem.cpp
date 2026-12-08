@@ -2824,14 +2824,12 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         } else {
             const QPointF V = c.fingerLocal - c.grabLocal;
             const qreal dist = std::hypot(V.x(), V.y());
-            if (dist < 1.0)
-                continue;
 
             bell = std::sin(p * kPi);
             const qreal tStraight = qBound(0.0, (c.phase - 0.35) / 0.60, 1.0);
             const qreal straighten = tStraight * tStraight * (3.0 - 2.0 * tStraight);
-            const QPointF rawN(V.x() / dist, V.y() / dist);
             const QPointF idealN(qreal(c.dir), 0.0);
+            const QPointF rawN = (dist >= 1.0) ? QPointF(V.x() / dist, V.y() / dist) : idealN;
             N = rawN * (1.0 - straighten * 0.96) + idealN * (straighten * 0.96);
             const qreal nLen = std::hypot(N.x(), N.y());
             if (nLen > 1e-4)
