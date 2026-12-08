@@ -27,18 +27,18 @@ float sdLeaf(vec2 q, float leafX0, float leafW, float leafH, float spineX, bool 
     if (twoPage) {
         float s = clamp(abs(q.x - spineX) / max(1.0, leafW), 0.0, 1.0);
         float norm = 0.0;
-        if (s < 0.25) {
-            float v = (0.25 - s) / 0.25;
-            norm = pow(v, 2.35);
-        } else if (s < 0.85) {
-            float u = (s - 0.25) / 0.60;
-            norm = 0.83 * (u * u * (3.0 - 2.0 * u));
+        if (s < 0.21) {
+            float v = (0.21 - s) / 0.21;
+            norm = pow(v, 2.8);
+        } else if (s < 0.80) {
+            float u = (s - 0.21) / 0.59;
+            norm = 0.84 * (u * u * (3.0 - 2.0 * u));
         } else {
-            float w = (s - 0.85) / 0.15;
-            norm = 0.83 - 0.09 * (w * w);
+            float w = (s - 0.80) / 0.20;
+            norm = 0.84 - 0.12 * (w * w);
         }
-        dipTop = 11.5 * norm;
-        dipBot = 10.5 * norm;
+        dipTop = 15.5 * norm;
+        dipBot = 14.0 * norm;
     }
     float yTop = dipTop;
     float yBot = leafH - dipBot;

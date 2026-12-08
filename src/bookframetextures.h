@@ -15,32 +15,32 @@ constexpr qreal kCoverRimY      = 9.0;
 constexpr qreal kMinStackW      = 7.0;
 constexpr qreal kStackRangeW    = 17.0; // leftStackW + rightStackW == 31.0 invariant
 constexpr qreal kMaxStackW      = kMinStackW + kStackRangeW; // 24.0
-constexpr qreal kEdgeOverlayH   = 28.0; // full-width head/tail curved edge overlay height
+constexpr qreal kEdgeOverlayH   = 34.0; // full-width head/tail curved edge overlay height
 constexpr qreal kEdgeCoverPad   = 6.0;  // extends 6 logical px above/below innerRect into coverRimY
 
 // Exact top/bottom page-edge dip (logical px) at horizontal coordinate x inside innerRect [0, innerW],
 // synchronized identically with PageCurlMaterial::sdLeaf().
-// Fitted directly to the user's S-wave book sketch (s = 0 at center spine, s = 1 at outer corner):
-//   - s = 0.00..0.25: rises quickly out of the spine crease (v^2.35) to a full arch crest at s = 0.25 (0.0px)
-//   - s = 0.25..0.85: descends smoothly across the leaf (0.83 * smoothstep) into a shallow trough at s = 0.85
-//   - s = 0.85..1.00: gently lifts/straightens toward the outer corner (0.83 -> 0.74)
+// Crisp, steep climb out of the spine reaching its peak early (s = 0.21) and declining sooner:
+//   - s = 0.00..0.21: sharp upward arch out of the spine crease (v^2.8) to peak crest at s = 0.21 (0.0px)
+//   - s = 0.21..0.80: declines cleanly across the leaf (0.84 * smoothstep) into a clear trough at s = 0.80
+//   - s = 0.80..1.00: lifts/straightens cleanly to the crisp outer corner (0.84 -> 0.72)
 inline qreal edgeDipAt(qreal x, qreal leafW, bool isTop) {
     const qreal lw = qMax(1.0, leafW);
     const qreal spineX = lw;
     const qreal s = qBound(0.0, qAbs(x - spineX) / lw, 1.0); // 0 = spine, 1 = outer corner
 
     qreal norm = 0.0;
-    if (s < 0.25) {
-        const qreal v = (0.25 - s) / 0.25;
-        norm = std::pow(v, 2.35);
-    } else if (s < 0.85) {
-        const qreal u = (s - 0.25) / 0.60;
-        norm = 0.83 * (u * u * (3.0 - 2.0 * u));
+    if (s < 0.21) {
+        const qreal v = (0.21 - s) / 0.21;
+        norm = std::pow(v, 2.8);
+    } else if (s < 0.80) {
+        const qreal u = (s - 0.21) / 0.59;
+        norm = 0.84 * (u * u * (3.0 - 2.0 * u));
     } else {
-        const qreal w = (s - 0.85) / 0.15;
-        norm = 0.83 - 0.09 * (w * w);
+        const qreal w = (s - 0.80) / 0.20;
+        norm = 0.84 - 0.12 * (w * w);
     }
-    return (isTop ? 11.5 : 10.5) * norm;
+    return (isTop ? 15.5 : 14.0) * norm;
 }
 
 // Procedural Retina desk backdrop + Moroccan pebbled leather hardcover board with
