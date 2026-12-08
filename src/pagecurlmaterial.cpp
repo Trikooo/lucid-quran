@@ -101,10 +101,18 @@ float sdLeaf(vec2 q, float leafX0, float leafW, float leafH, float spineX, bool 
     float dipTop = 0.0;
     float dipBot = 0.0;
     if (twoPage) {
-        float u = clamp(1.0 - abs(q.x - spineX) / 96.0, 0.0, 1.0);
-        float curve = u * u * (0.35 + 0.65 * u);
-        dipTop = 7.5 * curve;
-        dipBot = 6.5 * curve;
+        float t = clamp(1.0 - abs(q.x - spineX) / max(1.0, leafW), 0.0, 1.0);
+        if (t < 0.58) {
+            float u = (0.58 - t) / 0.58;
+            float u2 = u * u;
+            dipTop = 2.4 * u2;
+            dipBot = 2.0 * u2;
+        } else {
+            float v = (t - 0.58) / 0.42;
+            float c = v * v * (0.45 + 0.55 * v);
+            dipTop = 7.5 * c;
+            dipBot = 6.5 * c;
+        }
     }
     float yTop = dipTop;
     float yBot = leafH - dipBot;
@@ -544,10 +552,18 @@ inline float sdLeafSw(const Vec2 &q, float leafX0, float leafW, float leafH, flo
     float dipTop = 0.0f;
     float dipBot = 0.0f;
     if (twoPage) {
-        const float u = clampf(1.0f - std::fabs(q.x - spineX) / 96.0f, 0.0f, 1.0f);
-        const float curve = u * u * (0.35f + 0.65f * u);
-        dipTop = 7.5f * curve;
-        dipBot = 6.5f * curve;
+        const float t = clampf(1.0f - std::fabs(q.x - spineX) / std::max(1.0f, leafW), 0.0f, 1.0f);
+        if (t < 0.58f) {
+            const float u = (0.58f - t) / 0.58f;
+            const float u2 = u * u;
+            dipTop = 2.4f * u2;
+            dipBot = 2.0f * u2;
+        } else {
+            const float v = (t - 0.58f) / 0.42f;
+            const float c = v * v * (0.45f + 0.55f * v);
+            dipTop = 7.5f * c;
+            dipBot = 6.5f * c;
+        }
     }
     const float yTop = dipTop;
     const float yBot = leafH - dipBot;

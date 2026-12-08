@@ -19,15 +19,25 @@ constexpr qreal kEdgeCoverPad   = 6.0;  // extends 6 logical px above/below inne
 
 // Exact top/bottom page-edge dip (logical px) at horizontal coordinate x inside innerRect [0, innerW],
 // synchronized identically with PageCurlMaterial::sdLeaf().
-// Faithful to real open hardcover physics: straight, crisp 90-degree outer corners and a
-// gentle, natural gull-wing curve dipping into the center spine!
+// Continuous C1 elastic open-book arch across the entire leaf width (zero ruler-flat segment):
+//   - Outer corner (t = 0.00): gentle 2.4px (top) / 2.0px (bot) lower than the arch crest
+//   - Arch crest   (t = 0.58): 0.0px (highest point of the open leaf)
+//   - Center spine (t = 1.00): 7.5px (top) / 6.5px (bot) dip into the bound spine
 inline qreal edgeDipAt(qreal x, qreal leafW, bool isTop) {
-    const qreal spineX = leafW;
-    const qreal dxSpine = qAbs(x - spineX);
-    const qreal uSpine = qBound(0.0, 1.0 - dxSpine / 96.0, 1.0);
-    const qreal spineCurve = uSpine * uSpine * (0.35 + 0.65 * uSpine);
+    const qreal lw = qMax(1.0, leafW);
+    const qreal spineX = lw;
+    const qreal distFromSpine = qAbs(x - spineX);
+    const qreal t = qBound(0.0, 1.0 - distFromSpine / lw, 1.0); // 0 = outer corner, 1 = spine
 
-    return isTop ? (7.5 * spineCurve) : (6.5 * spineCurve);
+    qreal bow = 0.0;
+    if (t < 0.58) {
+        const qreal u = (0.58 - t) / 0.58;
+        bow = (isTop ? 2.4 : 2.0) * (u * u);
+    } else {
+        const qreal v = (t - 0.58) / 0.42;
+        bow = (isTop ? 7.5 : 6.5) * (v * v * (0.45 + 0.55 * v));
+    }
+    return bow;
 }
 
 // Procedural Retina desk backdrop + Moroccan pebbled leather hardcover board with

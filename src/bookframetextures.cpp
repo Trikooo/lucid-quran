@@ -464,14 +464,14 @@ QImage renderForeEdgeStack(bool isLeft,
     const Vec3 sigGroove = pal.dark ? hexToLin(14, 16, 22)  : (isSepia ? hexToLin(170, 150, 122) : hexToLin(184, 170, 146));
     const Vec3 boardSh   = pal.dark ? hexToLin(10, 12, 18)  : (isSepia ? hexToLin(142, 124, 98)  : hexToLin(156, 142, 120));
 
-    // Exact perspective taper observed in high-res reference crops:
-    // - Starts DEAD FLUSH (0.0px) at the crisp 90° open page corner (depth = 0)!
-    // - Top fans down smoothly to 9.5px at the deepest sheet resting on the cover board.
-    // - Bottom fans up more subtly to 4.8px (natural top-down reading perspective).
-    constexpr float kTopStart = 0.0f;
-    constexpr float kTopEnd   = 9.5f;
-    constexpr float kBotStart = 0.0f;
-    constexpr float kBotEnd   = 4.8f;
+    // Exact perspective taper matching the continuous elastic page arch:
+    // - Starts DEAD FLUSH at the outer corner height (2.4px top / 2.0px bottom at depth = 0)
+    // - Top fans down smoothly to 10.5px at the deepest sheet resting on the cover board.
+    // - Bottom fans up smoothly to 6.5px (natural top-down reading perspective).
+    constexpr float kTopStart = 2.4f;
+    constexpr float kTopEnd   = 10.5f;
+    constexpr float kBotStart = 2.0f;
+    constexpr float kBotEnd   = 6.5f;
 
     for (int y = 0; y < ph; ++y) {
         const float ly = (float(y) + 0.5f) * invDpr;
@@ -610,12 +610,13 @@ QImage renderCurvedEdgeOverlay(bool isTop,
                 }
             }
 
-            // Layer 2: Center spine dip hollow & recessed navy cloth headband (ONLY where dip > 0.15px!)
-            if (dip > 0.15f) {
-                const float hollowReach = 1.2f + 1.8f * spineEnv;
+            // Layer 2: Continuous shaded royal navy leather behind the entire curved page arch
+            // (covering the rectangular base-page edge cleanly) + recessed dark hollow & headband at spine!
+            if (dip > 0.05f) {
+                const float hollowReach = 1.4f + 1.8f * spineEnv;
                 const float covOuter = smoothstepf(-0.45f, 0.45f, outD);
                 const float covTopBound = smoothstepf(dip + hollowReach + 0.55f, dip + hollowReach - 0.55f, outD);
-                const float hollowMask = covOuter * covTopBound * smoothstepf(0.10f, 0.90f, dip);
+                const float hollowMask = covOuter * covTopBound * smoothstepf(0.02f, 0.45f, dip);
                 if (hollowMask > 0.001f) {
                     const LeatherSample lg = sampleBookLeatherGrain(lx, ly, 1.65f);
                     Vec3 lCol = mix3(boardNavy, boardCrest, lg.dome * 0.65f);
