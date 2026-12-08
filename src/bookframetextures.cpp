@@ -253,7 +253,6 @@ QImage renderCoverBackdrop(int logicalW,
     const Vec3 ambTint      = pal.dark ? hexToLin(26, 34, 48)  : hexToLin(34, 45, 66);
     // Deep recessed navy leather turn-in / inner board shadow (matches renderCurvedEdgeOverlay::hollowCol identically!)
     const Vec3 wellDark     = pal.dark ? hexToLin(7, 9, 14)    : hexToLin(11, 16, 25);
-    const Vec3 wellInner    = pal.dark ? hexToLin(12, 16, 24)  : hexToLin(17, 24, 38);
 
     // Light vectors (overhead top-left reading lamp)
     constexpr float lxDir = -0.45f, lyDir = -0.60f, lzDir = 0.6614f;
@@ -283,10 +282,6 @@ QImage renderCoverBackdrop(int logicalW,
                 continue; // Outside board (desk + drop shadow handled in pass 2)
 
             const float dOut = std::max(0.0f, -sdOut);
-            const float sdWell = sdRoundRect(lx, ly, wellCx, wellCy, wellHx, wellHy, 2.5f);
-            if (sdWell < -2.5f)
-                continue; // Inside paper well
-
             const LeatherSample g = sampleMoroccoGrain(lx, ly, cellSize);
 
             // Outer board bevel height
@@ -299,13 +294,9 @@ QImage renderCoverBackdrop(int logicalW,
             const float burn = smoothstepf(26.0f, 4.0f, dCorner)
                              * (0.65f + 0.35f * valueNoise2D(lx * 0.08f, ly * 0.08f, 0x711u));
 
-            // Subtle blind-debossed inner step (no harsh gold foil)
-            const float wellLip = (sdWell >= 0.0f) ? (1.0f - smoothstepf(0.0f, 2.2f, sdWell)) : 1.0f;
-
             const float grainAmp = 1.0f - 0.35f * burn;
             const float hVal = g.height * 0.20f * grainAmp
-                             + 1.6f * bev
-                             - 0.85f * wellLip;
+                             + 1.6f * bev;
 
             const size_t idx = size_t(y) * size_t(pw) + size_t(x);
             H[idx] = hVal;
@@ -365,16 +356,9 @@ QImage renderCoverBackdrop(int logicalW,
                 continue;
             }
 
-            // Inside recessed page well: unified dark recessed leather turn-in + board shadow
-            // (matches renderCurvedEdgeOverlay::hollowCol seamlessly so zero vertical seam at stack corners!)
+            // Continuous royal navy leather extending seamlessly beneath the fore-edge stacks and
+            // curved page corners (only a gentle natural ambient shadow under the page block — never black!).
             const float sdWell = sdRoundRect(lx, ly, wellCx, wellCy, wellHx, wellHy, 2.5f);
-            if (sdWell < -1.0f) {
-                const float dInside = -sdWell;
-                const float wellGrad = 1.0f - std::exp(-dInside / 6.0f);
-                const Vec3 c = mix3(wellDark, wellInner, wellGrad * 0.35f);
-                row[x] = packPremulRGBA(c.r, c.g, c.b, 1.0f, dither);
-                continue;
-            }
 
             const int xPrev = std::max(0, x - 1);
             const int xNext = std::min(pw - 1, x + 1);
@@ -398,10 +382,10 @@ QImage renderCoverBackdrop(int logicalW,
             const float f0r = 0.032f, f0g = 0.032f, f0b = 0.032f;
             const float rough = clampf(lerpf(0.84f, 0.62f, crest) - 0.08f * burn, 0.48f, 0.88f);
 
-            // Gentle crevice AO + inner well contact trench AO
+            // Gentle crevice AO + soft cast shadow from the page block resting on the navy leather board
             float ao = lerpf(0.88f, 1.0f, smoothstepf(0.0f, 0.24f, edge));
             if (sdWell < 3.0f) {
-                ao *= lerpf(0.62f, 1.0f, smoothstepf(0.0f, 3.0f, std::max(0.0f, sdWell)));
+                ao *= lerpf(0.78f, 1.0f, smoothstepf(-3.0f, 3.0f, sdWell));
             }
 
             const float ndotl = std::max(0.0f, nx * lxDir + ny * lyDir + nz * lzDir);
@@ -423,12 +407,6 @@ QImage renderCoverBackdrop(int logicalW,
                   + keyLight.g * (specNorm * (f0g + (1.0f - f0g) * fresPow) + rim);
             col.b = albedo.b * (ambTint.b * ambScale * ao + keyLight.b * diffTerm)
                   + keyLight.b * (specNorm * (f0b + (1.0f - f0b) * fresPow) + rim);
-
-            // Smooth transition at the inner well edge
-            if (sdWell < 0.8f) {
-                const float wt = smoothstepf(0.8f, -0.8f, sdWell);
-                col = mix3(col, wellDark, wt * 0.65f);
-            }
 
             // Anti-aliased composite over desk at the outer rounded board edge
             col = mix3(deskCol, col, boardCov);
@@ -577,8 +555,11 @@ QImage renderCurvedEdgeOverlay(bool isTop,
     const float dirY = isTop ? 1.0f : -1.0f; // points INWARD toward page text
 
     const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
-    const Vec3 hollowCol = pal.dark ? hexToLin(7, 9, 14)   : hexToLin(11, 16, 25);
-    const Vec3 openPaper = colorToLin(pal.paper);
+    // Matching shaded royal navy leather behind outer curved corners; deepens into recessed spine hollow at center
+    const Vec3 boardNavy  = pal.dark ? hexToLin(20, 26, 38) : hexToLin(25, 35, 53);
+    const Vec3 boardCrest = pal.dark ? hexToLin(27, 35, 50) : hexToLin(34, 46, 68);
+    const Vec3 hollowCol  = pal.dark ? hexToLin(7, 9, 14)   : hexToLin(11, 16, 25);
+    const Vec3 openPaper  = colorToLin(pal.paper);
     const Vec3 rimLight  = pal.dark ? hexToLin(38, 42, 52) : (isSepia ? hexToLin(234, 222, 200) : hexToLin(244, 237, 224));
     const Vec3 rimDark   = pal.dark ? hexToLin(26, 29, 37) : (isSepia ? hexToLin(206, 190, 164) : hexToLin(218, 206, 186));
     const Vec3 rimCrease = pal.dark ? hexToLin(14, 16, 22) : (isSepia ? hexToLin(168, 150, 122) : hexToLin(182, 168, 146));
@@ -619,17 +600,26 @@ QImage renderCurvedEdgeOverlay(bool isTop,
             Vec3 col = hollowCol;
             float alpha = 0.0f;
 
-            // Layer A: Recessed dark spine hollow + outer corner cover peek (outside page-block rim)
-            // Extend 1.6px past dip so the rectangular base page corner NEVER bleeds a 1px hairline!
-            const float hollowReach = 1.6f + 2.2f * spineEnv;
+            // Layer A: Continuous shaded royal navy leather behind outer curved corners,
+            // smoothly deepening into the recessed dark spine hollow only at the center spine!
+            const float hollowReach = 0.8f + 2.4f * spineEnv;
             const float covOuter = smoothstepf(-0.45f, 0.55f, outD);
             const float covTopBound = smoothstepf(dip + hollowReach + 0.6f, dip + hollowReach - 0.5f, outD);
             if (dip > 0.20f) {
                 const float hollowMask = covOuter * covTopBound * smoothstepf(0.15f, 1.2f, dip);
                 if (hollowMask > 0.001f) {
-                    // Subtle cylindrical shading inside the recessed spine hollow
-                    const float hShade = 0.72f + 0.28f * (1.0f - spineEnv);
-                    col = { hollowCol.r * hShade, hollowCol.g * hShade, hollowCol.b * hShade };
+                    const LeatherSample lg = sampleMoroccoGrain(lx, ly, 2.8f);
+                    const float lCrest = smoothstepf(0.10f, 0.58f, lg.edge);
+                    Vec3 lCol = mix3(boardNavy, boardCrest, lCrest * 0.72f);
+                    // Subtle soft cast shadow hugging the curved paper edge
+                    const float edgeShadow = 0.76f + 0.24f * smoothstepf(0.0f, 4.5f, outD);
+                    lCol = { lCol.r * edgeShadow, lCol.g * edgeShadow, lCol.b * edgeShadow };
+                    // Deepen cleanly into the recessed spine hollow ONLY near the center spine
+                    const float spineHollowT = smoothstepf(0.12f, 0.72f, spineEnv);
+                    const Vec3 hCol = { hollowCol.r * (0.72f + 0.28f * (1.0f - spineEnv)),
+                                        hollowCol.g * (0.72f + 0.28f * (1.0f - spineEnv)),
+                                        hollowCol.b * (0.72f + 0.28f * (1.0f - spineEnv)) };
+                    col = mix3(lCol, hCol, spineHollowT);
                     alpha = hollowMask;
                 }
             }
