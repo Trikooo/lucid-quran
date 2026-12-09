@@ -230,6 +230,36 @@ inline float evalChiaroscuroBeam(float bookU, float bookV, const Config &cfg) {
     return smoothstepf(halfW + penumbra, halfW - penumbra, perp);
 }
 
+// Exact RGB multipliers for room shadow (beam=0) vs direct sunlit shaft (beam=1).
+// Shared between CPU page rendering and real-time GPU curl lighting so flat & curled pages match 1:1.
+inline void evalChiaroscuroEndpoints(const Config &cfg, bool dark, bool isSepia, ColorMul &shOut, ColorMul &sunOut) {
+    if (!cfg.chiaroscuro || cfg.beamContrast <= 0.002f) {
+        shOut = { 1.0f, 1.0f, 1.0f };
+        sunOut = { 1.0f, 1.0f, 1.0f };
+        return;
+    }
+
+    const float c = clampf(cfg.beamContrast, 0.0f, 1.0f);
+    const ColorMul kt = temperatureTint(cfg.temperatureK);
+
+    if (dark) {
+        const float lo = lerpf(1.0f, 0.54f, c);
+        const float hi = lerpf(1.0f, 1.24f, c);
+        shOut  = { lo * 0.98f, lo * 1.00f, lo * 1.07f };
+        sunOut = { hi * lerpf(1.0f, kt.r, 0.5f),
+                   hi * lerpf(1.0f, kt.g, 0.5f),
+                   hi * lerpf(1.0f, kt.b, 0.5f) };
+        return;
+    }
+
+    const float shLo = lerpf(1.0f, isSepia ? 0.58f : 0.60f, c);
+    const float sunHi = lerpf(1.0f, 1.10f, c);
+    shOut  = { shLo, shLo * 0.994f, shLo * (isSepia ? 0.975f : 0.982f) };
+    sunOut = { sunHi * lerpf(1.0f, kt.r, 0.38f),
+               sunHi * 0.990f * lerpf(1.0f, kt.g, 0.38f),
+               sunHi * 0.964f * lerpf(1.0f, kt.b, 0.38f) };
+}
+
 // Unified RGB lighting multiplier for chiaroscuro beam vs room ambient shadow at (bookU, bookV).
 // Also applies subtle Kelvin light-temperature shift inside the sunlit shaft vs cool/neutral room shadow.
 inline ColorMul evalChiaroscuroColorMul(float bookU, float bookV, const Config &cfg, bool dark, bool isSepia) {
@@ -237,34 +267,12 @@ inline ColorMul evalChiaroscuroColorMul(float bookU, float bookV, const Config &
         return { 1.0f, 1.0f, 1.0f };
 
     const float beam = evalChiaroscuroBeam(bookU, bookV, cfg);
-    const float c = clampf(cfg.beamContrast, 0.0f, 1.0f);
-    const ColorMul kt = temperatureTint(cfg.temperatureK);
-
-    // At default c = 0.52, matches calibrated studio-photo ratio (~0.79 shadow .. ~1.055 sunlit).
-    if (dark) {
-        const float lo = lerpf(1.0f, 0.54f, c);
-        const float hi = lerpf(1.0f, 1.24f, c);
-        return {
-            lerpf(lo * 0.98f, hi * lerpf(1.0f, kt.r, 0.5f), beam),
-            lerpf(lo * 1.00f, hi * lerpf(1.0f, kt.g, 0.5f), beam),
-            lerpf(lo * 1.07f, hi * lerpf(1.0f, kt.b, 0.5f), beam)
-        };
-    }
-
-    const float shLo = lerpf(1.0f, isSepia ? 0.58f : 0.60f, c);
-    const float sunHi = lerpf(1.0f, 1.10f, c);
-    const float rSh = shLo;
-    const float gSh = shLo * 0.994f;
-    const float bSh = shLo * (isSepia ? 0.975f : 0.982f);
-
-    const float rSun = sunHi * lerpf(1.0f, kt.r, 0.38f);
-    const float gSun = sunHi * 0.990f * lerpf(1.0f, kt.g, 0.38f);
-    const float bSun = sunHi * 0.964f * lerpf(1.0f, kt.b, 0.38f);
-
+    ColorMul sh{}, sun{};
+    evalChiaroscuroEndpoints(cfg, dark, isSepia, sh, sun);
     return {
-        lerpf(rSh, rSun, beam),
-        lerpf(gSh, gSun, beam),
-        lerpf(bSh, bSun, beam)
+        lerpf(sh.r, sun.r, beam),
+        lerpf(sh.g, sun.g, beam),
+        lerpf(sh.b, sun.b, beam)
     };
 }
 

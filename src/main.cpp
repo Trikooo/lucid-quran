@@ -82,6 +82,7 @@ int main(int argc, char *argv[]) {
     QCommandLineOption themeDirOption("theme-dir", "Override Omarchy theme directory.", "dir");
     QCommandLineOption langFileOption("lang-file", "Override Omarchy language file.", "file");
     QCommandLineOption lightOption("light", "Light direction 0..4 (0=TopLeft,1=Left,2=Top,3=Right,4=TopRight).", "dir");
+    QCommandLineOption chiaroscuroOption("chiaroscuro", "Enable chiaroscuro sunlight shaft.");
     QCommandLineOption noChiaroscuroOption("no-chiaroscuro", "Disable chiaroscuro sunlight shaft.");
     QCommandLineOption grainOption("grain", "Paper grain intensity 0..100.", "pct");
     QCommandLineOption tempOption("temp", "Light temperature in Kelvin (2500..9000).", "kelvin");
@@ -95,6 +96,7 @@ int main(int argc, char *argv[]) {
     themeDirOption.setFlags(QCommandLineOption::HiddenFromHelp);
     langFileOption.setFlags(QCommandLineOption::HiddenFromHelp);
     lightOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    chiaroscuroOption.setFlags(QCommandLineOption::HiddenFromHelp);
     noChiaroscuroOption.setFlags(QCommandLineOption::HiddenFromHelp);
     grainOption.setFlags(QCommandLineOption::HiddenFromHelp);
     tempOption.setFlags(QCommandLineOption::HiddenFromHelp);
@@ -115,6 +117,7 @@ int main(int argc, char *argv[]) {
     parser.addOption(themeDirOption);
     parser.addOption(langFileOption);
     parser.addOption(lightOption);
+    parser.addOption(chiaroscuroOption);
     parser.addOption(noChiaroscuroOption);
     parser.addOption(grainOption);
     parser.addOption(tempOption);
@@ -187,6 +190,8 @@ int main(int argc, char *argv[]) {
         if (ok)
             backend.setLightDirection(dir);
     }
+    if (parser.isSet(chiaroscuroOption))
+        backend.setChiaroscuro(true);
     if (parser.isSet(noChiaroscuroOption))
         backend.setChiaroscuro(false);
     if (parser.isSet(grainOption)) {

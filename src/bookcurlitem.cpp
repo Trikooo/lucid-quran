@@ -2793,6 +2793,24 @@ QSGNode *BookCurlItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) 
         pc.u.uLightParams[1] = lcfg.ambientFill;
         pc.u.uLightParams[2] = lcfg.paperSheen;
         pc.u.uLightParams[3] = 0.0f;
+
+        const bool isSepia = !pal.dark && pal.paper.lightness() < 235;
+        BookLighting::ColorMul beamSh{}, beamSun{};
+        BookLighting::evalChiaroscuroEndpoints(lcfg, pal.dark, isSepia, beamSh, beamSun);
+        constexpr float kDegToRad = 0.017453292519943295f;
+        const float azRad = lcfg.azimuthDeg * kDegToRad;
+        pc.u.uBeam[0] = lcfg.chiaroscuro ? BookLighting::clampf(lcfg.beamContrast, 0.0f, 1.0f) : 0.0f;
+        pc.u.uBeam[1] = BookLighting::clampf(lcfg.beamWidth, 0.06f, 0.85f);
+        pc.u.uBeam[2] = std::max(0.006f, lcfg.beamSoftness);
+        pc.u.uBeam[3] = lcfg.beamOffset;
+        pc.u.uBeamSh[0] = beamSh.r;
+        pc.u.uBeamSh[1] = beamSh.g;
+        pc.u.uBeamSh[2] = beamSh.b;
+        pc.u.uBeamSh[3] = -std::cos(azRad); // beam travel X
+        pc.u.uBeamSun[0] = beamSun.r;
+        pc.u.uBeamSun[1] = beamSun.g;
+        pc.u.uBeamSun[2] = beamSun.b;
+        pc.u.uBeamSun[3] = -std::sin(azRad); // beam travel Y
         pc.frontCP = frontCP;
         pc.backCP = backCP;
         if (!softwareMode) {

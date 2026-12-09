@@ -7,7 +7,7 @@
 #include <QSGTexture>
 #include <cstring>
 
-// std140-aligned 176-byte uniform block shared across OpenGL, GLES, Vulkan SPIR-V,
+// std140-aligned 224-byte uniform block shared across OpenGL, GLES, Vulkan SPIR-V,
 // and the matching software-backend evaluator.
 struct alignas(16) CurlUniforms {
     float qt_Matrix[16] = {};     // offset 0,   size 64
@@ -18,8 +18,11 @@ struct alignas(16) CurlUniforms {
     float uHiCol[4] = {};         // offset 128, size 16: (hiR, hiG, hiB, blurPx)
     float uLight[4] = {};         // offset 144, size 16: (Lx, Ly, Lz, shadowSoftness)
     float uLightParams[4] = {};   // offset 160, size 16: (directIntensity, ambientFill, paperSheen, 0)
+    float uBeam[4] = {};          // offset 176, size 16: (chiaroscuroContrast, beamWidth, beamSoftness, beamOffset)
+    float uBeamSh[4] = {};        // offset 192, size 16: (shLoR, shLoG, shLoB, travelX)
+    float uBeamSun[4] = {};       // offset 208, size 16: (sunHiR, sunHiG, sunHiB, travelY)
 };
-static_assert(sizeof(CurlUniforms) == 176, "CurlUniforms must match std140 176-byte layout");
+static_assert(sizeof(CurlUniforms) == 224, "CurlUniforms must match std140 224-byte layout");
 
 class PageCurlMaterial : public QSGMaterial {
 public:
