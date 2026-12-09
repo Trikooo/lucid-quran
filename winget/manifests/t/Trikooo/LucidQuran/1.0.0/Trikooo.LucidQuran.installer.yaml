@@ -7,6 +7,9 @@ NestedInstallerType: portable
 NestedInstallerFiles:
 - RelativeFilePath: LucidQuran\LucidQuran.exe
   PortableCommandAlias: lucid-quran
+Commands:
+- lucid-quran
+ReleaseDate: 2026-12-05
 Installers:
 - Architecture: x64
   InstallerUrl: https://github.com/Trikooo/lucid-quran/releases/download/v1.0.0/LucidQuran-windows-x64.zip

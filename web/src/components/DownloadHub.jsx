@@ -42,8 +42,8 @@ const OS_DOWNLOADS = {
     label: 'Windows',
     artifact: 'LucidQuran-windows-x64.zip',
     href: `${RELEASES_BASE}/LucidQuran-windows-x64.zip`,
-    command: 'Expand-Archive LucidQuran-windows-x64.zip -DestinationPath LucidQuran && .\\LucidQuran\\LucidQuran.exe',
-    note: 'Portable 64-bit bundle including Qt 6 runtime and the compressed Madinah mushaf font pack. Extract and run.',
+    command: 'irm https://raw.githubusercontent.com/Trikooo/lucid-quran/master/install.ps1 | iex',
+    note: 'Portable 64-bit bundle. Run the 1-line PowerShell command below to install with a Start Menu shortcut, or download the ZIP directly.',
   },
 };
 
