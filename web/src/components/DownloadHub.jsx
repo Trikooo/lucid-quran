@@ -261,12 +261,20 @@ export default function DownloadHub() {
           {/* Two separate install methods */}
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             {/* Terminal / PowerShell */}
-            <div className="rounded-xl border border-[#232735] bg-[#101218] p-5 sm:p-6">
-              <div className="inline-flex items-center gap-2 text-[#f3efe6]">
-                <Terminal className="h-4 w-4 text-[#d4a853]" aria-hidden="true" />
-                <h3 className="font-semibold" style={{ fontSize: 'var(--text-body)' }}>
-                  {current.terminal.title}
-                </h3>
+            <div className="rounded-xl border border-[#d4a853]/35 bg-[#101218] p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-[#f3efe6]">
+                  <Terminal className="h-4 w-4 text-[#d4a853]" aria-hidden="true" />
+                  <h3 className="font-semibold" style={{ fontSize: 'var(--text-body)' }}>
+                    {current.terminal.title}
+                  </h3>
+                </div>
+                <span
+                  className="rounded-full border border-[#d4a853]/40 bg-[#d4a853]/10 px-2.5 py-0.5 font-medium text-[#e5be70]"
+                  style={{ fontSize: '0.75rem' }}
+                >
+                  Recommended
+                </span>
               </div>
 
               <p className="mt-2 text-[#9ea3b0]" style={{ fontSize: 'var(--text-sm)', lineHeight: 1.55 }}>
