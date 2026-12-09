@@ -105,7 +105,7 @@ export function getDirectDownload(platformId) {
   return LINUX_FORMATS[0];
 }
 
-function CommandBox({ command, copyKey, copiedKey, onCopy, ariaLabel }) {
+function CommandBox({ command, copyKey, copiedKey, onCopy, ariaLabel, primary = false }) {
   const isCopied = copiedKey === copyKey;
   return (
     <div className="flex items-center justify-between gap-3 rounded-xl border border-[#262a38] bg-[#0c0d11] px-3.5 py-2.5">
@@ -119,20 +119,24 @@ function CommandBox({ command, copyKey, copiedKey, onCopy, ariaLabel }) {
         type="button"
         onClick={() => onCopy(command, copyKey)}
         aria-label={ariaLabel}
-        className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#2d3242] bg-[#161922] px-2.5 py-1.5 text-[#f3efe6] hover:border-[#d4a853]"
+        className={
+          primary
+            ? 'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#d4a853] px-3 py-1.5 font-semibold text-[#0c0d11] hover:bg-[#e5be70]'
+            : 'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#2d3242] bg-[#161922] px-2.5 py-1.5 text-[#f3efe6] hover:border-[#d4a853]'
+        }
         style={{
           fontSize: '0.8125rem',
-          transition: 'border-color 150ms cubic-bezier(0.22, 1, 0.36, 1)',
+          transition: 'background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
         {isCopied ? (
           <>
-            <Check className="h-3.5 w-3.5 text-[#d4a853]" aria-hidden="true" />
+            <Check className={`h-3.5 w-3.5 ${primary ? 'text-[#0c0d11]' : 'text-[#d4a853]'}`} aria-hidden="true" />
             <span>Copied</span>
           </>
         ) : (
           <>
-            <Copy className="h-3.5 w-3.5 text-[#9ea3b0]" aria-hidden="true" />
+            <Copy className={`h-3.5 w-3.5 ${primary ? 'text-[#0c0d11]/80' : 'text-[#9ea3b0]'}`} aria-hidden="true" />
             <span>Copy</span>
           </>
         )}
@@ -288,6 +292,7 @@ export default function DownloadHub() {
                   copiedKey={copiedKey}
                   onCopy={handleCopy}
                   ariaLabel={`Copy ${current.terminal.title} command`}
+                  primary
                 />
               </div>
             </div>
@@ -296,7 +301,7 @@ export default function DownloadHub() {
             <div className="rounded-xl border border-[#232735] bg-[#101218] p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-2 text-[#f3efe6]">
-                  <Download className="h-4 w-4 text-[#d4a853]" aria-hidden="true" />
+                  <Download className="h-4 w-4 text-[#9ea3b0]" aria-hidden="true" />
                   <h3 className="font-semibold" style={{ fontSize: 'var(--text-body)' }}>
                     Direct download
                   </h3>
@@ -309,16 +314,16 @@ export default function DownloadHub() {
               <div className="mt-4">
                 <a
                   href={current.href}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#d4a853] px-5 py-2.5 font-semibold text-[#0c0d11] hover:bg-[#e5be70]"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#2d3242] bg-[#161922] px-5 py-2.5 font-medium text-[#f3efe6] hover:border-[#d4a853]"
                   style={{
                     fontSize: 'var(--text-sm)',
                     transition:
-                      'background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      'border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                 >
-                  <OsIcon id={selectedOs} className="h-4 w-4 shrink-0" />
+                  <OsIcon id={selectedOs} className="h-4 w-4 shrink-0 text-[#9ea3b0]" />
                   <span>{current.ctaLabel}</span>
-                  <Download className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                  <Download className="h-4 w-4 shrink-0 text-[#9ea3b0]" aria-hidden="true" />
                 </a>
               </div>
 
