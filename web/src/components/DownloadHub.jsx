@@ -35,8 +35,8 @@ const OS_DOWNLOADS = {
     label: 'macOS',
     artifact: 'LucidQuran-macos-arm64.dmg',
     href: `${RELEASES_BASE}/LucidQuran-macos-arm64.dmg`,
-    command: 'open LucidQuran-macos-arm64.dmg',
-    note: 'Native Apple Silicon bundle. On first launch, right-click Lucid Quran.app and choose Open to approve the ad-hoc signature.',
+    command: 'curl -fsSL https://raw.githubusercontent.com/Trikooo/lucid-quran/master/install.sh | sh',
+    note: 'Native Apple Silicon bundle. Run the 1-line installer below for a clean Gatekeeper-free install to /Applications, or download the DMG directly.',
   },
   windows: {
     label: 'Windows',

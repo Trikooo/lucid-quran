@@ -397,8 +397,11 @@ QVariantMap UpdateManager::selectBestAsset(const QJsonArray &assets,
             for (const QJsonValue &val : assets) {
                 const QJsonObject obj = val.toObject();
                 const QString name = obj.value(QStringLiteral("name")).toString().toLower();
-                if (name.contains(QStringLiteral(".pkg.tar.")) && name.contains(archPkgToken))
+                if (name.contains(QStringLiteral(".pkg.tar."))
+                    && !name.contains(QStringLiteral("-debug-"))
+                    && name.contains(archPkgToken)) {
                     return makeMatch(obj, QStringLiteral("arch"));
+                }
             }
         }
 
