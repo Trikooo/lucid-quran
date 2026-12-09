@@ -1,0 +1,68 @@
+{
+  "skills": {
+    "cmake": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "73b0f1e334e5e5d5cb50460fa71e35e6029fab5f56a4a91b83a5d0af597d7a52",
+      "skillPath": "skills/build-systems/cmake/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-wgpu-rendering": {
+      "commit": "83dd8ec31d8d2d1e911dba27bfa8687e1b49d880",
+      "computedHash": "2cc6e03ec095ecd9cc2b501813a7661483c99794990fc71c25648b7fcff4f7cf",
+      "skillPath": "gamedev/gamedev-wgpu-rendering/SKILL.md",
+      "source": "sunsided/gamedev-skills",
+      "sourceType": "github"
+    },
+    "jetpack-compose-performance": {
+      "commit": "3b5552aefa4cdf0fe5996a002ff4dea7f0e14fe9",
+      "computedHash": "22e1854b3bd77e3619c1ccc72137bc13b338b474839e8e81409707933411b61a",
+      "skillPath": "jetpack-compose/jetpack-compose-performance/SKILL.md",
+      "source": "android/skills",
+      "sourceType": "github"
+    },
+    "qt-cmake-project": {
+      "commit": "6b14b705c2cda548cf7d40d0473320ffea5bb642",
+      "computedHash": "67af5e81ad606acd192030288f5f3cf442899e669fb921bed2dc50c7f42c6658",
+      "skillPath": "skills/qt-cmake-project/SKILL.md",
+      "source": "TheQtCompanyRnD/agent-skills",
+      "sourceType": "github"
+    },
+    "rust-best-practices": {
+      "commit": "02e1fc572a830921a7109d34b566289d05117389",
+      "computedHash": "7e12e68aa50152eb7ba9ea1f88ca5380c846ea0175f8ab6788bb79b7faf12ca0",
+      "skillPath": "skills/rust-best-practices/SKILL.md",
+      "source": "apollographql/skills",
+      "sourceType": "github"
+    },
+    "swiftui-liquid-glass": {
+      "commit": "05ba982bfeb0d77d3c97d4542b0ee15034d05f84",
+      "computedHash": "873b95095a16fb2acfa6dfbf0a5aa3fa24916b9bc2228829352b4c98554d8da4",
+      "skillPath": "swiftui-liquid-glass/SKILL.md",
+      "source": "Dimillian/Skills",
+      "sourceType": "github"
+    },
+    "swiftui-pro": {
+      "commit": "f2920b63995263f57b3e198674e89a602efba6d2",
+      "computedHash": "5ae476da16f2b0af60385b856cdcb121a4f4675ddc06c27e81259f12e987aeb1",
+      "skillPath": "swiftui-pro/SKILL.md",
+      "source": "twostraws/SwiftUI-Agent-Skill",
+      "sourceType": "github"
+    },
+    "wgpu-shaders": {
+      "commit": "42dd41ec0b700999d2d013f19affa3c72333f265",
+      "computedHash": "5ebfbfbfe622be7cf9c1e9a7981327c7b864d0a9840874e61b9719f106dfbcc6",
+      "skillPath": "skills/oss/wgpu-shaders/SKILL.md",
+      "source": "Hmzbo/animation-skills",
+      "sourceType": "github"
+    },
+    "winui-app": {
+      "commit": "49f948faa9258a0c61caceaf225e179651397431",
+      "computedHash": "9432aff0900c439e989f1d33e09f484a705a7843efde52963238ef85113fedfe",
+      "skillPath": "skills/.curated/winui-app/SKILL.md",
+      "source": "openai/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
