@@ -57,6 +57,7 @@ Item {
         property int iconSize: 12
         property bool active: false
         property bool subtle: false
+        property bool badge: false
         signal clicked()
 
         readonly property color fgColor: btn.active ? theme.accentForeground
@@ -94,6 +95,15 @@ Item {
                 color: btn.fgColor
                 font.pixelSize: 12
                 font.bold: btn.active
+            }
+
+            Rectangle {
+                visible: btn.badge
+                width: 6
+                height: 6
+                radius: 3
+                anchors.verticalCenter: parent.verticalCenter
+                color: theme.accent
             }
         }
 
@@ -175,6 +185,7 @@ Item {
             // Chunk 3: Configure & dismiss
             HudButton {
                 label: qsTr("Settings")
+                badge: updater.updateAvailable
                 onClicked: root.settingsRequested()
             }
 

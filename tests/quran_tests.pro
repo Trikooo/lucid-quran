@@ -19,7 +19,8 @@ HEADERS += \
     ../src/search_engine.h \
     ../src/tafsirmanager.h \
     ../src/theme.h \
-    ../src/translator.h
+    ../src/translator.h \
+    ../src/updatemanager.h
 
 SOURCES += \
     quran_tests.cpp \
@@ -34,7 +35,8 @@ SOURCES += \
     ../src/search_engine.cpp \
     ../src/tafsirmanager.cpp \
     ../src/theme.cpp \
-    ../src/translator.cpp
+    ../src/translator.cpp \
+    ../src/updatemanager.cpp
 
 LIBS += -lzstd -lfreetype
 

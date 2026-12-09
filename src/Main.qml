@@ -93,6 +93,19 @@ ApplicationWindow {
         settingsModal.show(tabIndex || 0)
     }
 
+    function openAbout() {
+        clearPendingMotion()
+        if (updater.isMacOS)
+            aboutWindow.openCentered()
+        else
+            openSettings(5)
+    }
+
+    function openAboutWindow() {
+        clearPendingMotion()
+        aboutWindow.openCentered()
+    }
+
     function openTafsir() {
         clearPendingMotion()
         if (fullModalOpen)
@@ -697,9 +710,9 @@ ApplicationWindow {
             color: theme.surfaceRaised
             border.color: theme.surfaceBorder
             border.width: 1
-            opacity: (!win.fullModalOpen && win.toastText !== "") ? 0.96 : 0
+            opacity: win.toastText !== "" ? 0.96 : 0
             visible: opacity > 0
-            z: 112
+            z: 140
             Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
             Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
             Behavior on anchors.bottomMargin { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
@@ -828,6 +841,93 @@ ApplicationWindow {
                     mushafBook.previewCurl(progress, 0.72)
                 else
                     mushafBook.clearPreviewCurl()
+            }
+        }
+
+        // Subtle, non-intrusive floating update pill when a newer GitHub Release is detected.
+        // Clicking opens About (native window on macOS, Settings -> About on Windows/Linux).
+        Rectangle {
+            id: updatePill
+            visible: updater.bannerVisible && !win.fullModalOpen && !aboutWindow.visible && !win.quickHudVisible
+            z: 96
+            anchors.bottom: parent.bottom
+            anchors.right: parent.right
+            anchors.bottomMargin: 16
+            anchors.rightMargin: 20
+            width: updPillRow.implicitWidth + 18
+            height: 32
+            radius: 16
+            color: theme.surface
+            border.color: Qt.alpha(theme.accent, 0.55)
+            border.width: 1
+
+            Row {
+                id: updPillRow
+                anchors.centerIn: parent
+                spacing: 8
+
+                Rectangle {
+                    width: 7
+                    height: 7
+                    radius: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: updater.status === "readyToRestart" ? "#3b9a68" : theme.accent
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: updater.status === "readyToRestart"
+                          ? qsTr("Update ready · Relaunch")
+                          : qsTr("Update available · v%1").arg(updater.latestVersion)
+                    color: theme.uiText
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+
+                Rectangle {
+                    width: 18
+                    height: 18
+                    radius: 9
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: dismissPillH.hovered ? theme.surfaceRaised : "transparent"
+                    HoverHandler { id: dismissPillH }
+
+                    UiIcon {
+                        anchors.centerIn: parent
+                        name: "close"
+                        size: 9
+                        color: theme.uiMuted
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: (mouse) => {
+                            mouse.accepted = true
+                            updater.dismissBanner()
+                        }
+                    }
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                anchors.rightMargin: 26
+                cursorShape: Qt.PointingHandCursor
+                onClicked: win.openAbout()
+            }
+        }
+
+        // Native popup About window (used by macOS menu bar "About Lucid Quran")
+        AboutWindow {
+            id: aboutWindow
+            hostWindow: win
+        }
+
+        Connections {
+            target: updater
+            function onToastRequested(message) {
+                win.showToast(message)
             }
         }
 

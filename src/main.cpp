@@ -18,9 +18,11 @@
 #include "backend.h"
 #include "bookcurlitem.h"
 #include "keyrouter.h"
+#include "macosmenu.h"
 #include "tafsirmanager.h"
 #include "theme.h"
 #include "translator.h"
+#include "updatemanager.h"
 
 int main(int argc, char *argv[]) {
     // Offscreen rendering must be selected before the Qt platform plugin loads.
@@ -84,6 +86,7 @@ int main(int argc, char *argv[]) {
     QCommandLineOption grainOption("grain", "Paper grain intensity 0..100.", "pct");
     QCommandLineOption tempOption("temp", "Light temperature in Kelvin (2500..9000).", "kelvin");
     QCommandLineOption softnessOption("softness", "Shadow softness 0..1.", "val");
+    QCommandLineOption previewUpdateOption("preview-update", "Simulate an available app update for UI preview.", "version");
     overlayOption.setFlags(QCommandLineOption::HiddenFromHelp);
     selectOption.setFlags(QCommandLineOption::HiddenFromHelp);
     queryOption.setFlags(QCommandLineOption::HiddenFromHelp);
@@ -96,6 +99,7 @@ int main(int argc, char *argv[]) {
     grainOption.setFlags(QCommandLineOption::HiddenFromHelp);
     tempOption.setFlags(QCommandLineOption::HiddenFromHelp);
     softnessOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    previewUpdateOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(pageOption);
     parser.addOption(singleOption);
     parser.addOption(fullscreenOption);
@@ -115,6 +119,7 @@ int main(int argc, char *argv[]) {
     parser.addOption(grainOption);
     parser.addOption(tempOption);
     parser.addOption(softnessOption);
+    parser.addOption(previewUpdateOption);
     parser.process(app);
 
     const QString screenshot = parser.value(screenshotOption);
@@ -210,6 +215,11 @@ int main(int argc, char *argv[]) {
     });
     TafsirManager tafsir(&backend);
     AudioEngine audio(&backend);
+    UpdateManager updater(screenshot.isEmpty() ? QString() : screenshotState.path());
+    MacOSMenuBridge macMenu;
+
+    if (parser.isSet(previewUpdateOption))
+        updater.simulateAvailableUpdate(parser.value(previewUpdateOption));
 
     QQmlApplicationEngine engine;
     QObject::connect(&engine, &QQmlApplicationEngine::warnings, &engine,
@@ -223,6 +233,7 @@ int main(int argc, char *argv[]) {
         emit theme.paperChanged();
         emit audio.modeChanged();
         emit audio.stateChanged();
+        emit updater.changed();
     });
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
@@ -230,6 +241,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("tafsir", &tafsir);
     engine.rootContext()->setContextProperty("audio", &audio);
     engine.rootContext()->setContextProperty("keyRouter", &keyRouter);
+    engine.rootContext()->setContextProperty("updater", &updater);
     engine.rootContext()->setContextProperty("quranFontFamily", quranFontFamily);
     engine.rootContext()->setContextProperty("surahNameFontFamily", surahNameFontFamily);
     engine.rootContext()->setContextProperty("startFullscreen",
@@ -238,6 +250,31 @@ int main(int argc, char *argv[]) {
     if (engine.rootObjects().isEmpty())
         return 1;
     keyRouter.attachWindow(qobject_cast<QQuickWindow *>(engine.rootObjects().first()));
+
+    // Wire native macOS top menu bar ("Lucid Quran -> About Lucid Quran / Check for Updates / Settings")
+    QObject::connect(&macMenu, &MacOSMenuBridge::aboutRequested, &engine, [&engine] {
+        if (QObject *root = engine.rootObjects().value(0))
+            QMetaObject::invokeMethod(root, "openAboutWindow");
+    });
+    QObject::connect(&macMenu, &MacOSMenuBridge::checkForUpdatesRequested, &engine, [&engine, &updater] {
+        if (QObject *root = engine.rootObjects().value(0))
+            QMetaObject::invokeMethod(root, "openAboutWindow");
+        updater.checkForUpdates(true);
+    });
+    QObject::connect(&macMenu, &MacOSMenuBridge::settingsRequested, &engine, [&engine] {
+        if (QObject *root = engine.rootObjects().value(0))
+            QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 0));
+    });
+    QObject::connect(&updater, &UpdateManager::changed, &macMenu, [&macMenu, &updater] {
+        macMenu.setUpdateAvailable(updater.updateAvailable(), updater.latestVersion());
+    });
+    QTimer::singleShot(0, &app, [&macMenu, &updater] {
+        macMenu.install();
+        macMenu.setUpdateAvailable(updater.updateAvailable(), updater.latestVersion());
+    });
+
+    if (screenshot.isEmpty() && !parser.isSet(previewUpdateOption))
+        updater.scheduleStartupCheck();
 
     const QString overlay = parser.value(overlayOption);
     if (!overlay.isEmpty()) {
@@ -266,6 +303,10 @@ int main(int argc, char *argv[]) {
                 QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 3));
             else if (overlay == "settings-system")
                 QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 4));
+            else if (overlay == "settings-about" || overlay == "about")
+                QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QVariant, 5));
+            else if (overlay == "about-window")
+                QMetaObject::invokeMethod(root, "openAboutWindow");
             else if (overlay == "audio")
                 QMetaObject::invokeMethod(root, "toggleAudioAction");
             else if (overlay == "hud")
@@ -304,6 +345,10 @@ int main(int argc, char *argv[]) {
     if (!screenshot.isEmpty()) {
         QTimer::singleShot(850, &app, [&] {
             auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            if (overlay == "about-window" && window) {
+                if (auto *aboutWin = window->findChild<QQuickWindow *>(QStringLiteral("aboutWindow")))
+                    window = aboutWin;
+            }
             if (!window)
                 app.exit(1);
             const QImage image = window->grabWindow();

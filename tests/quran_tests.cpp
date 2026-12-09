@@ -16,6 +16,7 @@
 #include "tafsirmanager.h"
 #include "theme.h"
 #include "translator.h"
+#include "updatemanager.h"
 
 class QuranTests : public QObject {
     Q_OBJECT
@@ -35,6 +36,7 @@ private slots:
     void themeFollowsHyprlandRounding();
     void translatorFollowsLanguage();
     void customShortcutsPersistenceAndCapture();
+    void updaterVersionAndReleaseParsing();
     void qmlKeyboardFlipping();
 
 private:
@@ -656,6 +658,83 @@ void QuranTests::customShortcutsPersistenceAndCapture()
     }
 }
 
+void QuranTests::updaterVersionAndReleaseParsing()
+{
+    // Semantic version comparison edge cases
+    QCOMPARE(UpdateManager::compareVersions("1.0.0", "1.0.0"), 0);
+    QCOMPARE(UpdateManager::compareVersions("v1.0.1", "1.0.0"), 1);
+    QCOMPARE(UpdateManager::compareVersions("1.0.0", "v1.0.1"), -1);
+    QCOMPARE(UpdateManager::compareVersions("v1.10.0", "v1.2.0"), 1);
+    QCOMPARE(UpdateManager::compareVersions("2.0.0", "1.99.99"), 1);
+    QCOMPARE(UpdateManager::compareVersions("1.1.0", "1.1.0-beta.1"), 1);
+    QCOMPARE(UpdateManager::compareVersions("1.1.0-beta.1", "1.1.0"), -1);
+
+    // Cross-platform release asset selection
+    const QByteArray sampleRelease = R"({
+        "tag_name": "v1.2.0",
+        "html_url": "https://github.com/Trikooo/lucid-quran/releases/tag/v1.2.0",
+        "body": "## What's Changed\n* Added in-app updater\n* Refined 3D book lighting\n**Full Changelog**: https://github.com/Trikooo/lucid-quran/compare/v1.0.0...v1.2.0",
+        "assets": [
+            { "name": "LucidQuran-macos-arm64.dmg", "size": 65000000, "browser_download_url": "https://github.com/Trikooo/lucid-quran/releases/download/v1.2.0/LucidQuran-macos-arm64.dmg" },
+            { "name": "LucidQuran-windows-x64.zip", "size": 61000000, "browser_download_url": "https://github.com/Trikooo/lucid-quran/releases/download/v1.2.0/LucidQuran-windows-x64.zip" },
+            { "name": "lucid-quran-1.2.0-1-x86_64.pkg.tar.zst", "size": 63000000, "browser_download_url": "https://github.com/Trikooo/lucid-quran/releases/download/v1.2.0/lucid-quran-1.2.0-1-x86_64.pkg.tar.zst" },
+            { "name": "lucid-quran-linux-x86_64.flatpak", "size": 64000000, "browser_download_url": "https://github.com/Trikooo/lucid-quran/releases/download/v1.2.0/lucid-quran-linux-x86_64.flatpak" }
+        ]
+    })";
+    const QJsonArray assets = QJsonDocument::fromJson(sampleRelease).object().value("assets").toArray();
+
+    const QVariantMap macMatch = UpdateManager::selectBestAsset(assets, "macos", "arm64", false, false);
+    QCOMPARE(macMatch.value("name").toString(), QStringLiteral("LucidQuran-macos-arm64.dmg"));
+    QCOMPARE(macMatch.value("kind").toString(), QStringLiteral("dmg"));
+
+    const QVariantMap winMatch = UpdateManager::selectBestAsset(assets, "windows", "x86_64", false, false);
+    QCOMPARE(winMatch.value("name").toString(), QStringLiteral("LucidQuran-windows-x64.zip"));
+    QCOMPARE(winMatch.value("kind").toString(), QStringLiteral("zip"));
+
+    const QVariantMap archMatch = UpdateManager::selectBestAsset(assets, "linux", "x86_64", false, true);
+    QCOMPARE(archMatch.value("name").toString(), QStringLiteral("lucid-quran-1.2.0-1-x86_64.pkg.tar.zst"));
+    QCOMPARE(archMatch.value("kind").toString(), QStringLiteral("arch"));
+
+    const QVariantMap flatpakMatch = UpdateManager::selectBestAsset(assets, "linux", "x86_64", true, false);
+    QCOMPARE(flatpakMatch.value("name").toString(), QStringLiteral("lucid-quran-linux-x86_64.flatpak"));
+    QCOMPARE(flatpakMatch.value("kind").toString(), QStringLiteral("flatpak"));
+
+    // State parsing, banner dismiss, and autoCheck persistence
+    QTemporaryDir state;
+    {
+        UpdateManager updater(state.path());
+        QVERIFY(updater.autoCheck());
+        QVERIFY(updater.applyReleaseJson(sampleRelease, true));
+        QCOMPARE(updater.latestVersion(), QStringLiteral("1.2.0"));
+        QVERIFY(updater.updateAvailable());
+        QVERIFY(updater.bannerVisible());
+        QCOMPARE(updater.status(), QStringLiteral("available"));
+        QVERIFY(updater.releaseNotes().contains(QStringLiteral("Added in-app updater")));
+        QVERIFY(!updater.releaseNotes().contains(QStringLiteral("Full Changelog")));
+
+        updater.dismissBanner();
+        QVERIFY(!updater.bannerVisible());
+        updater.setAutoCheck(false);
+    }
+    {
+        UpdateManager reloaded(state.path());
+        QVERIFY(!reloaded.autoCheck());
+        QVERIFY(reloaded.applyReleaseJson(sampleRelease, false));
+        QVERIFY(reloaded.updateAvailable());
+        QVERIFY(!reloaded.bannerVisible()); // Dismissal persists for v1.2.0!
+
+        // In-app download simulation transitions available -> downloading -> readyToRestart without opening browser
+        reloaded.simulateAvailableUpdate("1.3.0");
+        QCOMPARE(reloaded.status(), QStringLiteral("available"));
+        QCOMPARE(reloaded.primaryActionLabel(), QStringLiteral("Download Update"));
+        reloaded.startUpdate();
+        QCOMPARE(reloaded.status(), QStringLiteral("downloading"));
+        QTRY_COMPARE_WITH_TIMEOUT(reloaded.status(), QStringLiteral("readyToRestart"), 3000);
+        QCOMPARE(reloaded.primaryActionLabel(), QStringLiteral("Relaunch to Update"));
+        QVERIFY(reloaded.bannerVisible());
+    }
+}
+
 void QuranTests::qmlKeyboardFlipping()
 {
     QTemporaryDir state;
@@ -672,6 +751,7 @@ void QuranTests::qmlKeyboardFlipping()
     KeyRouter keyRouter;
     TafsirManager tafsir(&backend);
     AudioEngine audio(&backend);
+    UpdateManager updater(state.path());
 
     // Seed offline tafsir cache for 1:1 and 1:2 so keyboard Tafsir test never touches network.
     QVERIFY(QDir(state.path()).mkpath("tafsir/ar-tafsir-muyassar"));
@@ -685,6 +765,7 @@ void QuranTests::qmlKeyboardFlipping()
     engine.rootContext()->setContextProperty("tafsir", &tafsir);
     engine.rootContext()->setContextProperty("audio", &audio);
     engine.rootContext()->setContextProperty("keyRouter", &keyRouter);
+    engine.rootContext()->setContextProperty("updater", &updater);
     engine.rootContext()->setContextProperty("quranFontFamily", QStringLiteral("DigitalKhatt New Madina"));
     engine.rootContext()->setContextProperty("surahNameFontFamily", QStringLiteral("surah-name-v4"));
     engine.rootContext()->setContextProperty("startFullscreen", false);

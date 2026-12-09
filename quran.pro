@@ -11,13 +11,15 @@ HEADERS += \
     src/bookframetextures.h \
     src/booklighting.h \
     src/keyrouter.h \
+    src/macosmenu.h \
     src/mushafrenderer.h \
     src/pagecurlmaterial.h \
     src/qcffontmanager.h \
     src/search_engine.h \
     src/tafsirmanager.h \
     src/theme.h \
-    src/translator.h
+    src/translator.h \
+    src/updatemanager.h
 
 SOURCES += \
     src/main.cpp \
@@ -32,7 +34,8 @@ SOURCES += \
     src/search_engine.cpp \
     src/tafsirmanager.cpp \
     src/theme.cpp \
-    src/translator.cpp
+    src/translator.cpp \
+    src/updatemanager.cpp
 
 linux {
     INCLUDEPATH += /usr/include/freetype2
@@ -42,7 +45,9 @@ linux {
 macx {
     CONFIG += app_bundle
     ICON = assets/icon/quran.icns
-    QMAKE_INFO_PLIST =
+    QMAKE_INFO_PLIST = assets/Info.plist
+    OBJECTIVE_SOURCES += src/macosmenu.mm
+    LIBS += -framework AppKit
     exists(/opt/homebrew/include) {
         INCLUDEPATH += /opt/homebrew/include /opt/homebrew/include/freetype2
         LIBS += -L/opt/homebrew/lib -lzstd -lfreetype

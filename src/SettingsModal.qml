@@ -17,7 +17,7 @@ Item {
     property bool quickHudVisible: false
     property bool perfHudVisible: false
     property bool isFullscreen: false
-    property int activeTab: 0 // 0=Appearance, 1=Reading, 2=Offline, 3=Shortcuts, 4=System
+    property int activeTab: 0 // 0=Appearance, 1=Reading, 2=Offline, 3=Shortcuts, 4=System, 5=About
 
     signal closed()
     signal toggleQuickHudRequested()
@@ -29,7 +29,7 @@ Item {
     Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
     function show(tabIndex) {
-        const idx = (typeof tabIndex === "number" && tabIndex >= 0 && tabIndex <= 4) ? tabIndex : 0
+        const idx = (typeof tabIndex === "number" && tabIndex >= 0 && tabIndex <= 5) ? tabIndex : 0
         activeTab = idx
         keyRouter.cancelCapture()
         open = true
@@ -48,7 +48,8 @@ Item {
         qsTr("Reading"),
         qsTr("Offline"),
         qsTr("Shortcuts"),
-        qsTr("System")
+        qsTr("System"),
+        qsTr("About")
     ]
 
     // Grouped inset card (Law of Common Region)
@@ -265,13 +266,25 @@ Item {
                             Text {
                                 anchors.fill: parent
                                 anchors.leftMargin: 14
-                                anchors.rightMargin: 10
+                                anchors.rightMargin: (navBtn.index === 5 && updater.updateAvailable) ? 24 : 10
                                 verticalAlignment: Text.AlignVCenter
                                 horizontalAlignment: Text.AlignLeft
                                 text: navBtn.modelData
                                 color: navBtn.selected ? theme.uiText : theme.uiMuted
                                 font.pixelSize: 13
                                 font.bold: navBtn.selected
+                            }
+
+                            // Subtle notification dot on About when an update is available
+                            Rectangle {
+                                visible: navBtn.index === 5 && updater.updateAvailable
+                                width: 7
+                                height: 7
+                                radius: 4
+                                anchors.right: parent.right
+                                anchors.rightMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: theme.accent
                             }
 
                             MouseArea {
@@ -1686,6 +1699,429 @@ Item {
                     }
 
                     Item { Layout.fillHeight: true }
+                }
+
+                // ============================================================
+                // PANE 5: ABOUT & APP UPDATES
+                // ============================================================
+                Flickable {
+                    visible: root.activeTab === 5
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: width
+                    contentHeight: aboutPaneCol.implicitHeight + 6
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    ColumnLayout {
+                        id: aboutPaneCol
+                        width: parent.width - 4
+                        spacing: 12
+
+                        // App identity hero card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: heroRow.implicitHeight + 28
+                            radius: 10
+                            color: theme.isDark ? Qt.rgba(1, 1, 1, 0.025) : Qt.rgba(0, 0, 0, 0.018)
+                            border.color: theme.surfaceBorder
+                            border.width: 1
+
+                            RowLayout {
+                                id: heroRow
+                                anchors {
+                                    left: parent.left
+                                    right: parent.right
+                                    verticalCenter: parent.verticalCenter
+                                    leftMargin: 16
+                                    rightMargin: 16
+                                }
+                                spacing: 14
+
+                                Image {
+                                    source: "qrc:/assets/app_icon.svg"
+                                    sourceSize: Qt.size(128, 128)
+                                    Layout.preferredWidth: 56
+                                    Layout.preferredHeight: 56
+                                    Layout.alignment: Qt.AlignVCenter
+                                    smooth: true
+                                    mipmap: true
+                                    fillMode: Image.PreserveAspectFit
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+
+                                    RowLayout {
+                                        spacing: 8
+
+                                        Text {
+                                            text: qsTr("Lucid Quran")
+                                            color: theme.uiText
+                                            font.pixelSize: 16
+                                            font.bold: true
+                                            Layout.alignment: Qt.AlignVCenter
+                                        }
+
+                                        Rectangle {
+                                            Layout.preferredWidth: verBadgeTxt.implicitWidth + 14
+                                            Layout.preferredHeight: 20
+                                            Layout.alignment: Qt.AlignVCenter
+                                            radius: 10
+                                            color: theme.surfaceRaised
+                                            border.color: theme.surfaceBorder
+                                            border.width: 1
+
+                                            Text {
+                                                id: verBadgeTxt
+                                                anchors.centerIn: parent
+                                                text: "v" + updater.currentVersion
+                                                color: theme.uiText
+                                                font.family: "monospace"
+                                                font.pixelSize: 11
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Fullscreen keyboard-driven Madinah mushaf reader")
+                                        color: theme.uiMuted
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                    }
+
+                                    RowLayout {
+                                        spacing: 10
+                                        Layout.topMargin: 2
+
+                                        Text {
+                                            text: updater.platformLabel
+                                            color: theme.uiMuted
+                                            font.pixelSize: 11
+                                        }
+
+                                        Text {
+                                            text: "·"
+                                            color: theme.uiMuted
+                                            font.pixelSize: 11
+                                        }
+
+                                        Text {
+                                            text: qsTr("GitHub")
+                                            color: ghLinkH.hovered ? theme.accent : theme.uiMuted
+                                            font.pixelSize: 11
+                                            font.underline: ghLinkH.hovered
+                                            HoverHandler { id: ghLinkH }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: updater.openRepoPage()
+                                            }
+                                        }
+
+                                        Text {
+                                            text: "·"
+                                            color: theme.uiMuted
+                                            font.pixelSize: 11
+                                        }
+
+                                        Text {
+                                            text: qsTr("Releases")
+                                            color: relLinkH.hovered ? theme.accent : theme.uiMuted
+                                            font.pixelSize: 11
+                                            font.underline: relLinkH.hovered
+                                            HoverHandler { id: relLinkH }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: updater.openReleasePage()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Software Updates Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: updCol.implicitHeight + 28
+                            radius: 10
+                            color: updater.updateAvailable
+                                   ? Qt.alpha(theme.accent, theme.isDark ? 0.10 : 0.07)
+                                   : (theme.isDark ? Qt.rgba(1, 1, 1, 0.025) : Qt.rgba(0, 0, 0, 0.018))
+                            border.color: updater.updateAvailable
+                                          ? Qt.alpha(theme.accent, 0.45)
+                                          : theme.surfaceBorder
+                            border.width: 1
+
+                            ColumnLayout {
+                                id: updCol
+                                anchors {
+                                    left: parent.left
+                                    right: parent.right
+                                    top: parent.top
+                                    margins: 14
+                                }
+                                spacing: 10
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+
+                                    UiIcon {
+                                        visible: updater.status === "checking" || updater.status === "installing"
+                                        name: "loading"
+                                        size: 14
+                                        color: theme.accent
+                                        Layout.alignment: Qt.AlignVCenter
+                                    }
+
+                                    Rectangle {
+                                        visible: updater.status !== "checking" && updater.status !== "installing"
+                                        width: 8
+                                        height: 8
+                                        radius: 4
+                                        Layout.alignment: Qt.AlignVCenter
+                                        color: updater.status === "error" ? "#c44536"
+                                             : (updater.status === "upToDate" || updater.status === "readyToRestart") ? "#3b9a68"
+                                             : updater.updateAvailable ? theme.accent
+                                             : theme.uiMuted
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: updater.status === "checking"
+                                                  ? qsTr("Checking for updates…")
+                                                  : updater.status === "downloading"
+                                                    ? qsTr("Downloading version %1…").arg(updater.latestVersion)
+                                                    : updater.status === "readyToRestart"
+                                                      ? qsTr("Update ready — v%1").arg(updater.latestVersion)
+                                                      : updater.status === "installing"
+                                                        ? qsTr("Installing update & relaunching…")
+                                                        : updater.updateAvailable
+                                                          ? qsTr("Update available — v%1").arg(updater.latestVersion)
+                                                          : updater.status === "upToDate"
+                                                            ? qsTr("Lucid Quran is up to date")
+                                                            : updater.status === "error"
+                                                              ? qsTr("Could not check for updates")
+                                                              : qsTr("App Updates")
+                                            color: theme.uiText
+                                            font.pixelSize: 13
+                                            font.bold: true
+                                            horizontalAlignment: Text.AlignLeft
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: updater.status === "error" && updater.errorMessage !== ""
+                                                  ? updater.errorMessage
+                                                  : updater.status === "readyToRestart"
+                                                    ? qsTr("Downloaded inside app — relaunch to finish updating")
+                                                    : updater.updateAvailable && updater.assetName !== ""
+                                                      ? (updater.assetSizeLabel !== ""
+                                                         ? updater.assetName + " · " + updater.assetSizeLabel
+                                                         : updater.assetName)
+                                                      : updater.lastCheckedLabel
+                                            color: updater.status === "error" ? "#c44536" : theme.uiMuted
+                                            font.pixelSize: 11
+                                            horizontalAlignment: Text.AlignLeft
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    // Primary update / check button
+                                    Rectangle {
+                                        id: updBtn
+                                        Layout.preferredWidth: updBtnTxt.implicitWidth + 24
+                                        Layout.preferredHeight: 32
+                                        Layout.alignment: Qt.AlignVCenter
+                                        radius: 7
+                                        enabled: updater.status !== "checking" && updater.status !== "installing"
+                                        opacity: enabled ? 1.0 : 0.65
+                                        color: updater.status === "downloading"
+                                               ? theme.surfaceRaised
+                                               : updater.updateAvailable
+                                                 ? (updBtnH.hovered ? Qt.lighter(theme.accent, 1.08) : theme.accent)
+                                                 : (updBtnH.hovered ? theme.surfaceRaised : theme.surface)
+                                        border.color: updater.updateAvailable && updater.status !== "downloading"
+                                                      ? theme.accent
+                                                      : theme.surfaceBorder
+                                        border.width: 1
+
+                                        HoverHandler { id: updBtnH }
+
+                                        Text {
+                                            id: updBtnTxt
+                                            anchors.centerIn: parent
+                                            text: updater.status === "downloading"
+                                                  ? qsTr("Cancel")
+                                                  : updater.primaryActionLabel
+                                            color: updater.updateAvailable && updater.status !== "downloading"
+                                                   ? theme.accentForeground
+                                                   : theme.uiText
+                                            font.pixelSize: 12
+                                            font.bold: true
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: updBtn.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                            onClicked: {
+                                                if (updater.status === "downloading")
+                                                    updater.cancelDownload()
+                                                else
+                                                    updater.startUpdate()
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Live download progress bar
+                                ColumnLayout {
+                                    visible: updater.status === "downloading" || updater.status === "installing"
+                                    Layout.fillWidth: true
+                                    spacing: 4
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 5
+                                        radius: 3
+                                        color: theme.surfaceRaised
+                                        clip: true
+
+                                        Rectangle {
+                                            width: Math.max(8, parent.width * updater.downloadProgress)
+                                            height: parent.height
+                                            radius: 3
+                                            color: theme.accent
+                                            Behavior on width { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: updater.downloadDetail
+                                            color: theme.uiMuted
+                                            font.family: "monospace"
+                                            font.pixelSize: 10
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            text: Math.round(updater.downloadProgress * 100) + "%"
+                                            color: theme.accent
+                                            font.family: "monospace"
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                        }
+                                    }
+                                }
+
+                                // Release notes box
+                                Rectangle {
+                                    visible: updater.updateAvailable && updater.releaseNotes !== ""
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Math.min(130, relNotesBody.implicitHeight + 18)
+                                    radius: 7
+                                    color: theme.surface
+                                    border.color: theme.surfaceBorder
+                                    border.width: 1
+                                    clip: true
+
+                                    Flickable {
+                                        anchors.fill: parent
+                                        anchors.margins: 9
+                                        contentHeight: relNotesBody.implicitHeight
+                                        boundsBehavior: Flickable.StopAtBounds
+                                        clip: true
+
+                                        Text {
+                                            id: relNotesBody
+                                            width: parent.width
+                                            text: updater.releaseNotes
+                                            color: theme.uiText
+                                            font.pixelSize: 12
+                                            lineHeight: 1.4
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                }
+
+                                // Linux terminal fallback command (only shown when automatic self-update is unavailable)
+                                Rectangle {
+                                    visible: updater.updateAvailable && !updater.canSelfUpdate && updater.fallbackCommand !== ""
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 34
+                                    radius: 7
+                                    color: theme.surface
+                                    border.color: theme.surfaceBorder
+                                    border.width: 1
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 6
+                                        spacing: 8
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: updater.fallbackCommand
+                                            color: theme.uiMuted
+                                            font.family: "monospace"
+                                            font.pixelSize: 10
+                                            elide: Text.ElideMiddle
+                                        }
+
+                                        Rectangle {
+                                            Layout.preferredWidth: cpCmdTxt.implicitWidth + 14
+                                            Layout.preferredHeight: 22
+                                            radius: 5
+                                            color: cpCmdH.hovered ? theme.surfaceRaised : "transparent"
+                                            border.color: theme.surfaceBorder
+                                            border.width: 1
+                                            HoverHandler { id: cpCmdH }
+
+                                            Text {
+                                                id: cpCmdTxt
+                                                anchors.centerIn: parent
+                                                text: qsTr("Copy")
+                                                color: theme.uiText
+                                                font.pixelSize: 10
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: updater.copyFallbackCommand()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Update preferences
+                        GroupCard {
+                            ToggleRow {
+                                title: qsTr("Check for updates automatically")
+                                subtitle: qsTr("Check GitHub Releases on launch and show a badge for new versions")
+                                checked: updater.autoCheck
+                                onToggled: updater.autoCheck = !updater.autoCheck
+                            }
+                        }
+                    }
                 }
             }
         }
